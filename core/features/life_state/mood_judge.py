@@ -285,22 +285,54 @@ class DecisionsQuotaGuard:
                 self._consecutive_failures = 0
             return self._snapshot_locked(ts)
 
-    def _snapshot_locked(self, now_ts: float) -> dict:
+    def restore_daily(self, pacific_day: str, requests: int, tokens: int = 0, now_ts: float | None = None) -> None:
+        """从持久化日志恢复当前美西日的已用计数，避免进程重启后归零。"""
+        ts = float(now_ts if now_ts is not None else time.time())
+        pday = str(pacific_day or "").strip()
+        if not pday:
+            return
+        with self._lock:
+            self._prune_locked(ts)
+            if pday != self._pacific_day:
+                return
+            self._rpd_requests = max(self._rpd_requests, max(0, int(requests)))
+            self._rpd_tokens = max(self._rpd_tokens, max(0, int(tokens)))
+
+    def _snapshot_locked(self, now_ts: float, local_tz=None) -> dict:
+        now_pac = datetime.datetime.fromtimestamp(now_ts, tz=PACIFIC_TZ)
+        next_pac = datetime.datetime(now_pac.year, now_pac.month, now_pac.day, tzinfo=PACIFIC_TZ) + datetime.timedelta(days=1)
+        reset_in_s = max(0, int(next_pac.timestamp() - now_ts))
+        reset_at_local = ""
+        if local_tz is not None:
+            try:
+                now_loc = datetime.datetime.fromtimestamp(now_ts, tz=local_tz)
+                rst_loc = next_pac.astimezone(local_tz)
+                day_prefix = "今天" if rst_loc.date() == now_loc.date() else ("明天" if rst_loc.date() == now_loc.date() + datetime.timedelta(days=1) else rst_loc.strftime("%m-%d"))
+                reset_at_local = f"{day_prefix} {rst_loc.strftime('%H:%M')}"
+            except Exception:
+                reset_at_local = ""
+        circuit_rem = max(0, int(self._circuit_open_until - now_ts))
+        cooldown_rem = max(0, int(self._cooldown_until - now_ts))
         return {
             "pacific_day": self._pacific_day,
             "rpm_60s": len(self._window),
             "tpm_60s": sum(tok for _, tok in self._window),
             "rpd_requests": self._rpd_requests,
             "rpd_tokens": self._rpd_tokens,
+            "soft_limits": {"tpm": self.soft_tpm, "rpm": self.soft_rpm, "rpd": self.soft_rpd},
             "limits": {"tpm": QUOTA_HARD_TPM, "rpm": QUOTA_HARD_RPM, "rpd": QUOTA_HARD_RPD},
-            "circuit_open": now_ts < self._circuit_open_until,
+            "circuit_open": circuit_rem > 0,
+            "circuit_remaining_s": circuit_rem,
+            "cooldown_remaining_s": cooldown_rem,
+            "reset_in_s": reset_in_s,
+            "reset_at_local": reset_at_local,
         }
 
-    def snapshot(self, now_ts: float | None = None) -> dict:
+    def snapshot(self, now_ts: float | None = None, local_tz=None) -> dict:
         ts = float(now_ts if now_ts is not None else time.time())
         with self._lock:
             self._prune_locked(ts)
-            return self._snapshot_locked(ts)
+            return self._snapshot_locked(ts, local_tz=local_tz)
 
 
 def _estimate_input_tokens(input_text: str) -> int:
@@ -713,6 +745,46 @@ class MoodJudge:
         self._log_cache: list[dict] | None = None
         data_dir = getattr(service, "data_dir", None)
         self._log_path: Path | None = (Path(data_dir) / JUDGE_LOG_FILE) if data_dir else None
+        self._restore_quota_from_logs()
+
+    def _restore_quota_from_logs(self) -> None:
+        """重启后从 mood_judge_log.json 恢复当前美西日的 Decisions 调用计数与输入 tokens。"""
+        try:
+            now_ts = time.time()
+            cur_pday = self.quota._pacific_date(now_ts)
+            with self._log_lock:
+                rows = list(self._load_logs_locked())
+            req_cnt = 0
+            tok_sum = 0
+            for r in rows:
+                if str(r.get("engine") or "") != "decisions":
+                    continue
+                try:
+                    rts = float(r.get("ts") or 0.0)
+                except Exception:
+                    rts = 0.0
+                if rts <= 0:
+                    continue
+                if self.quota._pacific_date(rts) != cur_pday:
+                    continue
+                req_cnt += 1
+                try:
+                    tok_sum += max(0, int(r.get("input_tokens") or 0))
+                except Exception:
+                    pass
+            if req_cnt > 0:
+                self.quota.restore_daily(cur_pday, req_cnt, tok_sum, now_ts=now_ts)
+        except Exception:
+            logger.debug("[super_enhance/mood_judge] 从日志恢复 Decisions 配额失败", exc_info=True)
+
+    def quota_status(self) -> dict:
+        """返回可供 WebUI 展示的决策模型配额快照（不含敏感 URL）。"""
+        local_tz = getattr(self.service, "timezone", None)
+        snap = self.quota.snapshot(local_tz=local_tz)
+        snap["enabled"] = self.enabled
+        snap["configured"] = bool(self.decisions_url)
+        snap["model"] = self.decisions_model
+        return snap
 
     def _load_logs_locked(self) -> list[dict]:
         if self._log_cache is not None:
@@ -1145,6 +1217,7 @@ class MoodJudge:
             "engine": "decisions",
             "model": self.decisions_model,
             "elapsed": elapsed_sec,
+            "input_tokens": int(actual_tokens or est_tokens or 0),
             "messages": [
                 {"text": str(x.get("text") or ""), "time": str(x.get("time") or ""), "ts": round(float(x.get("ts") or 0.0), 2)}
                 for x in batch

@@ -322,6 +322,29 @@
   .mj-card .mj-row{color:var(--t2);word-break:break-word}
   .mj-card .mj-row b{color:var(--t1);font-weight:600}
   .mj-card .mj-note{color:var(--t3);font-size:11.5px;margin-top:2px;word-break:break-word}
+  .mjq-btn{font-variant-numeric:tabular-nums;gap:6px;padding:0 10px;font-size:12px}
+  .mjq-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--ok)}
+  .mjq-btn.warn .mjq-dot{background:var(--warn)}
+  .mjq-btn.warn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);color:var(--warn)}
+  .mjq-btn.err .mjq-dot{background:var(--danger)}
+  .mjq-btn.err{border-color:color-mix(in srgb,var(--danger) 45%,transparent);color:var(--danger)}
+  .mjq-btn.off .mjq-dot{background:var(--t4)}
+  .mjq-btn.off{color:var(--t3)}
+  .mjq-panel{flex:none;border-bottom:1px solid var(--line);background:var(--sunk);padding:10px var(--card-x);font-size:12px;line-height:1.55;color:var(--t2);font-variant-numeric:tabular-nums}
+  .mjq-in{max-width:var(--stream-max,860px);margin:0 auto;display:flex;flex-direction:column;gap:8px}
+  .mjq-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .mjq-title{font-weight:600;color:var(--t1);font-size:12.5px}
+  .mjq-rst{margin-left:auto;color:var(--t3);font-size:11.5px}
+  .mjq-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px}
+  .mjq-item{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .mjq-k{color:var(--t3);font-size:11.5px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .mjq-v{color:var(--t1);font-weight:600;font-size:13px;display:flex;align-items:baseline;gap:5px;flex-wrap:wrap}
+  .mjq-v small{font-weight:400;color:var(--t3);font-size:11.5px}
+  .mjq-bar{height:4px;border-radius:99px;background:var(--line);overflow:hidden}
+  .mjq-bar i{display:block;height:100%;border-radius:99px;background:var(--accent);transition:width .2s ease}
+  .mjq-bar.warn i{background:var(--warn)}
+  .mjq-bar.err i{background:var(--danger)}
+  @container main (max-width:600px){.mjq-grid{grid-template-columns:minmax(0,1fr)}.mjq-rst{margin-left:0}}
   .think-t{border:0;background:transparent;color:var(--t3);font-size:12px;line-height:18px;padding:2px 6px 2px 4px;margin:0 0 4px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:4px}
   .think-t:hover{color:var(--t1);background:var(--hover)}
   .think-t svg.i{width:13px;height:13px;transition:transform .15s}
@@ -1519,9 +1542,11 @@
           </label>
           <span class="hint" id="qHint"></span>
           <div class="grow"></div>
+          <button class="chip-t mjq-btn" id="mjQuotaBtn" type="button" hidden></button>
           <button class="chip-t" id="multiBtn" type="button" title="也可以按住 Shift / ⌘ 点消息">多选</button>
           <button class="btn sm" id="newBtn" type="button" data-icon="plus">新条目</button>
         </div></div>
+        <div class="mjq-panel" id="mjQuotaPanel" hidden></div>
         <div class="scroller scroll" id="histScroll"><div class="stream" id="stream"></div></div>
         <button class="newpill" id="newPill" type="button" hidden></button>
         <div class="selbar" id="selBar" hidden>
@@ -1916,7 +1941,7 @@
     convs: [], convErr: "", convSig: "", labels: {}, sideRest: store.get("sideRest", null),
     view: "conv", cid: "", tab: store.get("tab", "history") === "requests" ? "requests" : "history",
     items: [], range: null, histErr: "", histLoading: false,
-    q: "", showThink: false, flips: {}, openText: {}, mjOpen: {},
+    q: "", showThink: false, flips: {}, openText: {}, mjOpen: {}, mjQuota: null, mjQuotaOpen: false,
     multi: false, multiAuto: false, sel: {}, anchor: null,
     insp: null,
     req: { list: [], idx: 0, data: null, err: "", disabled: false, tab: store.get("reqTab", "inject"), all: false, raw: false, loading: false },
@@ -2410,6 +2435,8 @@
       }
       S.lastSig = d.last_sig || "";
       S.total = d.total;
+      if (d && d.mood_judge_quota) { S.mjQuota = d.mood_judge_quota; }
+      renderMjQuota();
       var c = curConv();
       if (c) { c.items = d.total; c.estimate_tokens = d.estimate_tokens; c.token_usage = d.token_usage; }
       // 选中的条目在新数据里不在了就丢掉
@@ -2853,6 +2880,101 @@
       setTimeout(function () { row.classList.remove("flash"); }, 1700);
     }
   }
+
+  function fmtDurationShort(sec) {
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+    if (h > 0) { return h + "小时" + (m ? m + "分" : ""); }
+    if (m > 0) { return m + "分钟"; }
+    return sec + "秒";
+  }
+
+  function renderMjQuota() {
+    var btn = $("mjQuotaBtn"), panel = $("mjQuotaPanel");
+    if (!btn || !panel) { return; }
+    var q = S.mjQuota;
+    if (!q) { btn.hidden = true; panel.hidden = true; return; }
+    btn.hidden = false;
+
+    var soft = q.soft_limits || { rpd: 9000, rpm: 160, tpm: 42000 };
+    var hard = q.limits || { rpd: 10000, rpm: 200, tpm: 50000 };
+    var rpd = Number(q.rpd_requests) || 0;
+    var softRpd = Number(soft.rpd) || 9000;
+    var hardRpd = Number(hard.rpd) || 10000;
+    var rpm = Number(q.rpm_60s) || 0;
+    var softRpm = Number(soft.rpm) || 160;
+    var hardRpm = Number(hard.rpm) || 200;
+    var tpm = Number(q.tpm_60s) || 0;
+    var softTpm = Number(soft.tpm) || 42000;
+    var hardTpm = Number(hard.tpm) || 50000;
+    var rpdTok = Number(q.rpd_tokens) || 0;
+
+    var cls = "", statusTxt = "运行中", btnTxt = "决策 " + fmtN(rpd) + "/" + fmtN(softRpd);
+    if (!q.enabled) {
+      cls = "off"; statusTxt = "已关闭"; btnTxt = "决策 已关闭";
+    } else if (!q.configured) {
+      cls = "off"; statusTxt = "未配 URL · 降级 LLM"; btnTxt = "决策 降级LLM";
+    } else if (q.circuit_open) {
+      cls = "err"; statusTxt = "熔断中（剩 " + fmtDurationShort(q.circuit_remaining_s) + "）"; btnTxt = "决策 熔断中";
+    } else if ((Number(q.cooldown_remaining_s) || 0) > 0) {
+      cls = "warn"; statusTxt = "429 冷却（剩 " + (Number(q.cooldown_remaining_s) || 0) + "s）"; btnTxt = "决策 冷却中";
+    } else if (rpd >= softRpd) {
+      cls = "err"; statusTxt = "已达今日软上限（自动降级 LLM）";
+    } else if (rpd >= softRpd * 0.8 || rpm >= softRpm * 0.8 || tpm >= softTpm * 0.8) {
+      cls = "warn"; statusTxt = "用量偏高";
+    }
+
+    btn.className = "chip-t mjq-btn" + (cls ? " " + cls : "") + (S.mjQuotaOpen ? " on" : "");
+    clear(btn);
+    btn.appendChild(h("span", { class: "mjq-dot" }));
+    btn.appendChild(h("span", { text: btnTxt }));
+    btn.title = "决策模型（" + (q.model || "gemini-decision-1") + "）本机配额：" + statusTxt + "\n点击展开/收起今日 RPD、RPM、TPM 与重置倒计时";
+
+    panel.hidden = !S.mjQuotaOpen;
+    if (!S.mjQuotaOpen) { return; }
+    clear(panel);
+
+    function metricBox(label, used, softMax, hardMax, extraNote) {
+      var pct = softMax > 0 ? Math.min(100, used / softMax * 100) : 0;
+      var barCls = pct >= 100 ? " err" : (pct >= 80 ? " warn" : "");
+      return h("div", { class: "mjq-item" },
+        h("div", { class: "mjq-k" },
+          h("span", { text: label }),
+          h("span", { text: "硬上限 " + fmtN(hardMax) })
+        ),
+        h("div", { class: "mjq-v" },
+          h("span", { text: fmtN(used) + " / " + fmtN(softMax) }),
+          extraNote ? h("small", { text: extraNote }) : null
+        ),
+        h("div", { class: "mjq-bar" + barCls }, h("i", { style: "width:" + pct.toFixed(1) + "%" }))
+      );
+    }
+
+    var rstBits = [];
+    if (q.pacific_day) { rstBits.push("美西日 " + q.pacific_day); }
+    if (q.reset_in_s != null) {
+      rstBits.push("约 " + fmtDurationShort(q.reset_in_s) + " 后" + (q.reset_at_local ? "（" + q.reset_at_local + "）" : "") + "归零");
+    }
+    var tagCls = cls === "err" ? "tag danger" : (cls === "warn" ? "tag warn" : (cls === "off" ? "tag" : "tag acc"));
+    panel.appendChild(h("div", { class: "mjq-in" },
+      h("div", { class: "mjq-hd" },
+        h("span", { class: "mjq-title", text: "决策模型配额" }),
+        h("span", { class: "tag", text: q.model || "gemini-decision-1" }),
+        h("span", { class: tagCls, text: statusTxt }),
+        rstBits.length ? h("span", { class: "mjq-rst", text: rstBits.join(" · ") }) : null
+      ),
+      h("div", { class: "mjq-grid" },
+        metricBox("今日请求 (RPD)", rpd, softRpd, hardRpd, rpdTok > 0 ? "累计 " + fmtK(rpdTok) + " tok" : ""),
+        metricBox("近 1 分钟请求 (RPM)", rpm, softRpm, hardRpm, ""),
+        metricBox("近 1 分钟输入 (TPM)", tpm, softTpm, hardTpm, "")
+      )
+    ));
+  }
+
+  $("mjQuotaBtn").addEventListener("click", function () {
+    S.mjQuotaOpen = !S.mjQuotaOpen;
+    renderMjQuota();
+  });
 
   $("multiBtn").addEventListener("click", function () {
     if (S.multi) { setMulti(false); return; }

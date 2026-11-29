@@ -2092,6 +2092,17 @@ class ContextPageApi:
                 "editable": editable,
         }
 
+    def _mood_judge_quota(self) -> dict | None:
+        """返回决策模型情绪裁判的本地配额快照（不含敏感 URL）。"""
+        life = getattr(self.plugin, "life", None)
+        judge = getattr(life, "mood_judge", None) if life is not None else None
+        if judge is None or not hasattr(judge, "quota_status"):
+            return None
+        try:
+            return judge.quota_status()
+        except Exception:
+            return None
+
     def _attach_mood_judges(self, umo: str, items: list[dict]) -> None:
         """为上下文页的每条用户消息匹配对应的情绪裁判记录（仅按同会话+同日分钟窗+正文对齐）。"""
         life = getattr(self.plugin, "life", None)
@@ -2239,6 +2250,7 @@ class ContextPageApi:
                 "last_sig": _last_sig(history),
                 "content_max": self._limit_tokens(conv.user_id),
                 "open_tool_calls": _open_tool_calls(history),
+                "mood_judge_quota": self._mood_judge_quota(),
                 "items": items,
             }
         )
