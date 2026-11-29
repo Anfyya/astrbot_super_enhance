@@ -75,6 +75,16 @@ _OUT_BACK_PURPOSE_WORDS = (
     "回来", "回船", "回屋", "回宿舍", "回住处", "到家",
 )
 _NON_OUT_BACK_KEEP_WORDS = ("早安", "早上好", "晚安", "吃饭", "开饭", "早饭", "午饭", "晚饭", "夜宵")
+_SLEEP_PURE_GREET_WORDS = ("早安", "早上好", "晚安", "道早安", "说早安", "道晚安", "说晚安")
+# 空闲随口戳一戳：主人清醒且跨号安静满 1~1.5 小时、角色眼下闲着时触发（不设每日次数上限，靠安静间隔与未回上限自然节制）
+IDLE_POKE_MIN_SECONDS = 60 * 60
+IDLE_POKE_MAX_SECONDS = 90 * 60
+IDLE_POKE_START_HOUR = 9
+IDLE_POKE_END_HOUR = 23
+_IDLE_BUSY_WORDS = (
+    "赶路", "路上", "下水", "潜水", "打捞", "扛", "劈柴", "搬", "挑水", "打水",
+    "修船", "补漏", "大扫除", "卖废", "过秤", "买柴", "买菜", "洗漱", "睡觉", "入睡",
+)
 
 
 @dataclass(frozen=True)
@@ -98,6 +108,7 @@ KINDS = {
     "wake_greet": Kind(2, "醒来招呼", timely=True),
     "food_untouched": Kind(2, "饭菜未动", timely=True),
     "segment": Kind(1, "日常主动", casual=True, timely=True, hush=True),
+    "idle_poke": Kind(0, "空闲随口聊", casual=True, timely=True, hush=True),
     # 兼容升级前数据库里残留的旧任务名
     "night": Kind(1, "晚安", timely=True, hush=True),
     "morning": Kind(1, "早安", timely=True, hush=True),
@@ -638,11 +649,13 @@ class ProactivePlanner:
         )
         from . import view as view_mod
 
-        def is_out_back_notice(kind_name: str, prev_out_flag, cur_out_flag, purpose_str: str, *, node: str) -> bool:
-            """判定是否属于出门/回来报备（主人睡觉期间在排单入口直接丢弃，不排任务也不攒着）。"""
+        def is_out_back_notice(kind_name: str, prev_out_flag, cur_out_flag, purpose_str: str, *, node: str, msg_kind: str = "") -> bool:
+            """判定是否属于平淡出门/回来报备（主人睡觉期间在排单入口直接丢弃，不误杀外头撞见的趣事）。"""
             if kind_name in ("out", "back"):
                 return True
             if kind_name != "segment":
+                return False
+            if str(msg_kind or "").strip().lower() == "casual":
                 return False
             text = str(purpose_str or "").strip()
             if any(w in text for w in _NON_OUT_BACK_KEEP_WORDS):
@@ -651,11 +664,14 @@ class ProactivePlanner:
                 return True
             if node == "start" and prev_out_flag is not None and cur_out_flag is not None and prev_out_flag != cur_out_flag:
                 return True
-            if node == "start" and cur_out_flag is True:
-                return True
-            if node == "end" and cur_out_flag is True:
-                return True
             return False
+
+        def is_pure_sleep_greet(kind_name: str, purpose_str: str) -> bool:
+            """判定是否属于早安/晚安类问候（主人睡觉期间不硬发，也不攒进睡期暂存，由醒来招呼承接）。"""
+            if kind_name in ("morning", "night"):
+                return True
+            text = str(purpose_str or "").strip()
+            return bool(text and any(w in text for w in _SLEEP_PURE_GREET_WORDS))
 
         items_by_bot = {b: store.activities(b, flat) for b in bot_list}
         for bot in bot_list:
@@ -700,39 +716,65 @@ class ProactivePlanner:
                 if in_start_win:
                     start_kind = ""
                     start_purpose = ""
+                    start_mk = str(item.get("msg_kind") or "").strip().lower()
+                    returned_home = (
+                        prev_valid is not None
+                        and prev_out is True
+                        and cur_out is False
+                        and str(item.get("tool") or "") != "start_doing"
+                        and str(item.get("source") or "") != "chat"
+                    )
+                    need_wake_return = bool(
+                        returned_home
+                        and not master_sleeping
+                        and companion is not None
+                        and companion.safe("needs_return_wake_greet", bot, real_now, default=False)
+                    )
                     if item.get("send_msg") and item.get("msg_at") == "start":
                         start_kind = "segment"
                         start_purpose = clean_line(item.get("msg_purpose") or item.get("doing") or "", 140)
-                    elif (
-                        prev_valid is not None
-                        and str(item.get("tool") or "") != "start_doing"
-                        and str(item.get("source") or "") != "chat"
-                    ):
-                        if prev_out != cur_out:
-                            place_txt = clean_line(item.get("place") or "", 40)
-                            doing_txt = clean_line(item.get("doing") or "", 80)
-                            if cur_out:
-                                start_kind = "out"
-                                start_purpose = f"准备出门去{place_txt}（{doing_txt}），临走前跟主人说一声"
-                            else:
-                                prev_place = clean_line(prev_valid.get("place") or "外头", 30)
-                                start_kind = "back"
-                                start_purpose = f"刚从{prev_place}回到住处（{doing_txt}），跟主人报一声回来了"
+                        if need_wake_return:
+                            home_word = "船屋" if home == "海边小镇" else "屋里"
+                            start_purpose = (
+                                f"刚从外头回到{home_word}，这是主人睡醒后你头一回见到他——先自然招呼一声他醒了，再顺口提：{start_purpose}"
+                            )
+                    elif need_wake_return:
+                        home_word = "船屋" if home == "海边小镇" else "屋里"
+                        prev_place = clean_line(prev_valid.get("place") or "外头", 30)
+                        doing_txt = clean_line(item.get("doing") or "", 60)
+                        start_kind = "wake_greet"
+                        start_mk = "routine"
+                        start_purpose = (
+                            f"你刚从{prev_place}回到{home_word}（{doing_txt}），这是主人睡醒后你头一回见到他——自然跟他招呼一声，顺口聊聊刚才外头的事或他睡着时攒着的事"
+                        )
                     if start_kind:
                         start_key = f"{day}/{eid}:start"
                         if start_key not in fired:
                             store.mark_msg_fired(bot, start_key)
                             fired.add(start_key)
-                            if master_sleeping and is_out_back_notice(
-                                start_kind, prev_out, cur_out, start_purpose, node="start"
-                            ):
-                                logger.info(
-                                    "[super_enhance/life] [%s] 主人睡着，直接丢弃出门/回来报备（%s）：%s",
-                                    bot, start_key, start_purpose[:32],
-                                )
+                            if master_sleeping:
+                                if is_out_back_notice(
+                                    start_kind, prev_out, cur_out, start_purpose, node="start", msg_kind=start_mk
+                                ):
+                                    logger.info(
+                                        "[super_enhance/life] [%s] 主人睡着，直接丢弃平淡出门/回来报备（%s）：%s",
+                                        bot, start_key, start_purpose[:32],
+                                    )
+                                elif is_pure_sleep_greet(start_kind, start_purpose):
+                                    logger.info(
+                                        "[super_enhance/life] [%s] 主人睡着，暂不吵觉跳过早晚安（%s）：%s",
+                                        bot, start_key, start_purpose[:32],
+                                    )
+                                elif companion is not None:
+                                    companion.safe("defer_notice", bot, start_kind, start_purpose, real_now)
+                                    logger.info(
+                                        "[super_enhance/life] [%s] 主人睡着，暂存段头趣事等醒后一起提（%s）：%s",
+                                        bot, start_key, start_purpose[:36],
+                                    )
                             else:
                                 try:
-                                    start_mk = "routine" if start_kind in ("out", "back") else str(item.get("msg_kind") or "")
+                                    if need_wake_return and companion is not None:
+                                        companion.safe("mark_wake_greeted", bot)
                                     scheduled += await self.schedule_segment_msg(
                                         bot, item, node="start", purpose=start_purpose, kind=start_kind,
                                         msg_kind=start_mk, now=real_now,
@@ -761,36 +803,50 @@ class ProactivePlanner:
                 res_text = clean_line(item.get("result") or "", 60)
                 end_kind = ""
                 end_purpose = ""
+                end_mk = str(item.get("msg_kind") or "").strip().lower()
                 if item.get("asked"):
                     end_kind = "asked"
                     res_part = f"（{res_text}）" if res_text else ""
-                    end_purpose = f"主人交代去做的「{doing}」做完了{res_part}，跟主人回个话"
+                    end_purpose = f"你刚把主人交代的「{doing}」弄完了{res_part}"
                 elif item.get("send_msg") and item.get("msg_at") == "end":
                     end_kind = "segment"
                     end_purpose = clean_line(item.get("msg_purpose") or doing, 140)
                 elif gives_to_master(item):
                     end_kind = "given"
-                    end_purpose = f"刚弄好了给主人的东西（{doing}），跟主人说一声"
+                    end_purpose = f"你刚给主人弄好了一样东西（{doing}）"
                 elif intent_finished:
                     end_kind = "intent"
-                    end_purpose = f"之前盘算要做的事做成了：{doing}"
+                    end_purpose = f"刚才一直盘算的那件事弄好了：{doing}"
 
                 if end_kind:
                     end_key = f"{day}/{eid}:end"
                     if end_key not in fired:
                         store.mark_msg_fired(bot, end_key)
                         fired.add(end_key)
-                        if master_sleeping and is_out_back_notice(
-                            end_kind, prev_out, cur_out, end_purpose, node="end"
-                        ):
-                            logger.info(
-                                "[super_enhance/life] [%s] 主人睡着，直接丢弃出门/回来报备（%s）：%s",
-                                bot, end_key, end_purpose[:32],
-                            )
+                        if master_sleeping:
+                            if is_out_back_notice(
+                                end_kind, prev_out, cur_out, end_purpose, node="end", msg_kind=end_mk
+                            ):
+                                logger.info(
+                                    "[super_enhance/life] [%s] 主人睡着，直接丢弃平淡出门/回来报备（%s）：%s",
+                                    bot, end_key, end_purpose[:32],
+                                )
+                            elif is_pure_sleep_greet(end_kind, end_purpose):
+                                logger.info(
+                                    "[super_enhance/life] [%s] 主人睡着，暂不吵觉跳过早晚安（%s）：%s",
+                                    bot, end_key, end_purpose[:32],
+                                )
+                            elif companion is not None:
+                                companion.safe("defer_notice", bot, end_kind, end_purpose, real_now)
+                                logger.info(
+                                    "[super_enhance/life] [%s] 主人睡着，暂存趣事/成果等醒后一起提（%s）：%s",
+                                    bot, end_key, end_purpose[:36],
+                                )
                         else:
                             try:
                                 scheduled += await self.schedule_segment_msg(
-                                    bot, item, node="end", purpose=end_purpose, kind=end_kind, now=real_now
+                                    bot, item, node="end", purpose=end_purpose, kind=end_kind,
+                                    msg_kind=end_mk, now=real_now,
                                 )
                             except Exception:
                                 logger.warning("[super_enhance/life] 排段尾主动对话失败", exc_info=True)
@@ -799,6 +855,9 @@ class ProactivePlanner:
                 store.set_done_mark(bot, flat_text)
         scheduled += await self.notify_untouched_master_food(
             real_now, bots=bot_list, world=store, things=self.things
+        )
+        scheduled += await self.schedule_idle_poke(
+            real_now, bots=bot_list, world=store
         )
         return scheduled
 
@@ -898,6 +957,175 @@ class ProactivePlanner:
                 )
         return total_created
 
+    async def schedule_idle_poke(
+        self,
+        now: datetime.datetime | None = None,
+        *,
+        bots: list[str] | None = None,
+        world=None,
+    ) -> int:
+        """主人清醒且跨号安静满 1~1.5 小时、角色眼下闲着时，自然排一条随口搭话（不设每日次数上限）。"""
+        if not self.enabled:
+            return 0
+        store = world if world is not None else self.world
+        if store is None:
+            return 0
+        cron = self._cron()
+        if cron is None:
+            return 0
+        real_now = now or timeutil.now(self.timezone)
+        local_now = (
+            real_now.astimezone(self.timezone)
+            if real_now.tzinfo is not None
+            else real_now.replace(tzinfo=self.timezone)
+        )
+        if not (IDLE_POKE_START_HOUR <= local_now.hour < IDLE_POKE_END_HOUR):
+            return 0
+        flat = local_now.replace(tzinfo=None)
+        companion = getattr(self, "companionship", None)
+        master_cur = store.current("master", flat)
+        if (
+            (master_cur is not None and is_sleep(master_cur) and not master_cur.get("end"))
+            or (companion is not None and companion.safe("resting", real_now, default=False))
+        ):
+            return 0
+
+        bot_list = list(bots) if bots is not None else self._default_bots()
+        if not bot_list:
+            return 0
+        now_ts = local_now.timestamp()
+        day_str = local_now.date().isoformat()
+
+        # 按同主人会话组检查跨号安静时长与是否已有待发任务
+        all_targets: list[tuple[str, str]] = []
+        for bot in bot_list:
+            for t in self._targets(bot):
+                all_targets.append((bot, t))
+        if not all_targets:
+            return 0
+
+        def _msg_ts(item) -> float:
+            try:
+                return float((item or {}).get("ts") or 0.0)
+            except Exception:
+                return 0.0
+
+        # 检查是否已有未过期的待发主动任务
+        for _bot, target in all_targets:
+            for job in await self._pending_jobs(cron, target, exclude=""):
+                payload = dict(getattr(job, "payload", None) or {})
+                run_at = _parse_iso(payload.get("run_at"), self.timezone)
+                if run_at is None or (local_now - run_at).total_seconds() <= 60:
+                    return 0
+
+        # 计算全主人的最近活跃时刻（用户发言、主动消息发出、最近调度时间）
+        chats_by_target: dict[str, dict] = {}
+        last_activity_ts = 0.0
+        bot_last_ts: dict[str, float] = {}
+        for bot, target in all_targets:
+            ch = self._chat(target)
+            chats_by_target[target] = ch
+            last_msg = ch.get("last")
+            ts_val = max(_msg_ts(last_msg), float(self._last_dispatched_ts.get(target) or 0.0))
+            if ts_val > last_activity_ts:
+                last_activity_ts = ts_val
+            if ts_val > bot_last_ts.get(bot, 0.0):
+                bot_last_ts[bot] = ts_val
+        if companion is not None:
+            ws = companion.safe("_data", default={})
+            if isinstance(ws, dict):
+                w_ts = float((ws.get("wake_session") or {}).get("ts") or 0.0)
+                if w_ts > last_activity_ts:
+                    last_activity_ts = w_ts
+        if last_activity_ts <= 0:
+            return 0
+
+        # 确定性 1~1.5 小时安静阈值（同一安静窗口稳定，不卡整点）
+        anchor_bucket = int(last_activity_ts // 600)
+        seed_num = sum((idx + 1) * ord(ch) for idx, ch in enumerate(f"{day_str}:{anchor_bucket}"))
+        span = max(1, IDLE_POKE_MAX_SECONDS - IDLE_POKE_MIN_SECONDS)
+        gap_seconds = IDLE_POKE_MIN_SECONDS + (seed_num % span)
+        if now_ts - last_activity_ts < gap_seconds:
+            return 0
+
+        # 筛选此刻清醒、不忙、未触发防刷屏、情绪平和的角色，优先选更久没说话的那一位
+        mood_snap = companion.safe("get_master_mood", local_now, default={}) if companion is not None else {}
+        per_bot_mood = mood_snap.get("per_bot") if isinstance(mood_snap, dict) else {}
+        candidates: list[tuple[float, str, str, dict]] = []
+        for bot, target in all_targets:
+            cur = store.current(bot, flat)
+            ref = cur if cur is not None else store.last_activity(bot, flat)
+            if ref is None or is_sleep(ref):
+                continue
+            doing_txt = str(ref.get("doing") or "")
+            if any(w in doing_txt for w in _IDLE_BUSY_WORDS):
+                continue
+            b_mood = per_bot_mood.get(bot) if isinstance(per_bot_mood, dict) else {}
+            if isinstance(b_mood, dict) and int(b_mood.get("level") or 0) >= 2:
+                continue
+            if self._hush_reason(target, now_ts):
+                continue
+            candidates.append((bot_last_ts.get(bot, 0.0), bot, target, ref))
+        if not candidates:
+            return 0
+
+        candidates.sort(key=lambda x: x[0])
+        _lts, chosen_bot, chosen_target, ref = candidates[0]
+        poke_key = f"idle_poke:{day_str}:{int(last_activity_ts)}"
+        fired = store.fired_msgs(chosen_bot)
+        if poke_key in fired:
+            return 0
+
+        # 拼装带现场感的随口起头引子（此刻在干嘛 + 心情 + 另一位室友在干嘛）
+        doing_now = clean_line(ref.get("doing") or "", 48)
+        place_now = clean_line(ref.get("place") or "", 28)
+        mood_now = clean_line(ref.get("mood") or "", 40)
+        peer_bits: list[str] = []
+        for other_bot in bot_list:
+            if other_bot == chosen_bot:
+                continue
+            o_cur = store.current(other_bot, flat)
+            if o_cur is not None and not is_sleep(o_cur):
+                o_lbl = (self.label_fn(other_bot) if callable(self.label_fn) else "") or other_bot
+                o_doing = clean_line(o_cur.get("doing") or "", 32)
+                if o_doing:
+                    peer_bits.append(f"{o_lbl}正在{o_doing}")
+        scene_bits: list[str] = []
+        if place_now and doing_now:
+            scene_bits.append(f"你这会儿在{place_now}（{doing_now}）")
+        elif doing_now:
+            scene_bits.append(f"你这会儿正{doing_now}")
+        if mood_now:
+            scene_bits.append(f"心情：{mood_now}")
+        if peer_bits:
+            scene_bits.append("，".join(peer_bits))
+        scene_prefix = ("；".join(scene_bits) + "。") if scene_bits else ""
+        quiet_mins = max(1, int(round((now_ts - last_activity_ts) / 60.0)))
+        purpose = (
+            f"{scene_prefix}已经差不多 {quiet_mins} 分钟没跟主人搭话了——不用找正事借口，"
+            "顺着你眼下的心情随便戳他一句（聊眼前看到的小事、吐槽下室友、撒个娇、或者随口问个小问题都行）"
+        )
+
+        self.install_gate()
+        at = (local_now + datetime.timedelta(seconds=random.randint(25, 65))).replace(microsecond=0)
+        meta = {
+            "kind": "idle_poke",
+            "bot": chosen_bot,
+            "date": at.date().isoformat(),
+            "minute": at.hour * 60 + at.minute,
+            "postponed": 0,
+            "purpose": purpose,
+            "msg_kind": "casual",
+        }
+        if await self._add_job(cron, meta, chosen_target, at):
+            store.mark_msg_fired(chosen_bot, poke_key)
+            logger.info(
+                "[super_enhance/life] [%s] 安静满 %d 分钟且此刻闲着，已排 %s 空闲随口聊",
+                chosen_bot, quiet_mins, at.strftime("%H:%M:%S"),
+            )
+            return 1
+        return 0
+
     def on_entries_dropped(self, who: str, entry_keys: set[str] | list[str]) -> None:
         """WorldStore 删除或打断条目时的回调：撤除关联未发 cron 任务，并回退未发出的 fired_msgs 标记。"""
         bot = str(who or "").strip()
@@ -976,7 +1204,9 @@ class ProactivePlanner:
                 continue
             candidates.append(bot)
         if not candidates:
-            logger.info("[super_enhance/life] 主人醒来时没有角色清醒在屋，不发穿帮问候")
+            if self.companionship is not None:
+                self.companionship.safe("record_master_wake", local_now, ())
+            logger.info("[super_enhance/life] 主人醒来时没有角色清醒在屋，不发穿帮问候（已记录起床，等回屋时首次照面补招呼）")
             return 0
 
         # 决定先后顺序：有睡期暂存事项或做了早饭的优先先打招呼，其余按日期奇偶轮转先后，但所有在屋清醒角色都发
@@ -1024,6 +1254,8 @@ class ProactivePlanner:
                     bot_created += 1
             if bot_created:
                 logger.info("[super_enhance/life] [%s] 主人睡醒且角色在屋，已排 %s 醒来招呼", bot, at.strftime("%H:%M:%S"))
+        if self.companionship is not None:
+            self.companionship.safe("record_master_wake", local_now, ordered)
         return created
 
     def _targets(self, bot: str) -> list[str]:
@@ -1554,12 +1786,18 @@ class ProactivePlanner:
                 if self._effective_msg_kind(meta) == "repair" and meta.get("bot"):
                     self._last_repair_sent_ts[str(meta["bot"])] = sent
                 if self.companionship is not None:
-                    self.companionship.safe("consume_deferred", meta["bot"], timeutil.now(self.timezone))
+                    now_local = timeutil.now(self.timezone)
+                    self.companionship.safe("consume_deferred", meta["bot"], now_local)
+                    self.companionship.safe("mark_wake_greeted", meta["bot"])
             else:
                 if sent > 0:
                     self._last_dispatched_ts[target] = sent
                 else:
                     self._last_dispatched_ts.pop(target, None)
+                if self.companionship is not None:
+                    now_local = timeutil.now(self.timezone)
+                    if self.companionship.safe("resting", now_local, default=False):
+                        self.companionship.safe("defer_notice", meta["bot"], meta, now_local)
             logger.info(
                 "[super_enhance/life] [%s] 主动对话（%s，原定 %s）%s",
                 meta["bot"],
@@ -1958,14 +2196,24 @@ class ProactivePlanner:
         if companion is not None:
             # 「【与主人相处的近况】」已由 service.on_llm_request 通过 world_text 统一注入上下文，此处只补睡期未发提醒。
             deferred_items = companion.safe("deferred_for", bot, local_now, default=[]) or []
-            deferred_texts = [
-                clean_line(x.get("text") if isinstance(x, dict) else x, 80)
-                for x in deferred_items
-                if clean_line(x.get("text") if isinstance(x, dict) else x, 80)
-            ]
+            deferred_texts = []
+            for x in deferred_items[-3:]:
+                raw_txt = clean_line(x.get("text") if isinstance(x, dict) else x, 80)
+                if not raw_txt:
+                    continue
+                when_prefix = ""
+                if isinstance(x, dict) and x.get("ts"):
+                    try:
+                        dt = datetime.datetime.fromtimestamp(float(x["ts"]), self.timezone)
+                        when_prefix = f"{timeutil.day_hm(dt)} " if dt.date() != local_now.date() else f"{dt.strftime('%H:%M')} "
+                    except Exception:
+                        when_prefix = ""
+                deferred_texts.append(f"{when_prefix}{raw_txt}")
             if deferred_texts:
                 lines.append(
-                    "另外，主人刚才睡觉那阵子你有件事没吵他（%s），要是顺口可以自然带一句，不顺口也不必硬提。"
+                    "另外，之前主人睡觉期间有件事已经发生了、当时没吵他（%s）。"
+                    "注意这是之前发生并已结束的事（不是你此刻正在做的，人也不在那儿了），"
+                    "要是顺口可以当成稍早的小见闻自然带一句，别说成眼下还在现场，不顺口也不必硬提。"
                     % "；".join(deferred_texts)
                 )
 
@@ -1989,15 +2237,23 @@ class ProactivePlanner:
         lines.append("")
         if kind == "question":
             lines.append("调用 send_message_to_user 把这句问出去（必须发，不要调用 stay_silent；发出后本轮自动结束，不会重复外发）。")
-        elif kind in MUST_SEND:
-            lines.append(
-                "顺着你眼下正在做的事和你们平时的相处语气自然说就行。"
-                "调用 send_message_to_user 把话发给主人（不要调用 stay_silent；发出后本轮自动结束，不会重复外发，除非主人后来定的规矩明确不许这会儿找他）。"
-            )
         else:
             lines.append(
-                "顺着你眼下正在做的事和你们平时的相处语气自然说就行，长短随你当时的心情。"
-                "决定发就调用 send_message_to_user 把话发给主人（发出后本轮自动结束，不会重复外发）；"
-                "要是看上面的聊天记录觉得这事刚聊过、眼下没必要再发，就什么工具也别调（不要调 stay_silent），直接回一句「暂不发」结束（这句话不会发给主人）。"
+                "开口感觉：像同屋里随口搭话一样自然起头，别写成「主人，我做完了A、正在做B、等会儿做C！」那种工作进度播报；"
+                "不必每次都用「主人，」起手或感叹号收尾，挑眼下最想说的一个点聊开，留个话头、小悬念或小问题让主人好接话。"
+                "想分两句说也可以在 send_message_to_user 的 messages 里拆成 1~2 条短气泡。"
             )
+            lines.append(
+                "如果眼下正好撞见有画面感的东西（好看的海景天色、稀奇物件、刚做好或翻车的菜、挂好的小东西）真想给主人看一眼，"
+                "可以先用 show_view 看满意再用 send_view 一起发；平时随口说话不用勉强发图。"
+            )
+            if kind in MUST_SEND:
+                lines.append(
+                    "调用 send_message_to_user 把话发给主人（不要调用 stay_silent；发出后本轮自动结束，不会重复外发，除非主人后来定的规矩明确不许这会儿找他）。"
+                )
+            else:
+                lines.append(
+                    "决定发就调用 send_message_to_user 把话发给主人（发出后本轮自动结束，不会重复外发）；"
+                    "要是看上面的聊天记录觉得这事刚聊过、眼下没必要再发，就什么工具也别调（不要调 stay_silent），直接回一句「暂不发」结束（这句话不会发给主人）。"
+                )
         return "\n".join(lines)

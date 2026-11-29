@@ -567,6 +567,8 @@ class Companionship:
         return sorted(found, key=lambda x: float(x.get("ts") or 0))[-2:]
 
     def defer_notice(self, bot, meta_or_kind, now_or_text=None, maybe_now=None):
+        """将主人睡觉期间没发的趣事/打算/成果暂存起来，等主人醒来后顺嘴一起提。"""
+        _SKIP_PURE_WORDS = ("道早安", "说早安", "道晚安", "说晚安", "跟主人道早安", "跟主人说晚安")
         if isinstance(meta_or_kind, dict):
             meta = meta_or_kind
             now = now_or_text or self.world.now_local()
@@ -577,15 +579,17 @@ class Companionship:
                 purpose or "，".join(str(done.get(k) or "") for k in ("doing", "result") if done.get(k)).strip("，"),
                 240,
             )
-            if not body or kind in ("meal", "out", "back"):
+            if not body or kind in ("meal", "out", "back", "morning", "night", "idle_poke", "wake_greet"):
                 return
-            if kind == "segment" and any(w in body for w in ("早安", "晚安", "吃饭", "开饭", "出门", "回来")):
+            if kind == "segment" and (body in ("早安", "晚安") or any(w in body for w in _SKIP_PURE_WORDS)):
                 return
         else:
             kind = str(meta_or_kind or "")
             body = clean_text(now_or_text, 240)
             now = maybe_now or self.world.now_local()
-            if not body or kind in ("meal", "out", "back"):
+            if not body or kind in ("meal", "out", "back", "morning", "night", "idle_poke", "wake_greet"):
+                return
+            if kind == "segment" and (body in ("早安", "晚安") or any(w in body for w in _SKIP_PURE_WORDS)):
                 return
         notices = self._data()["notices"]
         if any(x["bot"] == bot and x["text"] == body and not x.get("used_at") for x in notices):
@@ -593,6 +597,50 @@ class Companionship:
         notices.append({"bot": bot, "scene": self._scene(), "text": body, "ts": self._ts(now)})
         self._data()["notices"] = notices[-64:]
         self._save()
+
+    def record_master_wake(self, now=None, greeted_bots=()) -> None:
+        """记录主人最近一次起床时刻及已在屋打过招呼的角色，供外出角色回屋首次见面衔接。"""
+        moment = now or self.world.now_local()
+        self._data()["wake_session"] = {
+            "ts": self._ts(moment),
+            "at": fmt_time(moment.replace(tzinfo=None) if getattr(moment, "tzinfo", None) is not None else moment),
+            "greeted": [str(b) for b in (greeted_bots or ()) if str(b)],
+        }
+        self._save()
+
+    def mark_wake_greeted(self, bot: str) -> None:
+        """标记该角色已在主人本次起床后与主人打过照面，不再重复触发回屋补招呼。"""
+        bot_id = str(bot or "").strip()
+        if not bot_id:
+            return
+        ws = self._data().get("wake_session")
+        if not isinstance(ws, dict):
+            return
+        greeted = list(ws.get("greeted") or [])
+        if bot_id not in greeted:
+            greeted.append(bot_id)
+            ws["greeted"] = greeted
+            self._save()
+
+    def needs_return_wake_greet(self, bot: str, now=None, max_hours: float = 4.0) -> bool:
+        """主人刚醒来不久（默认 4 小时内）、仍清醒且该角色尚未打过醒后照面时返回 True。"""
+        bot_id = str(bot or "").strip()
+        if not bot_id:
+            return False
+        moment = now or self.world.now_local()
+        if self.resting(moment):
+            return False
+        ws = self._data().get("wake_session")
+        if not isinstance(ws, dict):
+            return False
+        wake_ts = float(ws.get("ts") or 0.0)
+        if wake_ts <= 0:
+            return False
+        elapsed = self._ts(moment) - wake_ts
+        if elapsed < 0 or elapsed > max_hours * 3600.0:
+            return False
+        greeted = [str(b) for b in (ws.get("greeted") or [])]
+        return bot_id not in greeted
 
     def deferred_for(self, bot, now=None) -> list:
         moment = now or self.world.now_local()
@@ -624,11 +672,28 @@ class Companionship:
         return count
 
     def extra_note_lines(self, bot, now=None) -> list[str]:
-        items = self.deferred_for(bot, now)
+        moment = now or self.world.now_local()
+        items = self.deferred_for(bot, moment)
         if not items:
             return []
+        tz = getattr(self.world, "tz", None)
+        parts = []
+        for x in items[-3:]:
+            txt = str(x.get("text") or "").strip()
+            if not txt:
+                continue
+            prefix = ""
+            if x.get("ts"):
+                try:
+                    dt = datetime.datetime.fromtimestamp(float(x["ts"]), tz)
+                    prefix = dt.strftime("%H:%M ")
+                except Exception:
+                    prefix = ""
+            parts.append(f"{prefix}{txt}")
+        if not parts:
+            return []
         return [
-            "主人刚才休息时留着没吵他的事：" + "；".join(x["text"] for x in items[-3:])
+            "主人之前休息时已经发生过、当时没吵他的事（不是此刻正在做的）：" + "；".join(parts)
         ]
 
     def is_protected_intent(self, token: str) -> bool:
