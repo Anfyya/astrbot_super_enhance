@@ -109,17 +109,20 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
      · 未标短事的插曲候选按常理写足 **≥15 分钟**；其余日常活动和顺手小动作均按真实耗时如实写。上面今天已经做完的普通事，别再原样做一遍。
 3. **每段写 state，三选一**：「做事」「闲着」「睡觉」。
    - **没事就写闲着，可以很久（最长 3 小时 / 180 分钟），不用把时间填满**：她手上没有打算、约定、规矩要做的事，也没什么想做的，或者在养病躺着、炉边发呆、等人回来，就写一段闲着，state 填「闲着」；可以照上面「闲着的样子」写（同一条闲着编号本轮允许重复用），也可以 `from` 填 `"self"` 按当下实况自己写。
-   - **「闲着」也支持可选分步 `steps`**：纯安静歇着时 `steps` 填 `[]`；如果闲着期间穿插 1~5 分钟顺手小动作（比如躺被窝歇 60 分钟 → 抿口温水 2 分钟 → 闭眼打盹 90 分钟），直接写进闲着段的 `steps` 里，需要记账的 `things`/`items` 照常按 `step` 挂上去（`money` 填 `[]`，`result` 填 `""`），不用为了喝口水、掖被角把闲着劈碎单开做事段！
+   - **「闲着」也支持可选分步 `steps`**：纯安静歇着时 `steps` 填 `[]`；如果闲着期间穿插 1~5 分钟顺手小动作（比如躺被窝歇 60 分钟 → 抿口温水 2 分钟 → 闭眼打盹 90 分钟），直接写进闲着段的 `steps` 里（**注意：一旦写了 `steps`，各步 `minutes` 加起来必须等于这段闲着的总时长，别只写一个 2 分钟小动作把剩下歇着的时间漏掉**），需要记账的 `things`/`items` 照常按 `step` 挂上去（`money` 填 `[]`，`result` 填 `""`），不用为了喝口水、掖被角把闲着劈碎单开做事段！
    - 凡是不改变任何东西（没开火、没动食物/物品/钱、也没同行人、也不发消息）的 `self`/`routine` 事，超过 30 分钟不要写成「做事」，请直接写成「闲着」（或把小动作缩成相邻段里几分钟的一步）。
    - 拿起「手边的消遣」来做是做事：state 填「做事」，照常写 steps，result 写做到哪了（看到哪、织了多少）；做到一半去忙别的，回头可以接着做。
    - 睡觉 state 填「睡觉」（见第 5 条）。其余的段都填「做事」。
 4. 每段写 at_home 和 meal：at_home 是这段她人在不在宿舍（屋里、院子、廊下、门口、后头小屋都算 true；出了宿舍去别处、走在路上都算 false）；meal 是这段是不是正在吃饭（吃早饭午饭晚饭、夜宵算 true；做饭、摆碗筷、洗碗都不算）。
-5. 睡觉也是一段：到了她今天定的入睡时刻，就写一段睡觉，state 填「睡觉」，从入睡时刻一直写到第二天定的起床时刻；睡前那段要在入睡时刻结束。过了入睡时刻还醒着的（比如答应了陪主人熬夜），那件事做完就接着写睡觉，睡到起床时刻。睡觉这段的 place 三选一：「船屋·船舱地铺」「船屋·船舱吊床」「船屋·船舱砖炕」，doing 和 public 都要写明睡在哪、盖的什么被子或毯子（严格照家里现存被褥写，谁盖哪床不能撞车，绝不凭空多编被子，如 public 写「盖着薄被睡了」「裹着旧毛毯睡了」），让世界线和同伴一眼看清各自盖着什么；吊床只睡得下一个人，砖炕最多睡两个人（主人加一个），地铺能睡两个人。
+5. **没有固定的入睡/起床钟点与三餐死时段，睡不睡、几点睡、睡到几点以及何时吃饭全由你按当下实况自然决定**：
+   - 亚托莉日常稍微跟着主人的作息节奏：晚上主人已经睡下、屋里安静下来，她手头收尾（如写完日志）就自然睡到天亮；主人半夜还醒着在聊天就不机械到点去睡（熬太晚困了也可以自然先睡）。
+   - 丛雨按人设不必每天睡，累了、病了、犯困或屋里安静就自然睡到天亮；不困也能醒着，但夜深了严禁为了打发时间反复编擦桌子、核对钱或翻肉这类空转家务。
+   - 若决定睡觉，state 填「睡觉」，可从入睡一口气写到第二天自然醒来（通常 6~8 点多，不受 4 小时截止时刻限制，避免半夜无意义截断）。睡觉这段的 place 三选一：「船屋·船舱地铺」「船屋·船舱吊床」「船屋·船舱砖炕」，doing 和 public 都要写明睡在哪、盖的什么被子或毯子（严格照家里现存被褥写，谁盖哪床不能撞车，绝不凭空多编被子，如 public 写「盖着薄被睡了」「裹着旧毛毯睡了」），让世界线和同伴一眼看清各自盖着什么；吊床只睡得下一个人，砖炕最多睡两个人（主人加一个），地铺能睡两个人。
 6. 下面「还没做的约定」里有钟点的：到那个钟点她要已经在约定的地方、和约定的人在一起。要换地方的，在那之前写一段赶过去，留足路上的工夫；约定那件事从约定的钟点开始写。
 7. **不许生成主人的条目，也不许替主人编他做了什么、说了什么、吃了什么、听了什么或怎么回应。** 不仅禁止替主人编台词，也**严禁在 `doing`/`steps`/`result`/`mood` 里把主人的任何动作、在场反应或互动结果写成既定事实**（比如「主人热乎乎吃上了三只汉堡」「新发现说给主人了」「跟主人一起摊开海图圈完位置」「挨着主人聊天搭话」——哪怕没写主人说话也不行！）。主人在哪只看「主人最近的动向」：他最后说在哪、之后没说离开，她们可以在同屋安静做自己的事；他说了出门、去上课、睡了这类，就照那个写，别写他在场。**凡是想找主人互动的事（叫主人开饭、把刚发现的旧铺面或趣事讲给主人听、拿海图或物件找主人商量），补写里只写到她这边做好准备这一步**（例如做好饭菜摆上桌给主人留出热份、自己吃自己的；或回船屋摊开旧海图先把发现的位置圈好记牢），并把真正开口讲给主人听、叫主人吃饭或问主人拿主意交给对应段的 `send_msg: true` 或 `ask_master`（到点触发实际对话），**严禁把「讲给主人听、一起商量完、主人吃上了」直接静音演进段里跳过实际对话**。**主人眼下在船屋里且没到你们明确约好钟点的出发时刻前，严禁补写擅自写 `at_home=false` 且 `with` 里带上 `"master"` 强行把主人带出门**（想约主人出门请先在家标 `send_msg: true` 开口喊他，或用 `ask_master` 问准点，或自己单独去办不写 `master`）。只有两种例外：① 约好了具体钟点的约定/打算（如明确写着 14:00 一起出海），到点才写成和主人一起出门；② 主人已经自己出门在外头了，之后同一趟里接着往下的段才写 `"master"`。**只要带主人一起出了门（`at_home=false` 且 `with` 含 `"master"`），回家的路途段也必须把 `"master"` 写进 `with` 一起带回来，严禁中途把主人丢在外面自己回家；带回到家就为止，到家之后（`at_home=true` 的段）她们各做各的事，不再把 `"master"` 写进 with。** 在家吃饭时，若主人清醒在家，她俩做好摆桌并给主人盛好或留好温着，标 `send_msg: true` 叫主人开饭（同屋一起开饭可在 `with` 里记上 `"master"`，但严禁替主人编吃没吃、吃多少、怎么聊——这些全留给实际对话）；主人睡着或外出不在家时 `with` 里一律不写 `"master"`；主人明确约好钟点一起办的事才在外出段 `with` 里写 `"master"`，除此之外不擅自把 `"master"` 写进 `with`。
    做给主人的、拿主人买回来的东西做的，那份是主人的：做好了端给主人或者给他留着，她们别再吃它、分它；主人吃没吃、剩下的给谁，后面聊天里定。
    「主人说过他要做的事」分两种：只是他自己去做的（上课、出门办事），那段时间他人不在，别把她们写成和他在一起；写着要她们做、或者和她们一起做的（比如晚上和亚托莉一起吃帝王蟹），就是交给她们的事，照着排进去，到时候写成和主人一起，with 写上 "master"——这是照主人说过的写，不算替他编。
-8. 约束优先级最高：写着不许出门的，这段时间就得在屋里。照主人的意思守，别钻字眼上的空子：「不许捞她上来」就别改成给她送饭、递东西，「不许出门」就别叫人把东西送进来。主人罚她的事（扔下水、关在外头、罚站这类），别人也别背着主人替她松；想替她求情的，填 ask_master 问主人一句，主人点头才做。
+8. 约束优先级最高：写着不许出门的，这段时间就得在屋里。照主人的意思守，别钻字眼上的空子：「不许捞她上来」就别改成给她送饭、递东西，「不许出门」就别叫人把东西送进来。主人罚她的事（扔下水、关在外头、罚站这类），别人也别背着主人替她松；想替她求情的，填 ask_master 问主人一句，主人点头才做。**凡是「生效中的约束」里写着的状态（如发高烧、生病、受伤等），在约束被解除之前，补写严禁擅自写“睡一觉就好了/烧退了大半/没事了”自愈翻篇；没有满足对应解除条件或真实处理措施前，症状必须持续甚至反复加重。**
 9. public 是住在一起的人自然会知道的粗粒度信息（人在哪、大概在干哪类事），可以为空。doing 是细节。
    两人在一起的时段，两边的 start/end 和共同的事要一致，with 互相写上对方的 key；对方手上的事还没做完的，别写成和她在一起。对方不在「这次要你写的」里时，她那段时间做什么以「她们此刻手上的事」和「已经排好、这次不改的」为准，你改不了：只有她那边写的也是这件事、也在这个地方，才能写成和她一起；不然就别把她写进来。
    丛雨一般人看不见：她一个人在外面时，店家、摊主、路人都看不见她，不会跟她说话、招呼她、夸她、把东西递给她；买东西照常把钱搁在柜台上、自己拿。
@@ -1642,45 +1645,9 @@ class LifeStep:
 
 
     def _routine_block(self, bots: list, now: datetime.datetime) -> str:
-        lines = []
-        for bot in bots:
-            base = self.world.routine(bot)
-            plan = self.world.day_plan(bot, now.date().isoformat())
-            tomorrow = self.world.day_plan(bot, (now.date() + datetime.timedelta(days=1)).isoformat())
-            if not base:
-                lines.append("- %s：还没有作息骨架" % (self.label(bot) or bot))
-                continue
-            meals = "、".join(base.get("meals") or []) or "（没定）"
-            # 今天的种子抽了吃哪几顿，就只写那几顿（老种子没抽，照旧写三餐时段）
-            today = meal_slots((self._seed_for(now.date().isoformat()) or {}).get("meals"), list(base.get("meals") or []))
-            day0, day1 = now.date().isoformat()[5:], (now.date() + datetime.timedelta(days=1)).isoformat()[5:]
-            sleep = "%s 定的 %s" % (day0, plan.get("sleep") or "?")
-            wake_at = parse_time("%s %s" % (now.date().isoformat(), plan.get("wake"))) if plan.get("wake") else None
-            if wake_at is not None and now.replace(tzinfo=None) < wake_at:
-                # 过了半夜、还没到这天起床的时候：这会儿还是前一晚那一觉，别把这天晚上的入睡当成还没到
-                last_day = now.date() - datetime.timedelta(days=1)
-                last = self.world.day_plan(bot, last_day.isoformat())
-                sleep = "%s 晚上定的 %s；现在是夜里，还没到 %s 定的起床时刻" % (
-                    last_day.isoformat()[5:], last.get("sleep") or "?", day0)
-            lines.append(
-                "- %s：起床 %s（%s 定的 %s，%s 定的 %s）、入睡 %s（%s）、%s%s"
-                % (
-                    self.label(bot) or bot,
-                    base.get("wake") or "?",
-                    day0,
-                    plan.get("wake") or "?",
-                    day1,
-                    tomorrow.get("wake") or "?",
-                    base.get("sleep") or "?",
-                    sleep,
-                    today or "平时三餐在这几个时间段里：%s" % meals,
-                    "；备注：%s" % base["notes"] if base.get("notes") else "",
-                )
-            )
+        """不再注入固定的精确起床/入睡分钟和三餐死时段，仅保留今日已吃正餐防重吃摘要。"""
         meal_done = self._today_meals_summary(bots, now.replace(tzinfo=None))
-        if meal_done:
-            lines.append(meal_done)
-        return "\n".join(lines) if lines else "（没有骨架）"
+        return meal_done.strip() if meal_done else ""
 
     @staticmethod
     def _meal_slot_of(dt: datetime.datetime) -> str:
@@ -2450,7 +2417,7 @@ class LifeStep:
         except Exception:
             logger.warning("[super_enhance/step] 天气时间线没拼上", exc_info=True)
         arrived = self._arrived_line(now).strip().lstrip("- ").strip()
-        routine = "作息骨架：\n" + self._routine_block(bots, now)
+        routine = self._routine_block(bots, now)
         slow_ctx, live_ctx = self._context_blocks_split(bots, now, tasks)
         horizon = fmt_time(max(min(x["start"] or now for x in tasks.values()), now) + datetime.timedelta(hours=HORIZON_HOURS))
         tail_turn = (
