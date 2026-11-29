@@ -84,7 +84,7 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
      · 手上那件写进 stale（第 16 条）定怎么收场，照常理和她自己的本事来：在足汤先擦干脚、穿好鞋，在外面吃东西先赶紧吃完，在做饭先关火，坐着摩天轮得等它转完下来（丛雨能穿墙、能飘，可以直接飘下来；亚托莉不行）；手上闲着、随时能停的写放下。
      · **不要替她另写一段「往那边去的路上」的无分步 activity**：不管她此刻在不在目的地，答应现在就去做的事一律只记成一条 `now: true` 打算（`intentions`），出门穿衣、赶路、办事、回屋全交给补写连贯拆段写分步。
      · 她明确说已经到了、已经做上或已经做完了，才照上一条记成她在做/做完那件事。之后她的话要是说明其实没去、改了主意、或者被叫去干别的了，按第 16 条把那段写进 stale，打算按第 14 条撤。
-   - "event"：做手上的事当中顺带发生的一件事（递了个东西、被摸了头、答应了什么），只有一个时刻，不写 end，不打断手上那件。主人生她的气、训她、骂她、跟她闹别扭、冷着她这类会让她心里放不下的事，也记一条 event，再写 upset: true（程序会让补写把她后面的安排照这件事重排）；主人说气消了、原谅她了、和好了的，不写 upset。
+   - "event"：做手上的事当中顺带发生的一件事（递了个东西、被摸了头、答应了什么），只有一个时刻，不写 end，不打断手上那件。主人生她的气、训她、骂她、跟她闹别扭、冷着她这类事，也照实记一条 event 即可（主人情绪档位与是否撤排后续世界线已由独立快裁判唯一负责，记录员不再额外触发情绪撤排）。
    她只是边做事边跟人说话，或者说的就是「今天的简略世界线」里标着「正在做」的那件，或者只是顺口提到/复述紧接着下一段「还没到」且距离原定开始时间只差约 10 分钟以内的同一件事，**什么都不用记**（不要新建 activity 覆盖原补写，不要写 stale，也不要记 `now: true` 打算）：聊天本身不算一件事。她说自己做了什么、在做什么，就算做了（哪怕听着像编的）。
    只有和她手上那件真冲突，才记一段新的 activity 把它换掉。真冲突是指：她说人在别的地方；她说那件事停下了、做完了；她说正在做的事和手上那件不可能同时做。只是没提手上那件、只提了其中一部分、或者说了件能同时做的小事，都不算冲突：能记成 event 就记 event，不然什么都不记。没说不等于没做。
    手上那段标着「闲着」的：她说开始做了一件具体的事（看书、出门、做饭……），就记一段新的 activity。
@@ -147,7 +147,7 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
 {{
   "entries": [
     {{"who": "napcat", "kind": "activity", "start": "2026-10-11 09:00", "end": "2026-10-11 09:40", "place": "", "at_home": true, "doing": "",
-      "public": "", "with": [], "training": "", "seen_by": [], "stove": "", "outfit": "", "lamp": false, "kerosene": false, "asked": false, "upset": false, "same_as": "", "quote": "摘一句原文"}}
+      "public": "", "with": [], "training": "", "seen_by": [], "stove": "", "outfit": "", "lamp": false, "kerosene": false, "asked": false, "same_as": "", "quote": "摘一句原文"}}
   ],
   "constraints": [
     {{"who": "napcat", "text": "练成收放之前不许出藏经阁", "public": "在藏经阁闭关练功",
@@ -293,7 +293,6 @@ class RecorderBatch:
     moved_map: dict[tuple[str, str], tuple[str, dict]] = field(default_factory=dict)
     same_as_movers: set[str] = field(default_factory=set)
     same_as_targets: set[str] = field(default_factory=set)
-    upset_events: list[dict] = field(default_factory=list)
 
 
 class Recorder:
@@ -1096,29 +1095,9 @@ class Recorder:
                 elif stop is None or stop > flat_now - datetime.timedelta(minutes=FREE_SHIFT_MINUTES):
                     # 补记很早以前的事不算；记的是现在、刚才的事才算改了她的现在
                     self._touch(who, parse_time(record.get("start")))
-            if record is not None and kind == "event" and who in bots and self._upset(raw):
-                # 主人训她、生她气：记入 upset_events 供 _apply_master_mood 做严格时间戳校对的 legacy 兼容，
-                # 避免批内先吵后和好时把旧 upset 倒推覆盖回「刚发火」
-                at = parse_time(record.get("start"))
-                if at is not None and at >= self._since(items, now) - datetime.timedelta(minutes=FREE_SHIFT_MINUTES):
-                    self.batch.upset_events.append({
-                        "who": who,
-                        "reason": clean_text(record.get("doing") or raw.get("doing"), 60),
-                        "at": at,
-                        "start": str(record.get("start") or ""),
-                    })
-                    if self._should_touch_legacy_upset(who, at, now, bots):
-                        logger.info("[super_enhance/world] 记录员记了%s的 %s「%s」，影响心情：后面排好的撤掉重排",
-                                    self.label(who) or who, record.get("id"), clean_text(record.get("doing"), 30))
-                        self._touch(who, max(at, flat_now))
+            # 注：主人情绪升档与情绪撤排已由独立快裁判 mood_judge 唯一接管，此处不再因 event 的 legacy upset 重复撤排未来世界线。
         # 记录员写了她和对方一起、却只给她记了：两人本来就在一起的，给对方也记上
         self._pair_up(records, umo, now)
-
-    @staticmethod
-    def _upset(raw: dict) -> bool:
-        """只认记录员显式标注的结构化 upset 字段，不再用正则猜测中文句子。"""
-        val = raw.get("upset")
-        return val is True or str(val or "").strip().lower() == "true"
 
     def _master_mood_prompt_line(self, bot: str, now: datetime.datetime) -> str:
         """向记录员提供当前主人情绪基线，便于慢通道准确校准。"""
@@ -1228,25 +1207,6 @@ class Recorder:
             return float(dt.timestamp())
         except Exception:
             return 0.0
-
-    def _should_touch_legacy_upset(self, who: str, at: datetime.datetime, now: datetime.datetime, bots: set[str]) -> bool:
-        """已有比该 upset 事件更晚的情绪记录（例如已和好）时，不再无谓撤排未来世界线。"""
-        companion = getattr(self, "companionship", None)
-        if companion is None:
-            return True
-        evt_ts = self._event_ts(at)
-        if evt_ts <= 0.0:
-            return False
-        snap = companion.safe("get_master_mood", now, default={}) or {}
-        row = (snap.get("per_bot") or {}).get(who) if isinstance(snap, dict) else None
-        inc = (snap.get("incidents") or {}).get(who) if isinstance(snap, dict) else None
-        existing_ts = max(
-            float((row or {}).get("msg_ts") or 0.0),
-            float((inc or {}).get("resolved_ts") or 0.0),
-        )
-        if existing_ts >= evt_ts:
-            return False
-        return True
 
     def _apply_master_mood(
         self,
