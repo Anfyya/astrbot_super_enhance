@@ -50,8 +50,8 @@ NIGHT_FROM = 18
 NIGHT_UNTIL = 6
 # 一段最长多久（睡觉除外）
 MAX_SEGMENT_HOURS = 4
-# 闲着一段最长多久（分钟）：歇够了补写接着想下一件事
-MAX_IDLE_MINUTES = 60
+# 闲着一段最长多久（分钟）：歇够了补写接着想下一件事（最长 3 小时，支持内嵌顺手小步）
+MAX_IDLE_MINUTES = 180
 # 睡觉那段最长多久
 MAX_SLEEP_HOURS = 14
 # 快到点的几位在多少分钟内要接着写的，顺带一起写
@@ -99,12 +99,18 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 
 1. 只写下方「这次要你写的」里列出的人。每人从下面给的时刻开始，按时间顺序写几段，首尾相接、不重叠；最后一段的结束时间必须晚于下方给出的「现在」时刻。一次最多写到下方给出的「本次截止时刻」左右，不要把后面一整天都写完（睡觉那段除外，可以一直写到第二天起床）。
    **地方也要接上**：每人这次的第一段，从她上一段结束时人在哪、在干什么接下去（「这次要你写的」里写着那时候她在哪、结果怎样）。上一段结束时她还在路上、还在外面的，先把路走完——写一段走回去，或者这一段第一步就是走回去——到了地方才做下一件；不许上一段还在外面、下一段一开头就已经在屋里。段和段之间换到远一点的地方，中间也要写路上（在宿舍里换个屋子不用单写）。出门在外的事写到她到了地方为止，不许停在半路；快到本次截止时刻时正在路上的那段可以多写一点，把路走完。
-2. **一段只写一件事，且长短严格按三档标签走**：doing 只写这件事是什么（一句话），result 写这件事最后的结果（修好了没、找着没、码了多少公斤柴这类，一句；不算一步、没有分钟；state 是「闲着」「睡觉」的段不写），不要把几件事用「然后」「又」「再」串在同一段里。steps 把这件事按先后分成 1–5 步，每步写 text（一句，这一阵子她一直在干什么，写成能持续这一步那么多分钟的事）和 minutes（这一步按常理要几分钟）；最后一步顺带收尾归位即可，做完就接着做下一件事。**这段做多久就是各步 minutes 加起来**，程序按它算结束时间，end 照着算好写上就行（洗碗十来分钟、吃饭二三十分钟、看书一两个小时……）；state 是「闲着」「睡觉」的段不写 steps，end 照常写。**三档时长硬区分（严禁自己瞎猜）**：
-   - 标着「短事·5~10分钟」的，以及**本来几分钟就能办完的短跑腿/传话/近路往返/热菜取物/穿脱换衣**（例如船屋紧挨防波堤和码头，出门追上刚走的人喊句话再走回船舱总共也就 5~10 分钟）：**照真实常识写 1~2 步、总计 3~12 分钟利索收工**，严禁强行拆段注水拉成二三十分钟；
-   - 标着「大活·可干半天~一整天」的：这是正经体力重活或整天大工程（比如拉圆木+劈满棚下大柴垛、出海深潜打捞、全屋大扫除大晒洗、集中检修船屋、煮盐棚帮大半天工），**放开去干！单段至少 ≥45 分钟、可一直写到 1.5~3.5 小时，而且允许分多段干一整天**（中间到点照常做饭吃饭、喝水歇会儿，歇完/吃完下一段 `from` 填 `"continue:前段事"` 接着干透，直到把柴垛真正堆满或整件大活完工，绝不被零碎小插曲打断、也不受「一天只做一次」限制）；
-   - 其余正经的常规中段活动（做饭吃饭、看书画画、洗漱整理、进镇采买逛街等，以及未标短事的插曲候选）：须按常理扎实展开到 **≥15 分钟**（通常 20~60 分钟），不得敷衍成几分钟。上面今天已经做完的普通事，别再原样做一遍。
+2. **一段 = 一件有目的的事，或者一段闲着；分步按真实耗时写，绝不注水**：
+   - doing 写这段是什么（一句话）；result 写做事段最后的结果（修好了没、找着没、码了多少公斤柴这类，一句，不算一步；state 是「闲着」「睡觉」的段填 ""）。
+   - steps 把这段按先后分成 1–5 步，每步写 text 和**实际要几分钟**（minutes，真实几分钟就写几分钟，严禁把 1~3 分钟动作硬凑成 15~30 分钟）。**有 steps 时，这段做多久就是各步 minutes 加起来**，程序按它算结束时间，end 照着算好写上就行。
+   - **同一个地方几分钟的顺手小动作（倒水、喝水、掖被角、脱鞋盖被、摆衣服、收剩菜、递东西）写成当前段或相邻段里的一步（1~5 分钟），不单开段，也不写 `with`；换地方、换一件有目的的事才开新段**（不要把不同地点的两件事硬凑成一段）。
+   - **三档时长参考**：
+     · 标着「短事·5~10分钟」的，以及近路短跑腿/传话/热菜取物/穿脱换衣：1~2 步、总计 **3~12 分钟**利索收工；
+     · 标着「大活·可干半天~一整天」的（如拉圆木劈满柴垛、出海深潜打捞、全屋大扫除、集中检修、煮盐棚帮大半天工）：**单段 ≥45 分钟（可 1.5~3.5 小时）**，允许跨多段中间吃饭歇息后 `from` 填 `"continue:前段事"` 干透，绝不被零碎小插曲打断、不受「一天只做一次」限制；
+     · 未标短事的插曲候选按常理写足 **≥15 分钟**；其余日常活动和顺手小动作均按真实耗时如实写。上面今天已经做完的普通事，别再原样做一遍。
 3. **每段写 state，三选一**：「做事」「闲着」「睡觉」。
-   - 没事就写闲着：她手上没有打算、约定、规矩要做的事，也没什么想做的，就写一段闲着，state 填「闲着」：doing 照上面「闲着的样子」里她的写，steps 留空。闲着一段最长一小时，歇够了就接着写下一件事（也可以再歇一段）。
+   - **没事就写闲着，可以很久（最长 3 小时 / 180 分钟），不用把时间填满**：她手上没有打算、约定、规矩要做的事，也没什么想做的，或者在养病躺着、炉边发呆、等人回来，就写一段闲着，state 填「闲着」；可以照上面「闲着的样子」写（同一条闲着编号本轮允许重复用），也可以 `from` 填 `"self"` 按当下实况自己写。
+   - **「闲着」也支持可选分步 `steps`**：纯安静歇着时 `steps` 填 `[]`；如果闲着期间穿插 1~5 分钟顺手小动作（比如躺被窝歇 60 分钟 → 抿口温水 2 分钟 → 闭眼打盹 90 分钟），直接写进闲着段的 `steps` 里，需要记账的 `things`/`items` 照常按 `step` 挂上去（`money` 填 `[]`，`result` 填 `""`），不用为了喝口水、掖被角把闲着劈碎单开做事段！
+   - 凡是不改变任何东西（没开火、没动食物/物品/钱、也没同行人、也不发消息）的 `self`/`routine` 事，超过 30 分钟不要写成「做事」，请直接写成「闲着」（或把小动作缩成相邻段里几分钟的一步）。
    - 拿起「手边的消遣」来做是做事：state 填「做事」，照常写 steps，result 写做到哪了（看到哪、织了多少）；做到一半去忙别的，回头可以接着做。
    - 睡觉 state 填「睡觉」（见第 5 条）。其余的段都填「做事」。
 4. 每段写 at_home 和 meal：at_home 是这段她人在不在宿舍（屋里、院子、廊下、门口、后头小屋都算 true；出了宿舍去别处、走在路上都算 false）；meal 是这段是不是正在吃饭（吃早饭午饭晚饭、夜宵算 true；做饭、摆碗筷、洗碗都不算）。
@@ -195,7 +201,8 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 - `"doing"`: 一句话写清这段做什么（非空）。
 - `"state"`: 三选一必填 `"做事"` | `"闲着"` | `"睡觉"`。
   - 当 `"state": "做事"` 时：`"steps"` 必填 1~5 步数组 `[{{"text": "...", "minutes": 15}}]`，`"result"` 必填非空结果句；
-  - 当 `"state": "闲着"` 或 `"睡觉"` 时：`"steps"` 填 `[]`，`"result"` 填 `""`，`"things"` 与 `"items"` 填 `[]`。
+  - 当 `"state": "闲着"` 时：`"result"` 填 `""`，`"money"` 填 `[]`；纯粹安静歇着时 `"steps"`、`"things"`、`"items"` 填 `[]`，若闲着期间穿插 1~5 分钟顺手小动作则可在 `"steps"` 写 1~5 步并按 `step` 在 `"things"`/`"items"` 记账（整段总长 ≤180 分钟）。
+  - 当 `"state": "睡觉"` 时：`"steps"` 填 `[]`，`"result"` 填 `""`，`"things"`、`"items"`、`"money"` 填 `[]`。
 - `"at_home"`: 布尔值必填 `true` | `false`（人在住处/船屋内、甲板、储物舱填 `true`；离开住处去码头/集市/镇上/水下或走在路上填 `false`；睡觉段必为 `true`）。
 - `"meal"`: 布尔值必填 `true` | `false`（只有正在吃早饭/午饭/晚饭/夜宵填 `true`；备菜、做饭、端菜、洗碗及其余一律填 `false`）。
 - `"stove"`: 字符串三选一必填 `""` | `"charcoal"` | `"wood"`（海边船屋：小炭炉点火做热食/烧水/回锅热菜/炭烤填 `"charcoal"`；铁桶柴炉点火烧柴暖舱/炉烘/烟熏填 `"wood"`；**人在船屋里吃饭、炉边烤火闲着或睡前封炉押火时，只要炉火客观上还在烧就如实填对应炉种，人物动作不影响炉火燃烧的客观事实**；只有确实没点火、人外出（`at_home=false`）或住在穗织时填 `""`；家里闷炭为 0 时严禁填 `"charcoal"`，干柴为 0 时严禁填 `"wood"`）。
@@ -1177,7 +1184,7 @@ class LifeStep:
             lines.append(
                 "- %s这阵子必须优先采纳的插曲候选（已按接下来几小时的天色、海温与家里真实库存筛过，采用时 from 填短编号如 \"T1\" / \"G1\"）：\n%s\n"
                 "  **硬要求**：除正在睡觉、赶饭点、执行既有打算（intent）、处理紧急生火/缺粮缺水，或**主人情绪不佳/正在对症反思补救期间**外，凡本轮有空闲做事段的成员，**必须从上方插曲/双人候选中至少挑 1 件自然写进 segments（严禁跳过全部插曲去填 \"self\" 硬凑数柴火、擦玻璃、盘柜子这类空转家务水段，程序会直接打回重写！）**。\n"
-                "  **时长规则（三档明确区分）**：标了「短事」的，以及临时短跑腿/门口追人传话/近路往返（如船屋↔防波堤码头）这类本来几分钟能办完的事，只写 1~2 步、总计 3~12 分钟利索收工，严禁注水拖成半小时；标了「大活」的单段至少 ≥45 分钟（可写 1.5~3.5 小时，并允许跨多段中间吃饭歇息后用 `continue:前段事` 干完大半天或一整天直到堆满/完工）；其余非短事的正常插曲候选须写足 ≥15 分钟，不得敷衍成几分钟。\n"
+                "  **时长规则**：每步按真实常识几分钟就写几分钟（严禁把 1~3 分钟小动作硬凑成 15~30 分钟）；标了「短事」的 1~2 步、总计 3~12 分钟；标了「大活」的单段至少 ≥45 分钟（可写 1.5~3.5 小时，并允许跨多段中间吃饭歇息后用 `continue:前段事` 干完大半天或一整天直到堆满/完工）；其余未标短事的插曲候选按常理写足 ≥15 分钟；闲着一段最长可写 3 小时（180 分钟），养病或没事时直接用闲着写到截止时刻，期间顺手小动作可写成闲着里的 1~5 分钟小步。\n"
                 "  **天气时段规则**：若某候选标了「仅 HH:MM–HH:MM …时可用」，采用时**必须排在标明的时间段内**（不能把浓雾/雨雪插曲排到雾已散或未下雪的钟点，程序会按该段真实钟点天气复核并打回重写）。\n"
                 "  注：采纳候选时若某处细节与真实库存略有出入，只按真实家底微调说法或改选本轮另一条候选，绝不凭空编造「之前攒的/柜底翻出的」物件。" % (
                     "今晚" if night else "眼下", "\n".join("  - " + row for row in rows))
@@ -2447,7 +2454,7 @@ class LifeStep:
         slow_ctx, live_ctx = self._context_blocks_split(bots, now, tasks)
         horizon = fmt_time(max(min(x["start"] or now for x in tasks.values()), now) + datetime.timedelta(hours=HORIZON_HOURS))
         tail_turn = (
-            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准），下面这几位角色接下来做什么，由你来安排。\n\n这次要你写的：\n%s"
+            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；没事可做就用一段闲着写到那儿，不必硬填做事），下面这几位角色接下来做什么，由你来安排。\n\n这次要你写的：\n%s"
             % (fmt_time(now), horizon, self._task_block(tasks))
         )
         blocks = [
@@ -3337,7 +3344,7 @@ class LifeStep:
                     later = r_end + datetime.timedelta(days=1)
                     r_end = later if later > cursor else None
                 _texts, minutes = parse_steps(raw.get("steps"))
-                seg_end = (cursor + datetime.timedelta(minutes=sum(minutes))) if (minutes and st_code == "do") else r_end
+                seg_end = (cursor + datetime.timedelta(minutes=sum(minutes))) if (minutes and st_code in ("do", "idle")) else r_end
                 seg_end = self._limit(cursor, seg_end, sleep)
                 if idle:
                     seg_end = min(seg_end, cursor + datetime.timedelta(minutes=MAX_IDLE_MINUTES))
@@ -3348,7 +3355,7 @@ class LifeStep:
                     batch_any["kerosene"] = True
                 if raw.get("water") is True:
                     batch_any["water"] = True
-                if st_code == "do":
+                if st_code in ("do", "idle"):
                     if raw.get("stove") == "wood":
                         batch_any["wood_stove"] = True
                     for eff in raw.get("things") or []:
@@ -3431,7 +3438,7 @@ class LifeStep:
                 if raw.get("kerosene") is True and arr is not None:
                     if first_kerosene_at is None or arr < first_kerosene_at:
                         first_kerosene_at = arr
-                if st_code != "do":
+                if st_code not in ("do", "idle"):
                     continue
                 for eff in raw.get("things") or []:
                     if isinstance(eff, dict) and eff.get("new"):
@@ -3491,7 +3498,7 @@ class LifeStep:
         batch_item_consumed_at: dict[str, datetime.datetime] = {}
         for _b_key, (b_kept, _, _) in kept_by_bot.items():
             for _idx, _raw, _ss, _se, _sc in b_kept:
-                if _sc != "do":
+                if _sc not in ("do", "idle"):
                     continue
                 for _eff in (_raw.get("things") or []):
                     if not isinstance(_eff, dict) or _eff.get("new"):
@@ -3574,11 +3581,24 @@ class LifeStep:
                         errors.append(f"{tag}：state=\"做事\" 时 steps 必须为 1~5 步非空数组，每步含非空 text 与正整数 minutes")
                     if not str(raw.get("result") or "").strip():
                         errors.append(f"{tag}：state=\"做事\" 时 result 不能为空")
+                elif st_code == "idle":
+                    raw_steps = raw.get("steps")
+                    if raw_steps:
+                        if not _texts or len(minutes) != len(_texts) or any(m <= 0 for m in minutes):
+                            errors.append(f"{tag}：state=\"闲着\" 带 steps 时每步须含非空 text 与正整数 minutes")
+                        elif sum(minutes) > MAX_IDLE_MINUTES:
+                            errors.append(f"{tag}：闲着段分步总计 {sum(minutes)} 分钟超过上限 {MAX_IDLE_MINUTES} 分钟")
+                    if (raw.get("things") or raw.get("items")) and not _texts:
+                        errors.append(f"{tag}：闲着段有 things/items 变动时必须写 steps 并在对应 step 标清步骤")
+                    if raw.get("money"):
+                        errors.append(f"{tag}：state=\"闲着\" 时 money 必须填 []")
                 else:
                     if raw.get("steps"):
-                        errors.append(f"{tag}：state 为闲着或睡觉时 steps 必须填 []")
+                        errors.append(f"{tag}：state 为睡觉时 steps 必须填 []")
                     if raw.get("things") or raw.get("items"):
-                        errors.append(f"{tag}：state 为闲着或睡觉时 things 和 items 必须填 []")
+                        errors.append(f"{tag}：state 为睡觉时 things 和 items 必须填 []")
+                    if raw.get("money"):
+                        errors.append(f"{tag}：state 为睡觉时 money 必须填 []")
 
                 req_bools = ("at_home", "meal", "send_msg", "lamp", "kerosene", "water") if seaside else ("at_home", "meal", "send_msg")
                 for b_key in req_bools:
@@ -3700,7 +3720,7 @@ class LifeStep:
                 self_got_charcoal = False
                 self_got_wood = False
                 self_got_oil = False
-                if st_code == "do" and raw.get("at_home") is True:
+                if st_code in ("do", "idle") and raw.get("at_home") is True:
                     for _e in (raw.get("things") or []):
                         if isinstance(_e, dict) and _e.get("new") and str(_e.get("kind") or "") == "干货调料粮食":
                             if store is not None and store._is_edible_oil({"cat": CAT_FOOD, "name": _e.get("name"), "kind": "干货调料粮食"}):
@@ -3762,7 +3782,7 @@ class LifeStep:
                     errors.append(f"{tag}：from 填了 intent，但 intent 字段未填有效的打算编号")
                 elif orig["kind"] == "training" and not training_id:
                     errors.append(f"{tag}：from 填了 training，但 training 字段未填有效的在练编号")
-                elif cand_entry is not None and cand_key in bot_used_cands:
+                elif cand_entry is not None and cand_key in bot_used_cands and orig["kind"] not in ("idle", "night_idle"):
                     errors.append(f"{tag}：同一人在本轮补写里不能重复使用候选编号 {raw_from!r}（第二段请填 \"continue:前段事\"）")
                 else:
                     if cand_entry is not None:
@@ -3818,7 +3838,7 @@ class LifeStep:
                             errors.append(f"{tag}：意外「{orig['text'][:18]}…」{acc_err}，请改排到合适时段或本轮不写该意外")
                     if (
                         st_code == "do"
-                        and orig["kind"] == "self"
+                        and orig["kind"] in ("self", "routine")
                         and raw.get("meal") is not True
                         and not raw.get("stove")
                         and raw.get("water") is not True
@@ -3830,9 +3850,23 @@ class LifeStep:
                             for e in (raw.get("items") or [])
                         )
                     ):
-                        bot_self_filler_cnt += 1
+                        if orig["kind"] == "self":
+                            bot_self_filler_cnt += 1
+                        seg_mins_empty = round((seg_end - seg_start).total_seconds() / 60.0)
+                        if (
+                            not (raw.get("items") or [])
+                            and not (raw.get("with") or [])
+                            and raw.get("send_msg") is not True
+                            and seg_mins_empty > 30
+                        ):
+                            errors.append(
+                                f"{tag}「{clean_text(raw.get('doing'), 24)}」（{seg_mins_empty}分钟）：这段没有开火、没有动食物/物品/钱、也没有同行人，"
+                                f"什么都没改变却超过 30 分钟；请改写成「闲着」（可带顺手小步），或按真实耗时缩到 ≤30 分钟"
+                            )
 
-                if st_code != "do":
+                if st_code == "sleep":
+                    continue
+                if st_code == "idle" and not (raw.get("things") or raw.get("items")):
                     continue
                 if "things" not in raw or not isinstance(raw.get("things"), list):
                     errors.append(f"{tag}：things 必须显式填数组（无变动填 []）")
@@ -4068,8 +4102,26 @@ class LifeStep:
                                 f"请在 items 中为 {tok!r} 补写 what=\"用完了\"（整件合入成品）或 \"用了\"（仅取一部分），避免同一件旧物重复占位"
                             )
 
+            # 禁止把连续两段同地同同行且无发消息的「闲着」拆碎（合计 <= MAX_IDLE_MINUTES 时要求合并）
+            for bi in range(len(bot_kept) - 1):
+                ia, ra, sa, ea, sta = bot_kept[bi]
+                ib, rb, sb, eb, stb = bot_kept[bi + 1]
+                if sta == "idle" and stb == "idle":
+                    tot_idle_min = (eb - sa).total_seconds() / 60.0
+                    if (
+                        tot_idle_min <= MAX_IDLE_MINUTES
+                        and ra.get("send_msg") is not True
+                        and rb.get("send_msg") is not True
+                        and str(ra.get("place") or "").strip() == str(rb.get("place") or "").strip()
+                        and [str(x) for x in (ra.get("with") or [])] == [str(x) for x in (rb.get("with") or [])]
+                    ):
+                        errors.append(
+                            f"{who_lbl}第{ia}~{ib}段：连续两段同地「闲着」合计仅 {round(tot_idle_min)} 分钟（≤{MAX_IDLE_MINUTES} 分钟），"
+                            f"请直接合并成一整段闲着（中间顺手小动作可写成 steps 里的 1~5 分钟小步），不要拆开"
+                        )
+
             # 强制采纳插曲池校验：本轮给了可用插曲/双人候选时，严禁全靠纯自拟 from="self" 水段跳过池子
-            # （本轮已安排睡觉，或主人情绪触发 exempt_forced_twist 允许对症反思补救时豁免）
+            # （本轮已安排睡觉、主人情绪触发 exempt_forced_twist、或该成员身上有发烧/生病/养病/禁足约束时豁免）
             bot_has_sleep = any(st_code == "sleep" for _idx, _raw, _s, _e, st_code in bot_kept)
             bot_mood_exempt = False
             if comp_ref is not None:
@@ -4077,7 +4129,13 @@ class LifeStep:
                 mv = comp_ref.safe("mood_view_for", bot, flat, bots=all_bots, default=None)
                 if isinstance(mv, dict) and mv.get("exempt_forced_twist"):
                     bot_mood_exempt = True
-            if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not bot_has_sleep and not bot_mood_exempt:
+            _REST_RULE_HINTS = ("发烧", "高烧", "生病", "养病", "退烧", "卧床", "养伤", "不许出门", "禁足")
+            bot_health_exempt = any(
+                str(c.get("who") or "") in ("", bot)
+                and any(k in str(c.get("text") or "") for k in _REST_RULE_HINTS)
+                for c in (self.world.constraints(active_only=True, scene=self.home) or [])
+            )
+            if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not bot_has_sleep and not bot_mood_exempt and not bot_health_exempt:
                 avail_twist_codes = [
                     code for code, meta in cand_map.items()
                     if isinstance(meta, dict)
@@ -4321,6 +4379,40 @@ class LifeStep:
                 idle, sleep = state == "idle", state == "sleep"
                 raw_start = parse_time(norm_time(raw.get("start"), date_text)) if raw.get("start") else None
                 if raw_start is not None and raw_start > cursor:
+                    gap_end = min(raw_start, until) if until is not None else raw_start
+                    gap_mins = (gap_end - cursor).total_seconds() / 60.0
+                    if bot_plan and 2 <= gap_mins <= MAX_IDLE_MINUTES:
+                        prev_raw = bot_plan[-1][0]
+                        gap_raw = {
+                            "start": fmt_time(cursor),
+                            "end": fmt_time(gap_end),
+                            "place": prev_raw.get("place") or raw.get("place") or "",
+                            "doing": "在原地歇了一会儿",
+                            "state": "闲着",
+                            "steps": [],
+                            "result": "",
+                            "at_home": prev_raw.get("at_home"),
+                            "meal": False,
+                            "stove": prev_raw.get("stove") if prev_raw.get("at_home") is True else "",
+                            "lamp": False,
+                            "kerosene": False,
+                            "water": False,
+                            "send_msg": False,
+                            "msg_at": "",
+                            "msg_purpose": "",
+                            "msg_kind": "",
+                            "public": "",
+                            "with": [],
+                            "training": "",
+                            "intent": "",
+                            "from": "self",
+                            "mood": str(prev_raw.get("mood") or raw.get("mood") or "").strip(),
+                            "outfit": str(prev_raw.get("outfit") or raw.get("outfit") or "").strip(),
+                            "things": [],
+                            "items": [],
+                            "money": [],
+                        }
+                        bot_plan.append((gap_raw, cursor, gap_end, "idle", True, False, [], []))
                     cursor = raw_start
                 if not sleep and cursor >= horizon and cursor > flat:
                     break  # 写得够远了，后面的下次再写
@@ -4332,7 +4424,7 @@ class LifeStep:
                     seg_end = later if later > cursor else None
                 _texts, minutes = parse_steps(raw.get("steps"))
                 parsed_steps = [{"text": text, "minutes": value} for text, value in zip(_texts, minutes)] if minutes else list(_texts)
-                if minutes and state == "do":
+                if minutes and state in ("do", "idle"):
                     seg_end = cursor + datetime.timedelta(minutes=sum(minutes))
                 seg_end = self._limit(cursor, seg_end, sleep)
                 if idle:
@@ -4349,7 +4441,7 @@ class LifeStep:
         if store is not None and shelf is not None:
             for bot, (bot_plan, _cursor, _until) in kept_plans.items():
                 for raw, _seg_start, _seg_end, state, _idle, _sleep, _texts, _parsed_steps in bot_plan:
-                    if state != "do":
+                    if state not in ("do", "idle"):
                         continue
                     for effect in raw.get("things") or []:
                         if isinstance(effect, dict) and effect.get("new") and effect.get("name"):
@@ -4466,7 +4558,7 @@ class LifeStep:
                 things_list = (
                     self._thing_steps(raw.get("things"), thing_keys, shelf, bot)
                     + self._item_steps(raw.get("items"), item_keys, shelf, bot, seg_place=str(raw.get("place") or ""))
-                ) if state == "do" else []
+                ) if state in ("do", "idle") else []
                 money_list = normalize_step_money_list(raw.get("money")) if state == "do" else []
                 for effect in things_list + money_list:
                     if not _texts:
@@ -4491,7 +4583,7 @@ class LifeStep:
                     "end": fmt_time(seg_end),
                     "place": raw.get("place"),
                     "doing": raw.get("doing"),
-                    "steps": None if state != "do" or raw.get("steps") is None else parsed_steps,
+                    "steps": None if state == "sleep" or (state == "idle" and not parsed_steps) or raw.get("steps") is None else parsed_steps,
                     "result": None if state != "do" else raw.get("result"),
                     "idle": idle,
                     "sleep": sleep,
@@ -4616,9 +4708,47 @@ class LifeStep:
             cursor = last_ok_end if rows else tasks[bot]["start"]
             if until is not None and rows and cursor < until <= cursor + datetime.timedelta(minutes=FILL_STRETCH_MINUTES):
                 last = rows[-1]
-                self.world.update(str(last.get("start"))[:10], last.get("id"), end=fmt_time(until))
-                last["end"] = fmt_time(until)
-                cursor = until
+                last_start = parse_time(last.get("start"))
+                if last.get("idle") and last_start is not None and (until - last_start).total_seconds() <= MAX_IDLE_MINUTES * 60:
+                    self.world.update(str(last.get("start"))[:10], last.get("id"), end=fmt_time(until))
+                    last["end"] = fmt_time(until)
+                    cursor = until
+                else:
+                    # 不强行拉长做事收尾段，改为补一段简短的「闲着」接到空档终点
+                    pad_entry = {
+                        "who": bot,
+                        "kind": "activity",
+                        "start": fmt_time(cursor),
+                        "end": fmt_time(until),
+                        "place": last.get("place") or "",
+                        "doing": "在原地歇了一会儿",
+                        "steps": None,
+                        "result": "",
+                        "idle": True,
+                        "sleep": False,
+                        "stove": last.get("stove") if last.get("at_home") is True else "",
+                        "send_msg": False,
+                        "msg_at": "",
+                        "msg_purpose": "",
+                        "msg_kind": "",
+                        "at_home": last.get("at_home"),
+                        "meal": False,
+                        "mood": str(last.get("mood") or "").strip(),
+                        "outfit": str(last.get("outfit") or "").strip(),
+                        "public": "",
+                        "with": [],
+                        "training": "",
+                        "intent": "",
+                        "origin": {"kind": "self", "text": ""},
+                        "things": [],
+                        "seen_by": [bot],
+                        "source": "step",
+                        "created": fmt_time(flat),
+                    }
+                    pad_rec = self.world.add_entry(cursor.date().isoformat(), pad_entry)
+                    if pad_rec is not None:
+                        rows.append(pad_rec)
+                        cursor = until
             written[bot] = rows
             if (until is None and cursor <= flat) or (until is not None and not rows):
                 missed.append(self.label(bot) or bot)

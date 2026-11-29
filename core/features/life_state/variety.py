@@ -2965,21 +2965,33 @@ def draw_window(
                 night_pool, bot, name, NIGHT_PICK, False, local_seen, off_bot, shared_window_keys, can_foil=True,
             )
             idles[bot] = []
-            night_idles[bot] = [] if ban_pastime_idle else _pick_cooled(
-                rows_for(pools["night_idles"], name, home, work=True, ctx=ctx),
+            night_idle_pool = (
+                [r for r in pools["night_idles"] if isinstance(r, dict) and not r.get("outdoor")]
+                if ban_pastime_idle else pools["night_idles"]
+            )
+            night_idles[bot] = _pick_cooled(
+                rows_for(night_idle_pool, name, home, work=True, ctx=ctx),
                 local_seen, NIGHT_IDLE_PICK, rng, groups, PASTIME_COOLDOWN,
                 offered=off_bot, exclude_keys=shared_window_keys, buckets=buckets,
             )
+            if ban_pastime_idle and not night_idles[bot]:
+                night_idles[bot] = ["在船舱里安安静静坐着歇神，听船外风声"]
         else:
             twists[bot] = _draw_slot(
                 pools["twists"], bot, name, DAY_PICK, True, local_seen, off_bot, shared_window_keys, can_foil=True,
             )
             night_twists[bot] = []
-            idles[bot] = [] if ban_pastime_idle else _pick_cooled(
-                rows_for(pools["idles"], name, home, work=True, ctx=ctx),
+            day_idle_pool = (
+                [r for r in pools["idles"] if isinstance(r, dict) and not r.get("outdoor")]
+                if ban_pastime_idle else pools["idles"]
+            )
+            idles[bot] = _pick_cooled(
+                rows_for(day_idle_pool, name, home, work=True, ctx=ctx),
                 local_seen, IDLE_PICK, rng, groups, PASTIME_COOLDOWN,
                 offered=off_bot, exclude_keys=shared_window_keys, buckets=buckets,
             )
+            if ban_pastime_idle and not idles[bot]:
+                idles[bot] = ["在船舱里安安静静坐着歇神，等缓过劲来"]
             night_idles[bot] = []
         pastimes[bot] = [] if ban_pastime_idle else _draw_slot(
             pools["pastimes"], bot, name, PASTIME_PICK, False, local_seen, off_bot, shared_window_keys,
