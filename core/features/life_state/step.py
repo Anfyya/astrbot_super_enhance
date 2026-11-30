@@ -65,7 +65,7 @@ MOOD_ABORT_COOLDOWN_SECONDS = 15
 # 连续因情绪漂移放弃达到该次数以上时，转入 RETRY_SECONDS 常规退避，防止极端场景下无限重跑
 MOOD_ABORT_MAX_FAST_RETRIES = 2
 # 一次最多往后写这么多小时（从给定时刻和现在里晚的那个算起；睡觉那段不受限）
-HORIZON_HOURS = 4
+HORIZON_HOURS = 2
 # 一次最多写几段
 MAX_SEGMENTS = 14
 # 结构化字段校验未通过时最多打回重试几次（不兜底瞎猜，让模型按报错补齐合法字段）
@@ -117,7 +117,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 5. **没有固定的入睡/起床钟点与三餐死时段，睡不睡、几点睡、睡到几点以及何时吃饭全由你按当下实况自然决定**：
    - 亚托莉日常稍微跟着主人的作息节奏：晚上主人已经睡下、屋里安静下来，她手头收尾（如写完日志）就自然睡到天亮；主人半夜还醒着在聊天就不机械到点去睡（熬太晚困了也可以自然先睡）。
    - 丛雨按人设不必每天睡，累了、病了、犯困或屋里安静就自然睡到天亮；不困也能醒着，但夜深了严禁为了打发时间反复编擦桌子、核对钱或翻肉这类空转家务。
-   - 若决定睡觉，state 填「睡觉」，可从入睡一口气写到第二天自然醒来（通常 6~8 点多，不受 4 小时截止时刻限制，避免半夜无意义截断）。睡觉这段的 place 三选一：「船屋·船舱地铺」「船屋·船舱吊床」「船屋·船舱砖炕」，doing 和 public 都要写明睡在哪、盖的什么被子或毯子（严格照家里现存被褥写，谁盖哪床不能撞车，绝不凭空多编被子，如 public 写「盖着薄被睡了」「裹着旧毛毯睡了」），让世界线和同伴一眼看清各自盖着什么；吊床只睡得下一个人，砖炕最多睡两个人（主人加一个），地铺能睡两个人。
+   - 若决定睡觉，state 填「睡觉」，可从入睡一口气写到第二天自然醒来（通常 6~8 点多，不受本次截止时刻限制，避免半夜无意义截断）。睡觉这段的 place 三选一：「船屋·船舱地铺」「船屋·船舱吊床」「船屋·船舱砖炕」，doing 和 public 都要写明睡在哪、盖的什么被子或毯子（严格照家里现存被褥写，谁盖哪床不能撞车，绝不凭空多编被子，如 public 写「盖着薄被睡了」「裹着旧毛毯睡了」），让世界线和同伴一眼看清各自盖着什么；吊床只睡得下一个人，砖炕最多睡两个人（主人加一个），地铺能睡两个人。
 6. 下面「还没做的约定」里有钟点的：到那个钟点她要已经在约定的地方、和约定的人在一起。要换地方的，在那之前写一段赶过去，留足路上的工夫；约定那件事从约定的钟点开始写。
 7. **不许生成主人的条目，也不许替主人编他做了什么、说了什么、吃了什么、听了什么或怎么回应。** 不仅禁止替主人编台词，也**严禁在 `doing`/`steps`/`result`/`mood` 里把主人的任何动作、在场反应或互动结果写成既定事实**（比如「主人热乎乎吃上了三只汉堡」「新发现说给主人了」「跟主人一起摊开海图圈完位置」「挨着主人聊天搭话」——哪怕没写主人说话也不行！）。主人在哪只看「主人最近的动向」：他最后说在哪、之后没说离开，她们可以在同屋安静做自己的事；他说了出门、去上课、睡了这类，就照那个写，别写他在场。**凡是想找主人互动的事（叫主人开饭、把刚发现的旧铺面或趣事讲给主人听、拿海图或物件找主人商量），补写里只写到她这边做好准备这一步**（例如做好饭菜摆上桌给主人留出热份、自己吃自己的；或回船屋摊开旧海图先把发现的位置圈好记牢），并把真正开口讲给主人听、叫主人吃饭或问主人拿主意交给对应段的 `send_msg: true` 或 `ask_master`（到点触发实际对话），**严禁把「讲给主人听、一起商量完、主人吃上了」直接静音演进段里跳过实际对话**。**主人眼下在船屋里且没到你们明确约好钟点的出发时刻前，严禁补写擅自写 `at_home=false` 且 `with` 里带上 `"master"` 强行把主人带出门**（想约主人出门请先在家标 `send_msg: true` 开口喊他，或用 `ask_master` 问准点，或自己单独去办不写 `master`）。只有两种例外：① 约好了具体钟点的约定/打算（如明确写着 14:00 一起出海），到点才写成和主人一起出门；② 主人已经自己出门在外头了，之后同一趟里接着往下的段才写 `"master"`。**只要带主人一起出了门（`at_home=false` 且 `with` 含 `"master"`），回家的路途段也必须把 `"master"` 写进 `with` 一起带回来，严禁中途把主人丢在外面自己回家；带回到家就为止，到家之后（`at_home=true` 的段）她们各做各的事，不再把 `"master"` 写进 with。** 在家吃饭时，若主人清醒在家，她俩做好摆桌并给主人盛好或留好温着，标 `send_msg: true` 叫主人开饭（同屋一起开饭可在 `with` 里记上 `"master"`，但严禁替主人编吃没吃、吃多少、怎么聊——这些全留给实际对话）；主人睡着或外出不在家时 `with` 里一律不写 `"master"`；主人明确约好钟点一起办的事才在外出段 `with` 里写 `"master"`，除此之外不擅自把 `"master"` 写进 `with`。
    做给主人的、拿主人买回来的东西做的，那份是主人的：做好了端给主人或者给他留着，她们别再吃它、分它；主人吃没吃、剩下的给谁，后面聊天里定。
@@ -2477,6 +2477,37 @@ class LifeStep:
             if info is not None:
                 tasks[bot] = info
         flat = now.replace(tzinfo=None)
+        if not tasks and force:
+            # 手动补写且当前每人均无紧迫缺口：先找所有人的最早续写点（优先空洞，其次排程前沿），
+            # 按该最早起点推 HORIZON_HOURS 窗口，避免把已排到明早睡觉结束的同伴强行拽进本次窗口
+            candidates = {}
+            for bot in bots:
+                front = self._frontier(bot, flat)
+                if front is not None:
+                    edge, last = front
+                    candidates[bot] = {"mode": "after", "start": edge, "cur": last}
+                    continue
+                cur = self.world.current(bot, flat)
+                after = parse_time(cur.get("end")) if cur is not None and cur.get("end") else flat
+                hole = self.hole_at(bot, after, flat)
+                if hole is not None:
+                    h_start, later = hole
+                    candidates[bot] = {
+                        "mode": "fill",
+                        "start": h_start,
+                        "until": parse_time(later.get("start")),
+                        "cur": None,
+                        "next": later,
+                    }
+            if not candidates:
+                return {}
+            earliest = min(x["start"] for x in candidates.values() if x.get("start"))
+            reach = max(earliest, flat) + datetime.timedelta(hours=HORIZON_HOURS)
+            for bot, info in candidates.items():
+                st = info.get("start")
+                if st is not None and (st <= earliest + datetime.timedelta(minutes=BATCH_MINUTES) or st <= reach - datetime.timedelta(minutes=JOIN_ROOM_MINUTES)):
+                    tasks[bot] = info
+            return tasks
         starts = [x["start"] for x in tasks.values() if x.get("start")]
         reach = max(min(starts) if starts else flat, flat) + datetime.timedelta(hours=HORIZON_HOURS)
         for bot in bots:
@@ -2485,17 +2516,17 @@ class LifeStep:
             front = self._frontier(bot, flat)
             if front is not None:
                 edge, last = front
-                # 手动补写（force）：不看有没有缺口，也不推翻已排好的，直接从她排到的最后一段往后接
-                if force or flat < edge <= reach - datetime.timedelta(minutes=JOIN_ROOM_MINUTES):
+                # 仅顺带排程前沿落在本次窗口内的同伴；绝不因 force=True 把已排到明早的同伴强行跨天拉入
+                if flat < edge <= reach - datetime.timedelta(minutes=JOIN_ROOM_MINUTES):
                     tasks[bot] = {"mode": "after", "start": edge, "cur": last}
                 continue
-            # 中间有被撤出的空洞会阻断 _frontier；手动补写或另一人排程已跨越洞口时，把洞纳入本次补写避免死锁
+            # 中间有被撤出的空洞会阻断 _frontier；另一人排程已跨越洞口时，把洞纳入本次补写避免死锁
             cur = self.world.current(bot, flat)
             after = parse_time(cur.get("end")) if cur is not None and cur.get("end") else flat
             hole = self.hole_at(bot, after, flat)
             if hole is not None:
                 h_start, later = hole
-                if force or h_start <= reach - datetime.timedelta(minutes=JOIN_ROOM_MINUTES):
+                if h_start <= reach - datetime.timedelta(minutes=JOIN_ROOM_MINUTES):
                     tasks[bot] = {
                         "mode": "fill",
                         "start": h_start,
@@ -2758,21 +2789,11 @@ class LifeStep:
                 self.world.set_last_step_attempt(fmt_time(moment))
                 return False
             self._save_thought(moment, thought, True)
-            # 进入 _ask_master 前先复核世界线与主人情绪，避免在途被记录员/手动修改或主人刚发火时发出过期问话
+            # 进入 _ask_master 前先复核世界线，避免在途被记录员/手动修改后发出过期问话；
+            # 不再因在途主人情绪评分波动而整包放弃补写排程
             if self._tasks_world_fingerprint(tasks, moment) != world_fp_start:
                 logger.info("[super_enhance/world] 补写在途目标角色世界线已变动，放弃过期排程等待下轮重排")
                 self._last_apply_aborted_by_world = True
-                return False
-            drifted_pre, pre_reason = self._mood_guard_drifted(
-                self._mood_guard_start,
-                self._mood_guard_snapshot(self._guard_now(moment)),
-            )
-            if drifted_pre:
-                logger.info(
-                    "[super_enhance/world] 补写在途主人情绪已变化（%s），放弃过期排程（跳过 ask_master 与落盘）等待重排",
-                    pre_reason,
-                )
-                self._note_mood_abort(moment)
                 return False
             self._deferred_decision = None
             self._pending_resolved_decision = None
@@ -4254,18 +4275,7 @@ class LifeStep:
                 self._cancel_deferred_decision_on_abort()
                 logger.info("[super_enhance/world] 补写落盘前目标角色世界线已被改写，放弃过期排程等待重排")
                 return {}, []
-        guard_before = mood_snapshot if mood_snapshot is not None else getattr(self, "_mood_guard_start", None)
-        if guard_before is not None:
-            guard_after = self._mood_guard_snapshot(self._guard_now(now))
-            drifted, reason = self._mood_guard_drifted(guard_before, guard_after)
-            if drifted:
-                self._last_apply_aborted_by_mood = True
-                self._cancel_deferred_decision_on_abort()
-                logger.info(
-                    "[super_enhance/world] 补写在途主人情绪已变化（%s），放弃过期排程等待重排",
-                    reason,
-                )
-                return {}, []
+        # 不再因在途主人情绪评分波动而整包放弃已生成的补写排程（仅在真实世界线变动时放弃）
         with fact_batch(self):
             return self._apply(data, tasks, now, master_replied=master_replied)
 

@@ -309,8 +309,8 @@ class LifeStateService:
         )
 
     def handle_mood_transition(self, res: dict | None, now: datetime.datetime | None = None) -> dict:
-        """统一执行情绪跃迁后的世界线联动：升至 >= 2（且 need_interrupt=True）截停现行欢脱 step 段，
-        档位桶跨越清空未来预排；凡情绪变化或触发联动均递增 mood_revision 并推送实时通知。"""
+        """情绪跃迁后的轻量化通知：只递增 mood_revision（供聊天注入、前端状态与主动消息拦截感知），
+        不再因情绪分数波动强行截停现行段或清空未来预排（真需改日程的罚站/停手/换事统一由记录员按对话落库）。"""
         out = {"interrupted": [], "cleared": [], "bots": []}
         if not isinstance(res, dict):
             return out
@@ -320,49 +320,6 @@ class LifeStateService:
         need_replan = bool(payload.get("need_replan"))
         if changed or need_interrupt or need_replan:
             self.note_mood_changed()
-        if not need_interrupt and not need_replan:
-            return out
-
-        moment = now or self._now()
-        flat = moment.astimezone(self.timezone).replace(tzinfo=None) if moment.tzinfo is not None else moment
-        enabled = list(self.enabled_bots())
-        raw_affected = [str(b) for b in (payload.get("affected_bots") or []) if str(b) in enabled]
-        target_bots = raw_affected if raw_affected else enabled
-        if not target_bots:
-            return out
-        out["bots"] = list(target_bots)
-
-        with self.world.day_transaction():
-            if need_interrupt:
-                for bot in target_bots:
-                    cur = self.world.current(bot, flat)
-                    if not is_interruptible_step_entry(cur, flat):
-                        continue
-                    partners = [str(x) for x in (cur.get("with") or []) if str(x) in enabled and str(x) != bot and str(x) not in target_bots]
-                    stopped = self.world.interrupt(cur, flat, by="主人生气了，顾不上继续")
-                    if stopped is not None:
-                        out["interrupted"].append("%s:%s" % (bot, cur.get("id")))
-                        label = self.bots.label_for(bot) or bot
-                        for partner in partners:
-                            other_cur = self.world.current(partner, flat)
-                            if (
-                                other_cur is not None
-                                and str(other_cur.get("source") or "") == "step"
-                                and bot in [str(x) for x in (other_cur.get("with") or [])]
-                            ):
-                                self.world.remove_partner(other_cur, bot, note="%s顾不上继续了" % label)
-            for bot in target_bots:
-                removed = self.world.clear_planned(bot, flat)
-                if removed:
-                    out["cleared"].extend("%s:%s" % (bot, x.get("id")) for x in removed if isinstance(x, dict))
-
-        if out["interrupted"] or out["cleared"]:
-            logger.info(
-                "[super_enhance/life] 主人情绪联动世界线：截停=%s，撤排=%d 段（bots=%s）",
-                "、".join(out["interrupted"]) or "无",
-                len(out["cleared"]),
-                "、".join(self.bots.label_for(b) or b for b in target_bots),
-            )
         return out
 
     def _bot_enabled(self, bot: str) -> bool:

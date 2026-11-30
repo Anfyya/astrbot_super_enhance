@@ -1173,28 +1173,8 @@ class Recorder:
         return False
 
     def _fallback_mood_transition(self, res: dict, now: datetime.datetime, bots: set[str]) -> None:
-        """无 service 回调时的内置兜底：截停现行欢脱 step 段并撤排未来段。"""
-        flat = now.replace(tzinfo=None)
-        need_int = bool(res.get("need_interrupt"))
-        need_replan = bool(res.get("need_replan"))
-        if not need_int and not need_replan:
-            return
-        affected = [str(b) for b in (res.get("affected_bots") or []) if str(b) in bots]
-        if not affected:
-            affected = sorted(bots)
-        for who in affected:
-            if need_int:
-                cur = self.world.current(who, flat)
-                if is_interruptible_step_entry(cur, flat):
-                    self.world.interrupt(cur, flat, by="主人生气了，顾不上继续")
-                    logger.info(
-                        "[super_enhance/world] 主人生气升级，截停%s现行段 %s「%s」",
-                        self.label(who) or who,
-                        cur.get("id"),
-                        clean_text(cur.get("doing"), 24),
-                    )
-            self.world.clear_planned(who, flat)
-            self._touch(who, flat)
+        """无 service 回调时的情绪跃迁兜底：与 service.handle_mood_transition 一致，不再截停或撤排世界线。"""
+        return
 
     def _event_ts(self, value) -> float:
         """把事件自身的时刻（datetime 或 YYYY-MM-DD HH:MM）按本地时区转为 unix ts；无法解析返回 0.0。"""
