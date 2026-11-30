@@ -60,12 +60,12 @@ EXTRA_KEY = "super_enhance_drawn"  # 这一轮画好、还没给她看的图（�
 TURN_LAST_KEY = "super_enhance_turn_last_image"  # 仅本轮内最近呈现的画面编号（跨轮次自动清空，禁止沿用上一轮的图）
 TARGET = "_iter_llm_responses_with_fallback"
 VIEW_SUFFIX = ".view.jpg"  # 回看用的小图：<原图名去掉扩展名>.view.jpg
-MAX_IMAGE_SIDE = 1024  # 锁定 1K：最长边超过 1024 时按比例缩到 1024 以下
-DEFAULT_IMAGE_SIZE = "1024x640"  # 未填尺寸时默认 16:10 1K
+MAX_IMAGE_SIDE = 2048  # 临时锁定 2K：按原比例统一缩放到最长边 2048
+DEFAULT_IMAGE_SIZE = "2048x1280"  # 未填尺寸时默认 16:10 2K
 
 
 def clean_size(text) -> str:
-    """分辨率写成 宽x高；1K（1024）以下原样保留，超过 1024 按原比例缩到最长边 1024；比例写成 16:10 按 1K 换算。"""
+    """分辨率写成 宽x高；按原比例统一缩放到最长边 MAX_IMAGE_SIDE（临时 2K=2048），防模型惯性传 1K；比例写成 16:10 同样按 2K 换算。"""
     raw = str(text or "").strip()
     m = SIZE_RE.match(raw)
     if m:
@@ -73,7 +73,7 @@ def clean_size(text) -> str:
         if not (64 <= w <= 8192 and 64 <= h <= 8192):
             return ""
         top = max(w, h)
-        if top > MAX_IMAGE_SIDE:
+        if top != MAX_IMAGE_SIDE:
             scale = MAX_IMAGE_SIDE / top
             w = max(64, round(w * scale))
             h = max(64, round(h * scale))
