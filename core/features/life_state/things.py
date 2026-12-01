@@ -1244,7 +1244,14 @@ def usable(source: dict, at: str) -> bool:
 def _same_kind(a, b, cat: str) -> bool:
     a, b = re.sub(r"\s+", "", str(a or "")), re.sub(r"\s+", "", str(b or ""))
     blank = ("", DEFAULT_KIND) if cat == CAT_FOOD else ("",)
-    return a in blank or b in blank or a == b or a in b or b in a
+    if a in blank or b in blank or a == b or a in b or b in a:
+        return True
+    if cat == CAT_ITEM:
+        if a in weathering.STOVE_WOOD_KINDS and b in weathering.STOVE_WOOD_KINDS:
+            return True
+        if a in SCRAP_ITEM_KINDS and b in SCRAP_ITEM_KINDS:
+            return True
+    return False
 
 
 def find_same(items, name, what: str, lo: datetime.datetime, hi: datetime.datetime, kind: str = "",
@@ -1253,7 +1260,10 @@ def find_same(items, name, what: str, lo: datetime.datetime, hi: datetime.dateti
     for item in items:
         if str(item.get("id")) in skip:
             continue
-        first = (item.get("stages") or [{}])[0]
+        stages = item.get("stages") or []
+        if any(isinstance(s, dict) and s.get("what") == "记错了" for s in stages):
+            continue
+        first = stages[0] if stages else {}
         when = parse_time(first.get("at"))
         if when is None or not lo <= when <= hi or not _same_kind(item.get("kind"), kind, cat):
             continue
@@ -3068,8 +3078,9 @@ class ThingStore:
                             continue
                         tid = str(step.get("new") or "").strip()
                         if tid and tid not in known and tid not in found:
+                            at_str = fmt_time(finished) if finished is not None else str(entry.get("end") or entry.get("start") or "")
                             found[tid] = {"id": tid, "cat": norm_cat(step.get("cat"), step.get("kind")),
-                                          "step": dict(step), "made": made, "later": []}
+                                          "at": at_str, "step": dict(step), "made": made, "later": []}
                             rows.append(found[tid])
                         elif not tid and step.get("id"):
                             later.append((str(step.get("id")), made, dict(step)))

@@ -637,6 +637,40 @@ class Recorder:
             shelf = store.here(store.view(flat), flat)
             parts.append("家里的吃的（存货，按第 18 条记；每件前面是程序发的编号）：\n" + store.food_list(flat, shelf, self.label))
             parts.append("家里的东西（吃的以外，按第 19 条记；每件前面是程序发的编号）：\n" + store.item_list(flat, shelf, self.label))
+            pending_lines = []
+            try:
+                for row in store.future(flat):
+                    made = row.get("made") or {}
+                    if not made.get("going"):
+                        continue
+                    step = row.get("step") or {}
+                    nm = str(step.get("name") or "").strip()
+                    if not nm:
+                        continue
+                    kind_text = str(step.get("kind") or "").strip()
+                    at_text = str(row.get("at") or made.get("end") or "")
+                    hhmm = at_text[11:16] if len(at_text) >= 16 else at_text
+                    who_name = self.label(made.get("who") or "") if made.get("who") else ""
+                    amt_text = str(step.get("amount") or step.get("left") or "").strip()
+                    extra = "｜%s" % amt_text if amt_text else ""
+                    pending_lines.append(
+                        "- %s %s%s%s（%s %s 进行中，预计 %s 自动入库）" % (
+                            row.get("id") or "",
+                            nm,
+                            "〔%s〕" % kind_text if kind_text else "",
+                            extra,
+                            who_name,
+                            made.get("entry") or "",
+                            hhmm or "本段结束时",
+                        )
+                    )
+            except Exception:
+                logger.debug("[super_enhance/things] 拼进行中待入库清单失败", exc_info=True)
+            if pending_lines:
+                parts.append(
+                    "世界线正在进行中、马上要自动入库的（同一件事不要在 things / items 里重复新建）：\n"
+                    + "\n".join(pending_lines)
+                )
         book = getattr(self, "money", None)
         if book is not None and str(self.cfg.get("world_home") or "").strip() == "海边小镇":
             try:
@@ -2385,6 +2419,36 @@ class Recorder:
         flat = now.replace(tzinfo=None)
         day = str((items[0].get("date") if items else "") or flat.date().isoformat())
         view = store.here(store.view(flat), flat)
+        going_futures: list[tuple[dict, datetime.datetime | None, datetime.datetime | None]] = []
+        try:
+            for row in store.future(flat):
+                if row.get("cat") != cat:
+                    continue
+                made = row.get("made") or {}
+                if not made.get("going"):
+                    continue
+                step = row.get("step") or {}
+                f_at_str = str(row.get("at") or made.get("end") or made.get("start") or "")
+                f_at = parse_time(f_at_str)
+                if f_at is None:
+                    continue
+                f_start = parse_time(made.get("start")) or f_at
+                f_what = norm_step(step.get("what"), cat) or (
+                    "做好了" if step.get("from") else ("收到" if cat == CAT_ITEM else "买回来")
+                )
+                f_kind = str(step.get("kind") or "") if cat == CAT_ITEM else norm_kind(step.get("kind"))
+                cand = {
+                    "id": str(row.get("id") or ""),
+                    "cat": cat,
+                    "name": str(step.get("name") or ""),
+                    "kind": f_kind,
+                    "owner": str(step.get("owner") or ""),
+                    "wl": str(made.get("ref") or ""),
+                    "stages": [{"at": fmt_time(f_at), "what": f_what, "by": str(made.get("who") or "")}],
+                }
+                going_futures.append((cand, f_start, f_at))
+        except Exception:
+            logger.debug("[super_enhance/things] 读取进行中待入库物品失败", exc_info=True)
         keys: dict[str, str] = {}
         dishes = []
 
@@ -2422,6 +2486,31 @@ class Recorder:
                 keys[key] = resolve(same.get("id"))
                 logger.info("[super_enhance/things] %s 已经有了（%s），不再新建", raw.get("name"), same.get("id"))
                 continue
+            if going_futures and moment is not None:
+                req_what = norm_step(stage.get("what"), cat)
+                req_kind = raw.get("kind") if cat == CAT_ITEM else norm_kind(raw.get("kind"))
+                req_owner = self._by(raw.get("owner")) if raw.get("owner") else ""
+                fut_hit = None
+                for cand, f_start, f_at in going_futures:
+                    if f_start is None or f_at is None:
+                        continue
+                    if not (f_start - datetime.timedelta(minutes=15) <= moment <= f_at + gap):
+                        continue
+                    if req_owner and req_owner != "共用":
+                        cand_owner = self._by(cand.get("owner")) if cand.get("owner") else ""
+                        if cand_owner and cand_owner != "共用" and cand_owner != req_owner:
+                            continue
+                    if find_same([cand], raw.get("name"), req_what,
+                                 f_at - datetime.timedelta(minutes=1), f_at + datetime.timedelta(minutes=1),
+                                 kind=req_kind, cat=cat) is not None:
+                        fut_hit = cand
+                        break
+                if fut_hit is not None:
+                    logger.info(
+                        "[super_enhance/things] %s 与进行中世界线即将入库的 %s（%s）重复，不再抢跑新建",
+                        raw.get("name"), fut_hit.get("id"), fut_hit.get("wl"),
+                    )
+                    continue
             sources = []
             for token in raw.get("from") or []:
                 text = str(token or "").strip()
