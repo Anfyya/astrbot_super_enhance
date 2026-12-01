@@ -487,6 +487,7 @@ WOOD_KG_PER_HOUR_HARDWOOD = 1.5
 WOOD_KG_PER_HOUR_KINDLING = 2.5
 WOOD_DEFAULT_KG_PER_USE = 1.5
 WOOD_WINDOW_MINUTES = 50
+WOOD_MANUAL_COVER_MAX_MINUTES = 240.0
 COOK_FRY_OIL_ML = 15.0
 COOK_LIGHT_FRY_OIL_ML = 8.0
 COOK_SALT_G = 3.0
@@ -2458,8 +2459,64 @@ class ThingStore:
             rem.append((cur, be))
         return rem
 
+    @staticmethod
+    def _wood_stage_used_kg(item: dict) -> dict[int, float]:
+        """按与 stock() 一致的炉柴扣减步进，返回每条耗柴 stage 实际烧掉的公斤数（含只写 left 或「用完了」未写 used 的情形）。"""
+        used_map: dict[int, float] = {}
+        if not (weathering.fuel_item(item) and not is_charcoal(item)):
+            return used_map
+        starts, _, ends = steps_of(cat_of(item))
+        left, peak_left = None, 0.0
+        for stage in item.get("stages") or []:
+            what = stage.get("what")
+            amount = _wood_kg(stage.get("amount"))
+            if amount is None:
+                amount = _wood_kg(stage.get("left"))
+            if what in starts or what == "清点":
+                if amount is None and what in starts:
+                    amount = _wood_kg(stage.get("state"))
+                    if amount is None:
+                        amount = _wood_kg(item.get("look"))
+                if amount is not None:
+                    left = max(0.0, amount)
+                    peak_left = max(peak_left, left)
+                elif left is None and what in starts:
+                    left = WOOD_FALLBACK_INIT_KG
+                    peak_left = max(peak_left, left)
+            elif what in ends:
+                explicit_used = _wood_kg(stage.get("used"))
+                if explicit_used is not None and explicit_used > 0:
+                    used_map[id(stage)] = round(explicit_used, 2)
+                elif left is not None and left > 0:
+                    used_map[id(stage)] = round(left, 2)
+                if left is not None:
+                    left = 0.0
+            elif what in ("用了", "用掉一部分", "吃了一部分"):
+                if left is None:
+                    left = WOOD_FALLBACK_INIT_KG
+                    peak_left = max(peak_left, left)
+                prev_left = left
+                explicit_left = _wood_kg(stage.get("left"))
+                explicit_used = _wood_kg(stage.get("used"))
+                if explicit_left is not None and explicit_left <= max(left, peak_left):
+                    new_left = max(0.0, explicit_left)
+                elif explicit_used is not None:
+                    new_left = max(0.0, round(left - max(0.0, explicit_used), 2))
+                elif amount is not None and amount < left:
+                    new_left = max(0.0, amount)
+                elif what in ("用了", "用掉一部分"):
+                    new_left = max(0.0, round(left - WOOD_DEFAULT_KG_PER_USE, 2))
+                else:
+                    new_left = left
+                if explicit_used is not None and explicit_used > 0:
+                    used_map[id(stage)] = round(explicit_used, 2)
+                elif prev_left > new_left:
+                    used_map[id(stage)] = round(prev_left - new_left, 2)
+                left = new_left
+        return used_map
+
     def _auto_use_wood(self, items: dict, at: str, by: str, ref: str, minutes: int = 60, start: str = "") -> None:
-        """柴炉点火取暖/烘烤/烟熏若本段未手写耗柴，按完整真实区间 [start, end] 减去手动炉火已付柴区间与先前已扣柴烧炉区间并集，再按净燃烧时长（上限 240m）扣公斤。"""
+        """柴炉点火取暖/烘烤/烟熏若本段未手写耗柴，按完整真实区间 [start, end] 减去手动炉火、自动扣柴及手写添柴按公斤折算的已付燃烧覆盖区间并集，再按净燃烧时长（上限 240m）扣公斤。"""
         seg_e = parse_time(at)
         if seg_e is None:
             return
@@ -2477,6 +2534,25 @@ class ThingStore:
         if not all_wood:
             return
 
+        # 收集同段劈柴/搬柴拆批产生新木柴的 (源柴id, wl)，排除非烧炉的拆批转出（顺手夹炭产出的闷炭不在 raw_wood 中，不会误排）
+        derived_wood_pairs: set[tuple[str, str]] = set()
+        for child in raw_wood:
+            child_from = child.get("from") or []
+            if not child_from:
+                continue
+            child_wls: set[str] = set()
+            if child.get("wl"):
+                child_wls.add(str(child.get("wl")))
+            c_stages = child.get("stages") or []
+            if c_stages and c_stages[0].get("wl"):
+                child_wls.add(str(c_stages[0].get("wl")))
+            for sid in child_from:
+                sid_text = str(sid or "")
+                if not sid_text:
+                    continue
+                for cwl in child_wls:
+                    derived_wood_pairs.add((sid_text, cwl))
+
         covered: list[tuple[datetime.datetime, datetime.datetime]] = []
         # 1) 网页手动点起/续烧的柴炉已扣柴覆盖区间（续烧世界线时优先用 paid_start，避免把原世界线段未扣柴时间吃掉）
         if self.world is not None and hasattr(self.world, "manual_stoves"):
@@ -2491,14 +2567,27 @@ class ThingStore:
             except Exception:
                 pass
 
-        # 2) 已存在的烧炉柴火消耗记录（同 ref 幂等跳过；网页手动扣柴已由 manual_stoves 精确覆盖绝不短路；非烧炉用柴如以物易物不计覆盖）
+        # 2) 已存在的烧炉柴火消耗记录：
+        #    - 排除拆批转出/非炭 into，再做同 ref 幂等跳过；
+        #    - 网页手动扣柴由上方 manual_stoves 提供精确覆盖，不在此短路；
+        #    - #auto_wood 直接用其 wood_start~wood_end；
+        #    - 手写烧炉添柴按实耗公斤数与柴种速率折算已付燃烧时长，同段多笔（如引火枝+硬木）按添柴时刻递推接力，防止后续相邻段重复双扣。
+        wl_manual_burns: dict[str, dict] = {}
         for wood in all_wood:
+            wood_id = str(wood.get("id") or "")
+            used_kg_map: dict[int, float] | None = None
             for st in wood.get("stages") or []:
                 if st.get("what") not in ("用了", "用掉一部分", "用完了"):
                     continue
-                if st.get("into"):
+                into_id = str(st.get("into") or "")
+                if into_id:
+                    into_item = items.get(into_id)
+                    if not (isinstance(into_item, dict) and is_charcoal(into_item)):
+                        continue
+                st_wl = str(st.get("wl") or "")
+                if st_wl and wood_id and (wood_id, st_wl) in derived_wood_pairs:
                     continue
-                if ref and st.get("wl") == ref:
+                if ref and st_wl == ref:
                     return
                 src = st.get("src") if isinstance(st.get("src"), dict) else {}
                 # 网页手动扣柴 stage 已由上方 manual_stoves 精确提供覆盖区间，跳过单点短路防漏扣世界线未重叠时段
@@ -2509,8 +2598,7 @@ class ThingStore:
                 if ws is not None and we is not None and we > ws:
                     covered.append((ws, we))
                     continue
-                # 兼容旧自动扣柴或同段手写烧炉扣柴：仅当关联世界线段明确是 stove=="wood" 时才算烧炉覆盖，排除以物易物等非烧炉用柴
-                st_wl = str(st.get("wl") or "")
+                # 手写烧炉扣柴：仅当关联世界线段明确是 stove=="wood" 时才算烧炉覆盖，排除以物易物等非烧炉用柴
                 if st_wl:
                     if "/" in st_wl and self.world is not None and hasattr(self.world, "find"):
                         try:
@@ -2533,16 +2621,56 @@ class ThingStore:
                                         cached_span = (es, ee)
                                 span_map[st_wl] = cached_span
                             if cached_span is not None:
-                                covered.append(cached_span)
+                                if used_kg_map is None:
+                                    used_kg_map = self._wood_stage_used_kg(wood)
+                                used_kg = float(used_kg_map.get(id(st)) or 0.0)
+                                st_at = parse_time(st.get("at"))
+                                tier = weathering.wood_fuel_meta(wood, st_at or moment).get("tier")
+                                rate = WOOD_KG_PER_HOUR_KINDLING if tier == "kindling" else WOOD_KG_PER_HOUR_HARDWOOD
+                                paid_min = (used_kg / rate) * 60.0 if (used_kg > 0 and rate > 0) else 0.0
+                                bucket = wl_manual_burns.setdefault(
+                                    st_wl,
+                                    {"es": cached_span[0], "ee": cached_span[1], "burns": []},
+                                )
+                                bucket["burns"].append((st_at or cached_span[0], paid_min))
                         except Exception:
                             pass
                     continue
-                # 无 wl、无 manual 标记的纯手写 stage：仅当明确是柴炉扣柴备注且时刻落在段内才跳过
-                st_note = str(st.get("note") or "")
-                if any(k in st_note for k in ("柴炉", "烧炉", "生火", "添柴", "烤火")):
+                # 无 wl、无 manual 标记的纯手写 stage：明确是柴炉扣柴备注/状态时按实耗公斤折算覆盖，缺失重量时回退段内跳过
+                st_text = "%s %s" % (str(st.get("note") or ""), str(st.get("state") or ""))
+                if any(k in st_text for k in ("柴炉", "烧炉", "生火", "添柴", "烤火", "封火", "炉膛")):
                     when = parse_time(st.get("at"))
-                    if when is not None and seg_s <= when <= seg_e:
-                        return
+                    if when is not None:
+                        if used_kg_map is None:
+                            used_kg_map = self._wood_stage_used_kg(wood)
+                        used_kg = float(used_kg_map.get(id(st)) or 0.0)
+                        tier = weathering.wood_fuel_meta(wood, when).get("tier")
+                        rate = WOOD_KG_PER_HOUR_KINDLING if tier == "kindling" else WOOD_KG_PER_HOUR_HARDWOOD
+                        paid_min = min(WOOD_MANUAL_COVER_MAX_MINUTES, (used_kg / rate) * 60.0) if (used_kg > 0 and rate > 0) else 0.0
+                        if paid_min >= 1.0:
+                            covered.append((when, when + datetime.timedelta(minutes=paid_min)))
+                        elif seg_s <= when <= seg_e:
+                            return
+
+        for bucket in wl_manual_burns.values():
+            es, ee = bucket["es"], bucket["ee"]
+            burns = sorted(bucket["burns"], key=lambda row: row[0])
+            base_at = burns[0][0] if burns else es
+            cover_s = min(es, base_at)
+            cover_e = ee
+            cursor = None
+            for st_at, p_min in burns:
+                if p_min <= 0:
+                    continue
+                start_from = st_at if (cursor is None or st_at >= cursor) else cursor
+                cursor = start_from + datetime.timedelta(minutes=p_min)
+            if cursor is not None:
+                cap_end = base_at + datetime.timedelta(minutes=WOOD_MANUAL_COVER_MAX_MINUTES)
+                paid_end = min(cursor, cap_end)
+                if paid_end > cover_e:
+                    cover_e = paid_end
+            if cover_e > cover_s:
+                covered.append((cover_s, cover_e))
 
         remaining_spans = self._subtract_time_spans((seg_s, seg_e), covered)
         net_minutes = sum((b - a).total_seconds() / 60.0 for a, b in remaining_spans)
