@@ -2131,8 +2131,7 @@ class ProactivePlanner:
         sib_text = clean_line(best_msg.get("text") or "", 100)
         return (
             f"顺带一提：{mins} 分钟前（{sib_moment.strftime('%H:%M')}）{sib_label}刚给主人发过消息：「{sib_text}」。"
-            "同样的情况（比如天气、菜名、谁去哪了）不用再重复报一遍；你只按自己的性子说你自己想说的那句就行，"
-            "要是本来想说的已经被她说完了、没别的新话，就不调任何工具，直接回一句「暂不发」结束（这句话不会发给主人）。"
+            "同样的情况（比如天气、菜名、谁去哪了）不用再重复报一遍；你只按自己的性子说你自己想说的那句就行。"
         )
 
     def _purpose_line(self, meta: dict, now: datetime.datetime, chat: dict | None) -> str:
