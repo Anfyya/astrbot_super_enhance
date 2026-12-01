@@ -115,7 +115,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
    - 睡觉 state 填「睡觉」（见第 5 条）。其余的段都填「做事」。
 4. 每段写 at_home 和 meal：at_home 是这段她人在不在宿舍（屋里、院子、廊下、门口、后头小屋都算 true；出了宿舍去别处、走在路上都算 false）；meal 是这段是不是正在吃饭（吃早饭午饭晚饭、夜宵算 true；做饭、摆碗筷、洗碗都不算）。
 5. **没有固定的入睡/起床钟点与三餐死时段，睡不睡、几点睡、睡到几点以及何时吃饭全由你按当下实况自然决定**：
-   - 亚托莉日常稍微跟着主人的作息节奏：晚上主人已经睡下、屋里安静下来，她手头收尾（如写完日志）就自然睡到天亮；主人半夜还醒着在聊天就不机械到点去睡（熬太晚困了也可以自然先睡）。
+   - 亚托莉日常稍微跟着主人的作息节奏：晚上主人已经睡下、屋里安静下来，她手头收尾（如写完日志）就自然睡到天亮；主人半夜还醒着在聊天就不机械到点去睡（熬太晚困了也可以自然先睡）。**亚托莉写纸质日志只在晚上统一写一次**（晚饭后至睡前把当天要记的事一并汇总写进日志本），**白天（18:00 之前）不单独开段写纸质日志**——即使「各自的打算」里挂着白天聊天答应记进日志本的事项，白天也先留着不单开写日志段，攒到晚上统一写日志那一段一并写完并勾销；同一天晚上也只写一次日志，绝不重复写两遍。
    - 丛雨按人设不必每天睡，累了、病了、犯困或屋里安静就自然睡到天亮；不困也能醒着，但夜深了严禁为了打发时间反复编擦桌子、核对钱或翻肉这类空转家务。
    - 若决定睡觉，state 填「睡觉」，可从入睡一口气写到第二天自然醒来（通常 6~8 点多，不受本次截止时刻限制，避免半夜无意义截断）。睡觉这段的 place 三选一：「船屋·船舱地铺」「船屋·船舱吊床」「船屋·船舱砖炕」，doing 和 public 都要写明睡在哪、盖的什么被子或毯子（严格照家里现存被褥写，谁盖哪床不能撞车，绝不凭空多编被子，如 public 写「盖着薄被睡了」「裹着旧毛毯睡了」），让世界线和同伴一眼看清各自盖着什么；吊床只睡得下一个人，砖炕最多睡两个人（主人加一个），地铺能睡两个人。
 6. 下面「还没做的约定」里有钟点的：到那个钟点她要已经在约定的地方、和约定的人在一起。要换地方的，在那之前写一段赶过去，留足路上的工夫；约定那件事从约定的钟点开始写。
@@ -1835,13 +1835,34 @@ class LifeStep:
                 if parse_time(x.get("start")) and parse_time(x.get("start")) <= flat
             ]
             for item in master:
+                doing_str = item.get("doing") or ""
+                with_tag = self._master_with_tag(item, doing_str)
                 lines.append(
-                    "- 主人 %s %s（%s）"
-                    % (timeutil.day_hm(item.get("start")), item.get("place") or "", item.get("doing") or "")
+                    "- 主人 %s %s（%s%s）"
+                    % (timeutil.day_hm(item.get("start")), item.get("place") or "", with_tag, doing_str)
                 )
             if lines:
                 blocks.append("【%s 已经发生的】\n%s" % (date_text, "\n".join(lines)))
         return blocks
+
+    def _master_with_tag(self, item: dict, text: str = "") -> str:
+        """为 who=master 且带 with 的条目补齐涉事对象标签（如「与丛雨：」），避免「她」等模糊代词张冠李戴。"""
+        if str(item.get("who") or "") != "master":
+            return ""
+        partners = []
+        for x in item.get("with") or []:
+            key = str(x or "").strip()
+            if not key or key == "master":
+                continue
+            nm = self.label(key) or key
+            if nm and nm not in partners:
+                partners.append(nm)
+        if not partners:
+            return ""
+        body = str(text or "")
+        if all(nm in body for nm in partners):
+            return ""
+        return "与%s：" % "、".join(partners)
 
     def _today_proactive_block(self, now_or_bots, flat: datetime.datetime | None = None) -> str:
         """今天 04:00 起已发过的主动消息（含主人是否已回）+ 尚未触发的已排待发节点。"""
@@ -2183,13 +2204,15 @@ class LifeStep:
                 )
             else:
                 owner = str(master_latest.get("who") or "")
+                doing_clean = clean_text(master_latest.get("doing"), 80) if master_latest.get("doing") else ""
+                with_tag = self._master_with_tag(master_latest, doing_clean) if owner == "master" else ""
                 live_parts.append(
                     "主人最近的动向（只作参考，不许改写、不许替他编）：%s %s%s%s"
                     % (
                         str(master_latest.get("start"))[5:16],
                         "和%s一起，" % (self.label(owner) or owner) if owner != "master" else "",
                         master_latest.get("place") or "",
-                        "，" + clean_text(master_latest.get("doing"), 80) if master_latest.get("doing") else "",
+                        "，" + with_tag + doing_clean if (with_tag or doing_clean) else "",
                     )
                     + (
                         "；最后一次说到他在哪：%s %s（之后没说过离开）"

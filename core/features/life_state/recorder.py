@@ -76,11 +76,11 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
 
 1. 只记原文里明确说了的。时间没说的，用那条消息的时间；说不清就先不记。不许记晚于「现在」的事。
 2. 条目里的 start / end 一律写成完整的 "YYYY-MM-DD HH:MM"，**日期必须照抄对话原文里的日期**，不许只写时分、也不许自己推成别的日子。
-3. 主人说他自己的事（去了哪、在干什么），记成一条 who = "master" 的条目。他说还在外面、还没回来、还得一会才回去，也是他这会儿的情况，照样记一条（人在外面、还没回宿舍），要回来那件事另记打算。他在做一件要做一阵的事（在打游戏、在图书馆、在上课、在吃饭、在家待着），记成 activity，place 写他在哪（说了或聊天里看得出才写），**end 一律留空**：他没说什么时候结束，就一直算他还在那儿，等他后来说了别的再另记一条。别替他估时长——「上课去了」「在图书馆待着」这种本来就没说几点完，估成两三个小时只会记错；他自己说了要多久、几点结束（「上两小时课」「待到五点」）的，才按他说的写 end；他只说了一下子的事、没说在哪（「吃完了」「到了」「好了」「醒了」），记成 kind 是 "event" 的一条，只有一个时刻、不写 end，别记成他一直在做这件事。他说到了哪儿（「我到图书馆了」），是换了地方，照常记 activity。他的反问、抱怨、随口一问（例如「你知道我几点回来？」）不是他的安排，不记。主人说他自己**之后**要干什么（明天有课、晚上要去图书馆、晚饭后陪她去夜市），不记成条目，记成 who = "master" 的打算（intentions）：text 写清楚他要去做什么、在哪、跟谁，date 写哪天，window 写钟点（说了才写）；要带上她一起去的，她那边另记一条 with 是 ["master"] 的打算。主人**答应了她提的事**，同样是主人自己的安排：她提议一起出去、下到码头、晚上去夜市这类，主人回「行」「好」「也行」「可以」「走吧」「听你的」这种明确答应的，照样记一条 who = "master" 的打算（text 写清他要做什么、跟谁，例如「和亚托莉一起下到码头边看小孩摸贝壳」；date 写哪天，没说就是当天；window 写钟点，没说留空），她那边同时按第 6 条记一条 with 是 ["master"] 的打算。主人只回「嗯」「哦」「再说吧」「随便」这种没表态的可不算答应，不记。主人的打算过了那天程序会自己撤；他说不去了、改了主意的，照常按编号撤（第 14 条）。
+3. 主人说他自己的事（去了哪、在干什么），记成一条 who = "master" 的条目。写 who = "master" 的 doing 和 public 时，凡涉及某位女孩（聊到她、夸她、训她、跟她闹别扭、陪她等），**必须直呼其名（「丛雨」或「亚托莉」）并把对方填入 with，严禁只写模糊代词「她」**，防止后续补写或另一位张冠李戴。他说还在外面、还没回来、还得一会才回去，也是他这会儿的情况，照样记一条（人在外面、还没回宿舍），要回来那件事另记打算。他在做一件要做一阵的事（在打游戏、在图书馆、在上课、在吃饭、在家待着），记成 activity，place 写他在哪（说了或聊天里看得出才写），**end 一律留空**：他没说什么时候结束，就一直算他还在那儿，等他后来说了别的再另记一条。别替他估时长——「上课去了」「在图书馆待着」这种本来就没说几点完，估成两三个小时只会记错；他自己说了要多久、几点结束（「上两小时课」「待到五点」）的，才按他说的写 end；他只说了一下子的事、没说在哪（「吃完了」「到了」「好了」「醒了」），记成 kind 是 "event" 的一条，只有一个时刻、不写 end，别记成他一直在做这件事。他说到了哪儿（「我到图书馆了」），是换了地方，照常记 activity。他的反问、抱怨、随口一问（例如「你知道我几点回来？」）不是他的安排，不记。主人说他自己**之后**要干什么（明天有课、晚上要去图书馆、晚饭后陪她去夜市），不记成条目，记成 who = "master" 的打算（intentions）：text 写清楚他要去做什么、在哪、跟谁，date 写哪天，window 写钟点（说了才写）；要带上她一起去的，她那边另记一条 with 是 ["master"] 的打算。主人**答应了她提的事**，同样是主人自己的安排：她提议一起出去、下到码头、晚上去夜市这类，主人回「行」「好」「也行」「可以」「走吧」「听你的」这种明确答应的，照样记一条 who = "master" 的打算（text 写清他要做什么、跟谁，例如「和亚托莉一起下到码头边看小孩摸贝壳」；date 写哪天，没说就是当天；window 写钟点，没说留空），她那边同时按第 6 条记一条 with 是 ["master"] 的打算。主人只回「嗯」「哦」「再说吧」「随便」这种没表态的可不算答应，不记。主人的打算过了那天程序会自己撤；他说不去了、改了主意的，照常按编号撤（第 14 条）。
 4. 主人给她定的、往后一直管着她的规矩（不许做什么、往后都要怎么做），记成 constraints（约束）：到期或主人撤了才解除。text 只写主人自己说出口的话；她回话里自己添上的、答应时顺嘴加的，都不是主人的规矩，不写进去。主人叫她去做一件做完就了结的事，不是规矩：叫她过会儿再去做的，按第 6 条记成打算；叫她现在就去做的，按第 5 条办（答应了还没做上的记成 now 的打算）。主人的原话是反问、反话的（例如罚站时说「一边站着一边干别的也叫站着？」），text 写成直说的意思（「站着的时候不许干别的」），不添主人没说的。约束的 since 填主人说这句话的那条消息的时间；主人说了期限的要换算成 until_time（"这几天"按三天算、"今晚"到当天 23:59、"明天之前"到明天 0:00），只说了条件的写进 until。新规矩不要写编号，编号由程序分配。
 5. 你只记**现在和过去**：已经发生了的、这会儿正在发生的。还没发生的（将来）交给补写去排，你不排。她的条目分两种，写在 kind 里：
    - "activity"：她说她已经开始做另一件事、已经换了地方、已经把手上的事放下去干别的了。一条只写一件事，她说了接连做了几件的，按先后拆成几条首尾相接。end 写这件事按常理预计做完的时刻（晚于 start）；她说已经做完的，end 写做完的那一刻。主人叫她做的事、她说已经在做了的，再写 asked: true（做完了程序会叫她回来跟主人说一声）。
-   - 她答应现在就去做一件事、可还没做上（主人叫她去买、去做饭、去看看，她答应了；或者她自己说「这就回去给主人做饭」）：先对照「今天的简略世界线」——如果她答应的事**本来就是**世界线上标着「正在做」或紧接着下一段「还没到」已经排好的同一件事（例如补写本来就排着紧接着回舱、码柴、做饭，她只是顺口说「这就回舱里」「马上来陪主人」），**什么都不用记**（不记 `now: true` 打算、不新建 activity、也不把当前段写进 stale）；若确实要把这条打算落下来、且世界线上已有标着「正在做 / 还没到」的补写段覆盖它，必须在 `intentions` 里显式填 `"same_as": "<那段编号>"`（如 `"e218"`），程序不会打断或撤排原世界线。只有真正改道去干别的事时，才按下面记成 `now: true` 打算（第 6 条），到了以后怎么做由补写来排，并把现在从手上那件自然接下去（手上本来闲着的除外）：
+   - 她答应现在就去做一件事、可还没做上（主人叫她去买、去做饭、去看看，她答应了；或者她自己说「这就回去给主人做饭」）：先对照「今天的简略世界线」——如果她答应的事**本来就是**世界线上标着「正在做」或紧接着下一段「还没到」已经排好的同一件事（例如补写本来就排着紧接着回舱、码柴、做饭，她只是顺口说「这就回舱里」「马上来陪主人」），**什么都不用记**（不记 `now: true` 打算、不新建 activity、也不把当前段写进 stale）；若她说「正把手头这件收个尾、弄完这就去做下一件」（例如正在码柴，说「正码着呢，收好尾这就回船屋找主人」），**不要把手上正在做的同一件事再写进新打算、也不要打断手上段**，要么只把「收完尾之后要做的下一件（如回船屋找主人）」写成不打断当前段的打算（`now: false`），要么按第 16 条把当前段写进 stale 且 `how` 填「做完」；若确实要把这条打算落下来、且世界线上已有标着「正在做 / 还没到」的补写段覆盖它，必须在 `intentions` 里显式填 `"same_as": "<那段编号>"`（如 `"e218"`），程序不会打断或撤排原世界线。只有真正改道去干别的事时，才按下面记成 `now: true` 打算（第 6 条），到了以后怎么做由补写来排，并把现在从手上那件自然接下去（手上本来闲着的除外）：
      · 手上那件写进 stale（第 16 条）定怎么收场，照常理和她自己的本事来：在足汤先擦干脚、穿好鞋，在外面吃东西先赶紧吃完，在做饭先关火，坐着摩天轮得等它转完下来（丛雨能穿墙、能飘，可以直接飘下来；亚托莉不行）；手上闲着、随时能停的写放下。
      · **不要替她另写一段「往那边去的路上」的无分步 activity**：不管她此刻在不在目的地，答应现在就去做的事一律只记成一条 `now: true` 打算（`intentions`），出门穿衣、赶路、办事、回屋全交给补写连贯拆段写分步。
      · 她明确说已经到了、已经做上或已经做完了，才照上一条记成她在做/做完那件事。之后她的话要是说明其实没去、改了主意、或者被叫去干别的了，按第 16 条把那段写进 stale，打算按第 14 条撤。
@@ -88,7 +88,7 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
    她只是边做事边跟人说话，或者说的就是「今天的简略世界线」里标着「正在做」的那件，或者只是顺口提到/复述紧接着下一段「还没到」且距离原定开始时间只差约 10 分钟以内的同一件事，**什么都不用记**（不要新建 activity 覆盖原补写，不要写 stale，也不要记 `now: true` 打算）：聊天本身不算一件事。她说自己做了什么、在做什么，就算做了（哪怕听着像编的）。
    只有和她手上那件真冲突，才记一段新的 activity 把它换掉。真冲突是指：她说人在别的地方；她说那件事停下了、做完了；她说正在做的事和手上那件不可能同时做。只是没提手上那件、只提了其中一部分、或者说了件能同时做的小事，都不算冲突：能记成 event 就记 event，不然什么都不记。没说不等于没做。
    手上那段标着「闲着」的：她说开始做了一件具体的事（看书、出门、做饭……），就记一段新的 activity。
-6. 之后要去做的一件具体的事（待会儿、下午、晚饭后、明天去做什么），记成 intentions（打算），不是条目：她自己说要去做的，和主人叫她过会儿去做的，都算。她答应现在就去做的（第 5 条）也记成打算：写 now: true，since 写她答应的那条消息的时间，window、date 留空；她向主人提议、主人还没答应的（「中午咱们去买豆腐呗」「要不要去后山」），不算，不记；主人明确答应了的，按第 3 条把他那条记成 master 的打算，她这边照常记一条 with 是 ["master"] 的打算。text 要写清楚，让没看过这段对话的人也能照着去做：做什么、在哪、跟谁、要带上或用到什么、做到什么样算完；只用对话里有的信息补全，不编没说的。同一批对话里她先嘴硬、否认或拒绝，后面被主人反问或说服后认错改口（包括只笼统说「去把这事说清楚 / 对清楚」）的，只按最后的最终口径写进 text（如去核实/对账），严禁把前面已被推翻的否认、嘴硬理由或旧做法揉进打算里。怎么说起的（几点谁说的、因为什么）一句话写进 why，不写进 text：text 她每次聊天都看得到，前因写在里头，等于一遍遍提醒她当时的事。比如不要写「回头把体己数给主人看」，text 要写「把柜角小布袋里攒的铜板拿出来，当着主人的面一枚枚数给他看，说清是哪来的」，why 写「10-17 晚上逛夜市时主人问她钱是哪来的，她说是香火铜板攒的，答应回头数给他」。这件事要和主人一起做、而且是主人提的或主人答应了的，with 写 ["master"]；她一个人做的留空。date 写哪天做（YYYY-MM-DD，「明天」按对话日期换算；半夜 0 点到天亮前说的「明天」「明早」「天亮」指天亮以后的这一天，日期不加一），没说哪天留空；window 写钟点范围，没说就留空。打算可以同时有好几条，做完一条或哪条对不上了，就按编号撤那一条（见第 14 条）。往后都怎么做、往后注意什么（做法、原则），不是一件要去做的事，不记成打算：这话是主人说的，按第 4 条记成规矩；只是她自己说的，什么都不记。
+6. 之后要去做的一件具体的事（待会儿、下午、晚饭后、明天去做什么），记成 intentions（打算），不是条目：她自己说要去做的，和主人叫她过会儿去做的，都算。她答应现在就去做的（第 5 条）也记成打算：写 now: true，since 写她答应的那条消息的时间，window、date 留空；她向主人提议、主人还没答应的（「中午咱们去买豆腐呗」「要不要去后山」），不算，不记；主人明确答应了的，按第 3 条把他那条记成 master 的打算，她这边照常记一条 with 是 ["master"] 的打算。text 要写清楚，让没看过这段对话的人也能照着去做：做什么、在哪、跟谁、要带上或用到什么、做到什么样算完；只用对话里有的信息补全，不编没说的。同一批对话里她先嘴硬、否认或拒绝，后面被主人反问或说服后认错改口（包括只笼统说「去把这事说清楚 / 对清楚」）的，只按最后的最终口径写进 text（如去核实/对账），严禁把前面已被推翻的否认、嘴硬理由或旧做法揉进打算里。怎么说起的（几点谁说的、因为什么）一句话写进 why，不写进 text：text 她每次聊天都看得到，前因写在里头，等于一遍遍提醒她当时的事。比如不要写「回头把体己数给主人看」，text 要写「把柜角小布袋里攒的铜板拿出来，当着主人的面一枚枚数给他看，说清是哪来的」，why 写「10-17 晚上逛夜市时主人问她钱是哪来的，她说是香火铜板攒的，答应回头数给他」。这件事要和主人一起做、而且是主人提的或主人答应了的，with 写 ["master"]；她一个人做的留空。date 写哪天做（YYYY-MM-DD，「明天」按对话日期换算；半夜 0 点到天亮前说的「明天」「明早」「天亮」指天亮以后的这一天，日期不加一），没说哪天留空；window 写钟点范围，没说就留空。**亚托莉白天说「要记进日志本 / 回去写进纸质日志」这类记日志的打算，白天不单开段写，一律汇总到晚上统一写（`window` 填 `"19:00~22:30"`，绝不填 `now: true`）。**打算可以同时有好几条，做完一条或哪条对不上了，就按编号撤那一条（见第 14 条）。往后都怎么做、往后注意什么（做法、原则），不是一件要去做的事，不记成打算：这话是主人说的，按第 4 条记成规矩；只是她自己说的，什么都不记。
 7. 两个角色之间的对话同样处理；另一个角色说的话，不能当成主人说的。认清每句话里的「你」「我」：主人话里的「我」是主人自己，「你」是这段私聊里的她（看上面「这段对话是谁和谁」）；她话里的「我」和她的自称是她自己。记谁做了什么、谁说了什么，照这个认主语，别把她做的事记成主人做的，也别反过来（例如主人说「饭你刚才也做好了」，是她做好的饭，不是主人做的）。拿不准是谁做的，就不写是谁做的。
    条目的 with 里写另一个角色（她和对方一起）之前，先看清单里对方那会儿在干什么：两人本来就在一起、这会儿一起走的，两个人的条目都记上（对方那条 with 写她），对方手上那段也按第 16 条写进 stale；对方那边已经记着别的事（尤其是对方自己说的），就照对方的来，只记她自己：with 不写对方，doing 里也别写成和对方一起。
 8. 每条条目写两层：public 是住在一起的人自然会知道的粗粒度信息（人在哪、大概在干哪类事，例如"在藏经阁闭关练功"、"出门吃饭了"），可以为空表示别人完全不知道；doing 是细节，可以写具体在干什么、聊了什么。
@@ -1352,13 +1352,76 @@ class Recorder:
                     self.label(who) or who, clean_text(raw.get("text"), 30), cov_entry.get("id"),
                 )
                 continue
+            intent_text = str(raw.get("text") or "").strip()
+            intent_window = str(raw.get("window") or "").strip()
+            is_now = bool(raw.get("now")) and who in bots and not same_as_invalid
+            # 亚托莉白天记纸质日志的打算统一归到晚上写，不白天开段、不触发 now 截断
+            if who == "napcat2" and self._is_diary_write_intent(intent_text) and flat_now.hour < 18:
+                if is_now:
+                    is_now = False
+                if not intent_window:
+                    intent_window = "19:00~22:30"
+                logger.info(
+                    "[super_enhance/world] 亚托莉白天记日志打算「%s」归集到晚上统一写（window=%s）",
+                    clean_text(intent_text, 30), intent_window,
+                )
             now_at = ""
-            if raw.get("now") and who in bots and not same_as_invalid:
+            deferred_cur = None
+            if is_now:
                 # 答应现在就去做的：从她答应的那一刻起排（说不清就按现在；不会晚于现在）
                 moment = parse_time(norm_time(raw.get("since"), flat_now.date().isoformat(), fallback=fmt_time(now)))
-                now_at = fmt_time(min(moment, flat_now) if moment is not None else flat_now)
+                at_dt = min(moment, flat_now) if moment is not None else flat_now
+                now_at = fmt_time(at_dt)
+                # 防呆：若新 now 打算其实在复述当前正在做的非闲着补写段（或「把当前段收尾，然后再去干下一件」），
+                # 绝不拦腰截断当前段造成原地重干/丢失尾步入库物品！
+                cur_step = self.world.current(who, at_dt)
+                if (
+                    cur_step is not None
+                    and not is_event(cur_step)
+                    and not cur_step.get("idle")
+                    and not is_sleep(cur_step)
+                    and str(cur_step.get("source") or "") == "step"
+                    and str(cur_step.get("id")) not in self.batch.mentioned
+                ):
+                    matched_cur, follow_tail = self._match_current_step(str(cur_step.get("doing") or ""), intent_text)
+                    if matched_cur:
+                        cur_end = parse_time(cur_step.get("end"))
+                        cur_id = str(cur_step.get("id") or "")
+                        cur_day = str(cur_step.get("start") or "")[:10] or flat_now.date().isoformat()
+                        if not follow_tail:
+                            # 纯复述当前正在做的同一件事：按 same_as 绑定当前段，不打断也不撤排
+                            if cur_step.get("intent"):
+                                logger.info(
+                                    "[super_enhance/world] %s 的 now 打算「%s」与正在做的 %s（已挂 %s）同一件事，跳过重复建打算",
+                                    self.label(who) or who, clean_text(intent_text, 30), cur_id, cur_step.get("intent"),
+                                )
+                                continue
+                            record = self.world.set_intention(
+                                who, intent_text, intent_window, "chat",
+                                with_list=together, date=raw.get("date") or "",
+                                heard_by=[heard] if who == "master" and heard else None, now_at="", why=raw.get("why") or "",
+                            )
+                            companion = getattr(self, "companionship", None)
+                            if companion is not None:
+                                companion.safe("bind_plan", raw, record)
+                            if record:
+                                self.world.update(cur_day, cur_id, intent=str(record.get("id")))
+                            logger.info(
+                                "[super_enhance/world] %s 的 now 打算「%s」与正在做的 %s 同一件事，保留当前段不打断",
+                                self.label(who) or who, clean_text(intent_text, 30), cur_id,
+                            )
+                            continue
+                        # 「把手上这件做完/收尾，然后再去干 follow_tail」：保留当前段自然做完，顺延从 cur_end 开始排后续
+                        intent_text = follow_tail
+                        if cur_end is not None and cur_end > at_dt:
+                            now_at = fmt_time(cur_end)
+                            deferred_cur = (cur_id, cur_end)
+                            logger.info(
+                                "[super_enhance/world] %s 的 now 打算包含正在做的 %s，保留原段做完至 %s 后再接「%s」",
+                                self.label(who) or who, cur_id, now_at[11:], clean_text(intent_text, 24),
+                            )
             record = self.world.set_intention(
-                who, raw.get("text"), raw.get("window") or "", "chat",
+                who, intent_text, intent_window, "chat",
                 with_list=together, date=raw.get("date") or "",
                 heard_by=[heard] if who == "master" and heard else None, now_at=now_at, why=raw.get("why") or "",
             )
@@ -1367,10 +1430,60 @@ class Recorder:
                 companion.safe("bind_plan", raw, record)
             # 只有新记的才腾地方；同一条再说一遍不动（补写可能已经把它排进去了）；主人自己的安排不腾她们的地方
             if record and str(record.get("id")) not in known and who != "master" and not same_as_invalid:
-                if record.get("now_at"):
+                if deferred_cur is not None:
+                    self._touch(who, deferred_cur[1])
+                elif record.get("now_at"):
                     self._go_now(record, now, same_as=same_as)
                 else:
                     self._make_room(record, now)
+
+    _DIARY_WRITE_STOP = ("守塔人", "值班日志", "翻看", "翻旧", "旧石屋", "前几页")
+    _DIARY_WRITE_VERBS = ("写", "记进", "记到", "记在", "记下", "记清", "记一笔", "记上一笔", "补记", "抄进")
+    _CUR_STEP_NOISE = set("把将给往去来到在的了着过再先这就刚正忙好完收尾一下几两根捆块个只件张条份点些都也都跟和与对向从")
+    _CUR_FOLLOW_RE = re.compile(
+        r"(?:[，,、；;]\s*)?(?:然后|接着|之后|随后|收好尾(?:这就|就|再)?|收完尾(?:这就|就|再)?|做完(?:这就|就|再|后)?|码完(?:这就|就|再|后)?|弄完(?:这就|就|再|后)?|忙完(?:这就|就|再|后)?|收拾完(?:这就|就|再|后)?|完(?:这就|就|再|后))"
+    )
+
+    @classmethod
+    def _is_diary_write_intent(cls, text: str) -> bool:
+        s = re.sub(r"\s+", "", str(text or ""))
+        if not s or not any(k in s for k in ("日志", "日记")):
+            return False
+        if any(b in s for b in cls._DIARY_WRITE_STOP):
+            return False
+        return any(v in s for v in cls._DIARY_WRITE_VERBS)
+
+    @classmethod
+    def _step_bigrams(cls, text: str) -> set[str]:
+        s = re.sub(r"[\s\W\d_]+", "", str(text or ""))
+        cleaned = "".join(ch for ch in s if ch not in cls._CUR_STEP_NOISE)
+        if len(cleaned) < 2:
+            return set()
+        return {cleaned[i:i + 2] for i in range(len(cleaned) - 1)}
+
+    @classmethod
+    def _match_current_step(cls, cur_doing: str, intent_text: str) -> tuple[bool, str]:
+        """判断一条 now 打算是不是在复述当前正在做的同一件事，或「把当前正在做的事收尾，然后再做 follow_tail」。"""
+        cur_s = str(cur_doing or "").strip()
+        int_s = str(intent_text or "").strip()
+        if not cur_s or not int_s:
+            return False, ""
+        head, tail = int_s, ""
+        m = cls._CUR_FOLLOW_RE.search(int_s)
+        if m:
+            cand_head = int_s[:m.start()].strip(" ，,、；;。")
+            cand_tail = int_s[m.end():].strip(" ，,、；;。")
+            if len(cand_head) >= 4 and len(cand_tail) >= 3:
+                head, tail = cand_head, cand_tail
+        b_cur = cls._step_bigrams(cur_s)
+        b_head = cls._step_bigrams(head)
+        if not b_cur or not b_head:
+            return False, ""
+        inter = b_cur & b_head
+        ratio = len(inter) / max(1, min(len(b_cur), len(b_head)))
+        if len(inter) >= 3 and ratio >= 0.45:
+            return True, tail
+        return False, ""
 
     def _make_room(self, intention: dict, now: datetime.datetime) -> None:
         """新记了一条带时间段的打算：她那段时间里补写排好的事让开——没开始的撤掉，跨进来的截到打算开始的那一刻；

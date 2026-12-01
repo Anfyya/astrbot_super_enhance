@@ -133,10 +133,25 @@ def _plan_when(item: dict, today: datetime.date) -> str:
 
 
 def _master_text(item: dict, text: str, label, viewer: str) -> str:
-    """主人动向那一行的文字：是她们写着和主人一起的段，就写成「和你一起：……」「和丛雨一起：……」。"""
+    """主人动向那一行的文字：是她们写着和主人一起的段，就写成「和你一起：……」「和丛雨一起：……」；
+    若是 who=master 且带 with 对象（且正文未点名），补齐「跟你：」「跟丛雨：」防模糊代词「她」张冠李戴。"""
     who = str(item.get("who") or "")
     if who and who != "master":
         return "和%s一起：%s" % ("你" if who == viewer else (label(who) or who), text)
+    if who == "master":
+        partners = []
+        raw_names = []
+        for x in item.get("with") or []:
+            key = str(x or "").strip()
+            if not key or key == "master":
+                continue
+            raw_nm = label(key) or key
+            shown = "你" if key == viewer else raw_nm
+            if shown not in partners:
+                partners.append(shown)
+                raw_names.append(raw_nm)
+        if partners and not all(nm in str(text or "") for nm in raw_names):
+            return "跟%s：%s" % ("、".join(partners), text)
     return text
 
 
