@@ -226,7 +226,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
   - 新物品入库：`{{"new": "x1", "name": "闷炭", "kind": "燃料", "look": "小半罐零碎硬木炭", "owner": "共用", "origin": "煮盐棚帮工换回", "from": [], "what": "开始做|做好了|买回来|收到|换回来|捡到", "amount": "400克", "place": {{"area": "船舱", "at": "灶台边", "detail": "陶罐里"}}, "state": "干燥盖严", "step": 2}}`
   - **新炉柴入库（`kind` 必填 `"燃柴"` / `"薪柴"` / `"引火料"`，`amount` 必须按重量写 `"公斤"`，并必填 `weather` 区分来源与粗细，缺一项都会打回）**：
     `{{"new": "x1", "name": "硬木劈柴", "kind": "燃柴", "look": "劈好的粗硬木段，断面干燥", "owner": "共用", "origin": "码头布告板帮镇民清倒树分回", "from": [], "what": "买回来|收到|换回来|捡到", "amount": "60公斤", "weather": {{"fuel_source": "land_deadwood|pruning|workshop|reclaimed|supplier|drift_unknown", "fuel_size": "kindling(细枯枝引火料，只化灰)|split(硬木劈柴/粗实木边角，耐烧且可夹出闷炭)|log(整段粗原木)", "fuel_state": "ready|wet|drying"}}, "place": {{"area": "船舱", "at": "柴架", "detail": "上层"}}, "state": "码齐干燥", "step": 2}}`
-    （`split` 仅在 `fuel_size="log"` 时必填：未劈整段原木写 `fuel_size="log", split: false` / `fuel_state: "wet"`，后续另排一段劈柴晒干把该 `id` 的 `weather` 改为 `{{"fuel_size": "split", "split": true, "fuel_state": "ready"}}` 后才可进炉；`fuel_size="kindling"` 细枯枝引火料本就无需劈开，**直接省略 `split` 字段（切勿填 `split: false` 或 `true`）**；自家柴炉手动夹炭时 `what` 填 `"做好了"`、`amount` 填 `"150克"`、`from` 填正烧的 `split` 硬木柴编号。）
+    （`split` 仅在 `fuel_size="log"` 时必填：未劈整段原木写 `fuel_size="log", split: false` / `fuel_state: "wet"`，后续另排一段劈柴晒干把该 `id` 的 `weather` 改为 `{{"fuel_size": "split", "split": true, "fuel_state": "ready"}}` 后才可进炉；`fuel_size="kindling"` 细枯枝引火料本就无需劈开，**直接省略 `split` 字段（切勿填 `split: false` 或 `true`）**；船屋柴架在船舱内，`place.area` 写 `"船舱"`、`at` 写 `"柴架"`，勿误写成露天 `"甲板"`；自家柴炉手动夹炭时 `what` 填 `"做好了"`、`amount` 填 `"150克"`、`from` 填正烧的 `split` 硬木柴编号。）
 - `"money"`（钱财进出与赊账数组，必填；没动钱填 `[]`，`"闲着"`/`"睡觉"` 段必填 `[]`）：
   - 花钱：`{{"kind": "spend", "account": "napcat2", "amount": 12, "counterparty": "集市鱼摊", "what": "买了两条海鱼", "step": 1}}`
   - 进账：`{{"kind": "earn", "account": "napcat2", "reason": "work|salvage|sell", "amount": 20, "counterparty": "诊所老医生", "what": "修好坏掉的手电筒挣零工钱", "step": 2}}`
@@ -3773,7 +3773,9 @@ class LifeStep:
                 raw_training = str(raw.get("training") or "").strip()
                 intent_id = "" if idle else self.intent_id(raw_intent, bot, with_ids)
                 training_id = self.training_id(raw_training, bot)
-                if raw_intent and not intent_id:
+                if raw_intent and idle:
+                    errors.append(f"{tag}：闲着段（state=\"闲着\"）不能填 intent={raw_intent!r}，请将 intent 留空 \"\"（要执行该打算请将 state 改为 \"做事\"）")
+                elif raw_intent and not intent_id:
                     errors.append(f"{tag}：intent={raw_intent!r} 不是 {who_lbl} 当前有效的打算编号")
                 if raw_training and not training_id:
                     errors.append(f"{tag}：training={raw_training!r} 不是当前有效的在练编号")
@@ -4141,9 +4143,18 @@ class LifeStep:
                 if isinstance(mv, dict) and mv.get("exempt_forced_twist"):
                     bot_mood_exempt = True
             _REST_RULE_HINTS = ("发烧", "高烧", "生病", "养病", "退烧", "卧床", "养伤", "不许出门", "禁足")
+            _BANISH_RULE_RE = re.compile(r"(?:不许|不准)(?:再)?(?:回|进|靠近|露面)|(?:已被|被)(?:赶出|驱逐)")
+            def _is_active_rest_or_banish_rule(text: str) -> bool:
+                if any(k in text for k in _REST_RULE_HINTS):
+                    return True
+                m = _BANISH_RULE_RE.search(text)
+                if not m:
+                    return False
+                prefix = text[max(0, m.start() - 6):m.start()]
+                return not any(cond in prefix for cond in ("否则", "不然", "要不然", "否则就"))
             bot_health_exempt = any(
                 str(c.get("who") or "") in ("", bot)
-                and any(k in str(c.get("text") or "") for k in _REST_RULE_HINTS)
+                and _is_active_rest_or_banish_rule(str(c.get("text") or ""))
                 for c in (self.world.constraints(active_only=True, scene=self.home) or [])
             )
             if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not bot_has_sleep and not bot_mood_exempt and not bot_health_exempt:

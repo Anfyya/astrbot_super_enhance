@@ -302,15 +302,15 @@ def is_charcoal_wood(item: dict, now: datetime.datetime | None = None) -> bool:
 def storage_conditions(stage: dict) -> dict:
     text = " ".join(str(stage.get(key) or "") for key in ("state", "note", "place", "keep"))
     out = {}
-    if asserted(text, ("遮雨", "挡雨", "顶部盖", "顶上盖", "只盖顶部", "雨棚内")):
+    if asserted(text, ("遮雨", "挡雨", "顶部盖", "顶上盖", "只盖顶部", "雨棚内", "柴架", "仓棚")):
         out["rain_cover"] = True
     if any(word in text for word in ("撤掉帆布", "掀开遮盖", "移到露天", "无遮挡", "无遮雨")):
         out["rain_cover"] = False
-    if asserted(text, ("通风", "透气", "留着缝", "留出缝", "留缝", "干燥架", "敞着", "晾")):
+    if asserted(text, ("通风", "透气", "留着缝", "留出缝", "留缝", "干燥架", "柴架", "敞着", "晾")):
         out["ventilated"] = True
     if any(word in text for word in ("密封", "裹紧", "不通风", "闷着")):
         out["ventilated"] = False
-    if asserted(text, ("离地", "垫高", "架空", "垫木上", "干燥架", "木架")):
+    if asserted(text, ("离地", "垫高", "架空", "垫木上", "干燥架", "柴架", "木架", "枕木")):
         out["off_ground"] = True
     if any(word in text for word in ("直接落地", "贴地", "放在泥地")):
         out["off_ground"] = False

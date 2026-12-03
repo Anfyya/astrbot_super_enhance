@@ -77,7 +77,7 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
 1. 只记原文里明确说了的。时间没说的，用那条消息的时间；说不清就先不记。不许记晚于「现在」的事。
 2. 条目里的 start / end 一律写成完整的 "YYYY-MM-DD HH:MM"，**日期必须照抄对话原文里的日期**，不许只写时分、也不许自己推成别的日子。
 3. 主人说他自己的事（去了哪、在干什么），记成一条 who = "master" 的条目。写 who = "master" 的 doing 和 public 时，凡涉及某位女孩（聊到她、夸她、训她、跟她闹别扭、陪她等），**必须直呼其名（「丛雨」或「亚托莉」）并把对方填入 with，严禁只写模糊代词「她」**，防止后续补写或另一位张冠李戴。他说还在外面、还没回来、还得一会才回去，也是他这会儿的情况，照样记一条（人在外面、还没回宿舍），要回来那件事另记打算。他在做一件要做一阵的事（在打游戏、在图书馆、在上课、在吃饭、在家待着），记成 activity，place 写他在哪（说了或聊天里看得出才写），**end 一律留空**：他没说什么时候结束，就一直算他还在那儿，等他后来说了别的再另记一条。别替他估时长——「上课去了」「在图书馆待着」这种本来就没说几点完，估成两三个小时只会记错；他自己说了要多久、几点结束（「上两小时课」「待到五点」）的，才按他说的写 end；他只说了一下子的事、没说在哪（「吃完了」「到了」「好了」「醒了」），记成 kind 是 "event" 的一条，只有一个时刻、不写 end，别记成他一直在做这件事。他说到了哪儿（「我到图书馆了」），是换了地方，照常记 activity。他的反问、抱怨、随口一问（例如「你知道我几点回来？」）不是他的安排，不记。主人说他自己**之后**要干什么（明天有课、晚上要去图书馆、晚饭后陪她去夜市），不记成条目，记成 who = "master" 的打算（intentions）：text 写清楚他要去做什么、在哪、跟谁，date 写哪天，window 写钟点（说了才写）；要带上她一起去的，她那边另记一条 with 是 ["master"] 的打算。主人**答应了她提的事**，同样是主人自己的安排：她提议一起出去、下到码头、晚上去夜市这类，主人回「行」「好」「也行」「可以」「走吧」「听你的」这种明确答应的，照样记一条 who = "master" 的打算（text 写清他要做什么、跟谁，例如「和亚托莉一起下到码头边看小孩摸贝壳」；date 写哪天，没说就是当天；window 写钟点，没说留空），她那边同时按第 6 条记一条 with 是 ["master"] 的打算。主人只回「嗯」「哦」「再说吧」「随便」这种没表态的可不算答应，不记。主人的打算过了那天程序会自己撤；他说不去了、改了主意的，照常按编号撤（第 14 条）。
-4. 主人给她定的、往后一直管着她的规矩（不许做什么、往后都要怎么做），记成 constraints（约束）：到期或主人撤了才解除。text 只写主人自己说出口的话；她回话里自己添上的、答应时顺嘴加的，都不是主人的规矩，不写进去。主人叫她去做一件做完就了结的事，不是规矩：叫她过会儿再去做的，按第 6 条记成打算；叫她现在就去做的，按第 5 条办（答应了还没做上的记成 now 的打算）。主人的原话是反问、反话的（例如罚站时说「一边站着一边干别的也叫站着？」），text 写成直说的意思（「站着的时候不许干别的」），不添主人没说的。约束的 since 填主人说这句话的那条消息的时间；主人说了期限的要换算成 until_time（"这几天"按三天算、"今晚"到当天 23:59、"明天之前"到明天 0:00），只说了条件的写进 until。新规矩不要写编号，编号由程序分配。
+4. 主人给她定的、往后一直管着她的规矩（不许做什么、往后都要怎么做），记成 constraints（约束）：到期或主人撤了才解除。text 只写主人自己说出口的话；她回话里自己添上的、答应时顺嘴加的，都不是主人的规矩，不写进去。主人叫她去做一件做完就了结的事，不是规矩：叫她过会儿再去做的，按第 6 条记成打算；叫她现在就去做的，按第 5 条办（答应了还没做上的记成 now 的打算）。但若主人明令驱逐、赶走、禁足、不许回屋/不许靠近某处或「视野之内不许看到她」（哪怕是在另一位室友窗口发话、命令另一位去执行），除给执行者记 `now: true` 打算外，**必须同时给被驱逐/被限制的那一方（who 填她）记一条持续生效的 constraints**，直到主人日后明确允许回来才解除。主人的原话是反问、反话的（例如罚站时说「一边站着一边干别的也叫站着？」），text 写成直说的意思（「站着的时候不许干别的」），不添主人没说的。约束的 since 填主人说这句话的那条消息的时间；主人说了期限的要换算成 until_time（"这几天"按三天算、"今晚"到当天 23:59、"明天之前"到明天 0:00），只说了条件的写进 until。新规矩不要写编号，编号由程序分配。
 5. 你只记**现在和过去**：已经发生了的、这会儿正在发生的。还没发生的（将来）交给补写去排，你不排。她的条目分两种，写在 kind 里：
    - "activity"：她说她已经开始做另一件事、已经换了地方、已经把手上的事放下去干别的了。一条只写一件事，她说了接连做了几件的，按先后拆成几条首尾相接。end 写这件事按常理预计做完的时刻（晚于 start）；她说已经做完的，end 写做完的那一刻。主人叫她做的事、她说已经在做了的，再写 asked: true（做完了程序会叫她回来跟主人说一声）。
    - 她答应现在就去做一件事、可还没做上（主人叫她去买、去做饭、去看看，她答应了；或者她自己说「这就回去给主人做饭」）：先对照「今天的简略世界线」——如果她答应的事**本来就是**世界线上标着「正在做」或紧接着下一段「还没到」已经排好的同一件事（例如补写本来就排着紧接着回舱、码柴、做饭，她只是顺口说「这就回舱里」「马上来陪主人」），**什么都不用记**（不记 `now: true` 打算、不新建 activity、也不把当前段写进 stale）；若她说「正把手头这件收个尾、弄完这就去做下一件」（例如正在码柴，说「正码着呢，收好尾这就回船屋找主人」），**不要把手上正在做的同一件事再写进新打算、也不要打断手上段**，要么只把「收完尾之后要做的下一件（如回船屋找主人）」写成不打断当前段的打算（`now: false`），要么按第 16 条把当前段写进 stale 且 `how` 填「做完」；若确实要把这条打算落下来、且世界线上已有标着「正在做 / 还没到」的补写段覆盖它，必须在 `intentions` 里显式填 `"same_as": "<那段编号>"`（如 `"e218"`），程序不会打断或撤排原世界线。只有真正改道去干别的事时，才按下面记成 `now: true` 打算（第 6 条），到了以后怎么做由补写来排，并把现在从手上那件自然接下去（手上本来闲着的除外）：
@@ -1312,6 +1312,7 @@ class Recorder:
                 # 编号对不上就不动（宁可少撤一条，也不误清这个人的全部打算）
                 logger.warning("[super_enhance/world] drop_intentions 收到无法识别的编号：%s，忽略", token)
         known = {str(x.get("id")) for x in self.world.intentions()}
+        active_ids = set(known)
         heard = bot_of_umo(umo)
         for raw in data.get("intentions") or []:
             if not isinstance(raw, dict):
@@ -1331,10 +1332,11 @@ class Recorder:
                     )
             if covered is not None:
                 cov_day, cov_entry = covered
-                if cov_entry.get("intent"):
+                cov_intent_id = str(cov_entry.get("intent") or "").strip()
+                if cov_intent_id and cov_intent_id in active_ids:
                     logger.info(
-                        "[super_enhance/world] %s 的打算「%s」已由段 %s（已挂打算 %s）覆盖（same_as），跳过重复建打算",
-                        self.label(who) or who, clean_text(raw.get("text"), 30), cov_entry.get("id"), cov_entry.get("intent"),
+                        "[super_enhance/world] %s 的打算「%s」已由段 %s（已挂有效打算 %s）覆盖（same_as），跳过重复建打算",
+                        self.label(who) or who, clean_text(raw.get("text"), 30), cov_entry.get("id"), cov_intent_id,
                     )
                     continue
                 record = self.world.set_intention(
@@ -1346,10 +1348,14 @@ class Recorder:
                 if companion is not None:
                     companion.safe("bind_plan", raw, record)
                 if record:
-                    self.world.update(cov_day, str(cov_entry.get("id")), intent=str(record.get("id")))
+                    new_id = str(record.get("id") or "")
+                    if new_id:
+                        active_ids.add(new_id)
+                        self.world.update(cov_day, str(cov_entry.get("id")), intent=new_id)
                 logger.info(
-                    "[super_enhance/world] %s 的打算「%s」已由段 %s 覆盖（same_as），不打断也不撤排",
+                    "[super_enhance/world] %s 的打算「%s」已由段 %s 覆盖（same_as%s），不打断也不撤排",
                     self.label(who) or who, clean_text(raw.get("text"), 30), cov_entry.get("id"),
+                    f"，原挂打算 {cov_intent_id} 已撤换绑新编号" if cov_intent_id else "",
                 )
                 continue
             intent_text = str(raw.get("text") or "").strip()
@@ -1390,10 +1396,11 @@ class Recorder:
                         cur_day = str(cur_step.get("start") or "")[:10] or flat_now.date().isoformat()
                         if not follow_tail:
                             # 纯复述当前正在做的同一件事：按 same_as 绑定当前段，不打断也不撤排
-                            if cur_step.get("intent"):
+                            cur_intent_id = str(cur_step.get("intent") or "").strip()
+                            if cur_intent_id and cur_intent_id in active_ids:
                                 logger.info(
-                                    "[super_enhance/world] %s 的 now 打算「%s」与正在做的 %s（已挂 %s）同一件事，跳过重复建打算",
-                                    self.label(who) or who, clean_text(intent_text, 30), cur_id, cur_step.get("intent"),
+                                    "[super_enhance/world] %s 的 now 打算「%s」与正在做的 %s（已挂有效打算 %s）同一件事，跳过重复建打算",
+                                    self.label(who) or who, clean_text(intent_text, 30), cur_id, cur_intent_id,
                                 )
                                 continue
                             record = self.world.set_intention(
@@ -1405,7 +1412,10 @@ class Recorder:
                             if companion is not None:
                                 companion.safe("bind_plan", raw, record)
                             if record:
-                                self.world.update(cur_day, cur_id, intent=str(record.get("id")))
+                                new_id = str(record.get("id") or "")
+                                if new_id:
+                                    active_ids.add(new_id)
+                                    self.world.update(cur_day, cur_id, intent=new_id)
                             logger.info(
                                 "[super_enhance/world] %s 的 now 打算「%s」与正在做的 %s 同一件事，保留当前段不打断",
                                 self.label(who) or who, clean_text(intent_text, 30), cur_id,
@@ -1425,6 +1435,8 @@ class Recorder:
                 with_list=together, date=raw.get("date") or "",
                 heard_by=[heard] if who == "master" and heard else None, now_at=now_at, why=raw.get("why") or "",
             )
+            if record and record.get("id"):
+                active_ids.add(str(record.get("id")))
             companion = getattr(self, "companionship", None)
             if companion is not None:
                 companion.safe("bind_plan", raw, record)
