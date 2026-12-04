@@ -1952,8 +1952,8 @@
     ledger: null, ledgerErr: "", ledgerLoading: false, ledEdit: {}, ledShowPast: false, trEdit: {},
     pools: null, poolsErr: "", poolsLoading: false, poolEdit: {}, poolQ: "",
     poolWho: "", poolKind: "twists", poolSort: store.get("poolSort", "chance"), poolZero: false, poolFlash: "",
-    world: null, worldErr: "", worldLoading: false, worldDate: "", worldWho: "", worldBusy: "", worldShowLifted: false, worldShowStatus: false,
-    wEdit: {}, cEdit: {}, iEdit: {}, rEdit: {}, nEdit: {}, wOpen: {},
+    world: null, worldErr: "", worldLoading: false, worldDate: "", worldWho: "", worldBusy: "", worldShowLifted: false, worldShowOldNotes: false, worldShowOldDecs: false, worldShowStatus: false,
+    wEdit: {}, cEdit: {}, iEdit: {}, rEdit: {}, nEdit: {}, mEdit: {}, wOpen: {},
     things: null, thingsErr: "", thingsLoading: false, thingsFilter: "now", thingsQ: "", thingsOpen: {}, thingsVoid: {}, tEdit: {}, thingsFocus: "",
     // 筛选面板里那几组：排序（默认新到旧）、类型（默认全部混排）、在哪、状态、类别；「什么时候」在标题旁边，用 thingsFilter
     tPick: { where: "here", cat: "", state: "", kind: "", sort: "new" },
@@ -7324,13 +7324,13 @@
 
 
   function worldEditing() {
-    return S.moodOpen || Object.keys(S.wEdit).length || Object.keys(S.cEdit).length || Object.keys(S.iEdit).length || Object.keys(S.rEdit).length || Object.keys(S.nEdit).length;
+    return S.moodOpen || Object.keys(S.wEdit).length || Object.keys(S.cEdit).length || Object.keys(S.iEdit).length || Object.keys(S.rEdit).length || Object.keys(S.nEdit).length || Object.keys(S.mEdit).length;
   }
 
   /* ---------- 编辑框：同一时间只开一个 ---------- */
-  // 每一项在页面上都有个 data-wk（条目 e:id、规矩 c:id、打算 i:谁、作息 r:谁），一项的「显示」和「编辑框」用同一个 key，
+  // 每一项在页面上都有个 data-wk（条目 e:id、规矩 c:id、打算 i:谁、作息 r:谁、近况/待拍板/留言 m:key），一项的「显示」和「编辑框」用同一个 key，
   // 重画前后按它对位置，开 / 关编辑框时页面不跳
-  var W_MAPS = { e: "wEdit", c: "cEdit", i: "iEdit", r: "rEdit", n: "nEdit" };
+  var W_MAPS = { e: "wEdit", c: "cEdit", i: "iEdit", r: "rEdit", n: "nEdit", m: "mEdit" };
   var W_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
 
   // 开编辑框时记下原样，用来判断改没改过
@@ -7703,7 +7703,7 @@
     var bot = (d.bots || []).filter(function (b) { return b.key === who; })[0] || { key: who, label: worldLabel(d, who) };
     box.appendChild(h("div", { class: "wgrid" },
       h("div", { class: "w-rules", "data-sec": "rules" }, worldConstraintSection(d, who)),
-      h("div", { class: "w-intent", "data-sec": "intent" }, worldIntentionSection(d, who)),
+      h("div", { class: "w-intent", "data-sec": "intent" }, worldIntentionSection(d, who), worldCompanionSection(d, who)),
       h("div", { class: "w-main" }, worldTimelineSection(d, who)),
       h("div", { class: "w-routine", "data-sec": "routine" }, worldSeedSection(d, who), worldRoutineSection(d, bot), worldStepNotesSection(d))));
   }
@@ -7814,8 +7814,12 @@
   function worldJump(d, who) {
     var rules = (d.constraints || []).filter(function (c) { return c.who === who && c.status === "active"; }).length;
     var intents = (d.intentions || []).filter(function (x) { return x.who === who; }).length;
+    var comp = d.companionship || {};
+    var compCnt = (comp.notes || []).filter(function (x) { return x.bot === who && x.injected; }).length
+      + (comp.decisions || []).filter(function (x) { return x.bot === who && (x.status === "pending" || x.status === "idea"); }).length
+      + (comp.notices || []).filter(function (x) { return x.bot === who; }).length;
     var bar = h("div", { class: "wjump" });
-    [["rules", "规矩 " + rules], ["intent", "打算 " + intents], ["routine", "作息 · 补写"]].forEach(function (x) {
+    [["rules", "规矩 " + rules], ["intent", "打算 " + intents], ["comp", "近况 " + compCnt], ["routine", "作息 · 补写"]].forEach(function (x) {
       bar.appendChild(h("button", { class: "chip-t", type: "button", onclick: function () {
         var el = $("worldBody").querySelector('[data-sec="' + x[0] + '"]');
         if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -8840,6 +8844,258 @@
       if (!String(f.text || "").trim()) { toast("打算不能空", { err: true }); return null; }
       return worldPost({ kind: "intention", action: "set", id: f.id || "", who: f.who, text: f.text, window: f.window, why: String(f.why || "") },
         f.id ? "已保存" : "已添加", function () { delete S.iEdit[key]; }, { from: wk, to: wk });
+    }, function () { return worldDirty(f); });
+  }
+
+  /* ---------- 相处近况（n）/ 待拍板（d）/ 待说留言（notices） ---------- */
+  var COMP_DEC_STATUS = {
+    pending: "待拍板", idea: "待提", resolved: "已拍板",
+    completed: "已完成", cancelled: "已取消", lapsed: "已超时"
+  };
+
+  function worldCompanionSection(d, who) {
+    var comp = d.companionship || {};
+    var wrap = h("div", { "data-sec": "comp" });
+
+    // 1. 相处近况（notes）
+    var notesAll = (comp.notes || []).filter(function (x) { return x.bot === who; });
+    var notesLive = notesAll.filter(function (x) { return x.injected; });
+    var notesRest = notesAll.filter(function (x) { return !x.injected; });
+    var secN = h("div", { class: "lsec" }, lsecHead("相处近况", "记录员记下的习惯与近况；每次倒序只注入最近 6 条，标「注入中」的是此刻真喂给模型的"));
+    var cardN = h("div", { class: "pc" });
+    if (notesLive.length) {
+      var rowsN = h("div", { class: "lrows" });
+      notesLive.forEach(function (n) {
+        var ek = "note:" + n.id;
+        rowsN.appendChild(S.mEdit[ek] ? worldCompNoteForm(d, n, who) : worldCompNoteRow(n, true));
+      });
+      cardN.appendChild(rowsN);
+    } else {
+      cardN.appendChild(h("div", { class: "muted", style: "font-size:13px", text: "现在没有注入中的相处近况。" }));
+    }
+    var newNoteKey = "note:new:" + who;
+    if (S.mEdit[newNoteKey]) {
+      cardN.appendChild(worldCompNoteForm(d, null, who));
+    } else {
+      cardN.appendChild(h("button", { class: "addlink", type: "button", "data-wk": "m:" + newNoteKey, onclick: function () {
+        worldOpen("m", newNoteKey, { who: who, text: "", scope: "lasting" });
+      } }, icon("plus"), "加一条相处近况"));
+    }
+    if (notesRest.length) {
+      var subN = h("div", { class: "sub-sec" });
+      subN.appendChild(h("button", { class: "addlink fold" + (S.worldShowOldNotes ? " open" : ""), type: "button", "data-wk": "m:oldnotes", onclick: function () {
+        S.worldShowOldNotes = !S.worldShowOldNotes;
+        renderWorld({ key: "m:oldnotes" });
+      } }, icon("chev"), S.worldShowOldNotes ? "收起窗口外的" : "窗口外较早的 " + notesRest.length + " 条（删前面会顶上来）"));
+      if (S.worldShowOldNotes) {
+        var rowsN2 = h("div", { class: "lrows", style: "margin-top:8px" });
+        notesRest.slice(0, 80).forEach(function (n) {
+          var ek = "note:" + n.id;
+          rowsN2.appendChild(S.mEdit[ek] ? worldCompNoteForm(d, n, who) : worldCompNoteRow(n, false));
+        });
+        subN.appendChild(rowsN2);
+      }
+      cardN.appendChild(subN);
+    }
+    secN.appendChild(cardN);
+    wrap.appendChild(secN);
+
+    // 2. 待拍板事项（decisions）
+    var decsAll = (comp.decisions || []).filter(function (x) { return x.bot === who; });
+    var decsLive = decsAll.filter(function (x) { return x.status === "pending" || x.status === "idea" || x.injected; });
+    var decsRest = decsAll.filter(function (x) { return !(x.status === "pending" || x.status === "idea" || x.injected); });
+    if (decsAll.length) {
+      var secD = h("div", { class: "lsec" }, lsecHead("待拍板事项", "补写问过主人、等拍板或刚拍板的事；过期的可直接取消或删除"));
+      var cardD = h("div", { class: "pc" });
+      if (decsLive.length) {
+        var rowsD = h("div", { class: "lrows" });
+        decsLive.forEach(function (dec) {
+          var ek = "dec:" + dec.id;
+          rowsD.appendChild(S.mEdit[ek] ? worldCompDecForm(d, dec) : worldCompDecRow(dec));
+        });
+        cardD.appendChild(rowsD);
+      } else {
+        cardD.appendChild(h("div", { class: "muted", style: "font-size:13px", text: "现在没有待拍板或注入中的事项。" }));
+      }
+      if (decsRest.length) {
+        var subD = h("div", { class: "sub-sec" });
+        subD.appendChild(h("button", { class: "addlink fold" + (S.worldShowOldDecs ? " open" : ""), type: "button", "data-wk": "m:olddecs", onclick: function () {
+          S.worldShowOldDecs = !S.worldShowOldDecs;
+          renderWorld({ key: "m:olddecs" });
+        } }, icon("chev"), S.worldShowOldDecs ? "收起历史事项" : "已处理的历史 " + decsRest.length + " 条"));
+        if (S.worldShowOldDecs) {
+          var rowsD2 = h("div", { class: "lrows", style: "margin-top:8px" });
+          decsRest.slice(0, 40).forEach(function (dec) {
+            var ek = "dec:" + dec.id;
+            rowsD2.appendChild(S.mEdit[ek] ? worldCompDecForm(d, dec) : worldCompDecRow(dec));
+          });
+          subD.appendChild(rowsD2);
+        }
+        cardD.appendChild(subD);
+      }
+      secD.appendChild(cardD);
+      wrap.appendChild(secD);
+    }
+
+    // 3. 待说留言（notices）
+    var notices = (comp.notices || []).filter(function (x) { return x.bot === who; });
+    if (notices.length) {
+      var secM = h("div", { class: "lsec" }, lsecHead("待说留言", "主人休息期间攒着想说的话；24 小时内最新一条会注入聊天"));
+      var cardM = h("div", { class: "pc" });
+      var rowsM = h("div", { class: "lrows" });
+      notices.forEach(function (nt) {
+        var ek = "notice:" + who + ":" + String(nt.ts);
+        rowsM.appendChild(S.mEdit[ek] ? worldCompNoticeForm(d, nt) : worldCompNoticeRow(nt));
+      });
+      cardM.appendChild(rowsM);
+      secM.appendChild(cardM);
+      wrap.appendChild(secM);
+    }
+
+    return wrap;
+  }
+
+  function worldCompNoteRow(n, isLive) {
+    var ek = "note:" + n.id;
+    var row = h("div", { class: "lrow" + (isLive ? "" : " off"), "data-wk": "m:" + ek });
+    var quoteTxt = n.quote && n.quote !== "面板手动添加" ? String(n.quote).slice(0, 60) + (String(n.quote).length > 60 ? "…" : "") : "";
+    row.appendChild(h("div", { class: "lt" },
+      h("div", null, h("span", { class: "what", text: n.text })),
+      quoteTxt ? h("div", { class: "lm" }, h("span", { text: "原话：" + quoteTxt })) : null,
+      h("div", { class: "lm" },
+        h("span", { text: "#" + n.id }),
+        isLive ? h("span", { class: "tag acc", text: "注入中" }) : null,
+        h("span", { class: "tag", text: n.scope === "lasting" ? "永久" : "仅今天" }),
+        n.date ? h("span", { text: n.date.slice(5) }) : null,
+        n.manual ? h("span", { class: "tag", text: "手动" }) : null,
+        n.superseded ? h("span", { class: "tag", text: "已被新条覆盖" }) : null)));
+    var acts = h("div", { class: "la" });
+    var edit = h("button", { class: "btn quiet sm", type: "button", title: "编辑" }, icon("edit"));
+    edit.addEventListener("click", function () {
+      worldOpen("m", ek, { id: n.id, who: n.bot, text: n.text || "", scope: n.scope || "lasting" });
+    });
+    var del = h("button", { class: "btn quiet sm danger", type: "button", title: "删除这条相处近况" }, icon("trash"));
+    armed(del, "确认删除", function () {
+      worldPost({ kind: "comp_note", action: "delete", id: n.id }, "已删除");
+    });
+    acts.appendChild(edit);
+    acts.appendChild(del);
+    row.appendChild(acts);
+    return row;
+  }
+
+  function worldCompNoteForm(d, n, who) {
+    var key = n ? ("note:" + n.id) : ("note:new:" + who);
+    var wk = "m:" + key;
+    var f = S.mEdit[key];
+    var box = n
+      ? edBox(wk, "改相处近况", worldLabel(d, n.bot) + " · #" + n.id)
+      : edBox(wk, "加一条相处近况", worldLabel(d, f.who || who), "手动添加会进入近况窗口");
+    box.appendChild(edSec(edInput(f.text, "例如：主人吃饭要热的，凉了先回锅热透", function (v) { f.text = v; }, { area: true, cls: "ed-body", focus: true })));
+    var p = edProps();
+    edRow(p, "生效范围", edChips([{ key: "lasting", label: "永久（lasting）" }, { key: "today", label: "仅今天（today）" }], f.scope, function (v) { f.scope = v; }));
+    box.appendChild(edSec(p));
+    return worldFormFoot(box, function () { worldClose("m", key); }, n ? "保存" : "添加", function () {
+      if (!String(f.text || "").trim()) { toast("内容不能空", { err: true }); return null; }
+      return worldPost({
+        kind: "comp_note", action: n ? "update" : "add",
+        id: n ? n.id : "", who: f.who || who, text: f.text, scope: f.scope || "lasting"
+      }, n ? "已保存" : "已添加", function () { delete S.mEdit[key]; }, { from: wk, to: wk });
+    }, function () { return worldDirty(f); });
+  }
+
+  function worldCompDecRow(dec) {
+    var ek = "dec:" + dec.id;
+    var isPending = dec.status === "pending" || dec.status === "idea";
+    var row = h("div", { class: "lrow" + ((isPending || dec.injected) ? "" : " off"), "data-wk": "m:" + ek });
+    row.appendChild(h("div", { class: "lt" },
+      h("div", null, h("span", { class: "what", text: dec.question || "（无问题文本）" })),
+      dec.choice ? h("div", { class: "lm" }, h("span", { text: "决定：" + dec.choice })) : null,
+      h("div", { class: "lm" },
+        h("span", { text: "#" + dec.id }),
+        dec.injected ? h("span", { class: "tag acc", text: "注入中" }) : null,
+        h("span", { class: "tag", text: COMP_DEC_STATUS[dec.status] || dec.status }),
+        dec.created ? h("span", { text: String(dec.created).slice(5, 16) }) : null,
+        dec.intent ? h("span", { text: "绑定 #" + dec.intent }) : null)));
+    var acts = h("div", { class: "la" });
+    if (isPending) {
+      var cancel = h("button", { class: "btn quiet sm", type: "button", title: "标为已取消（不再提示她等拍板）" }, "取消");
+      armed(cancel, "确认取消", function () {
+        worldPost({ kind: "comp_decision", action: "cancel", id: dec.id }, "已取消");
+      });
+      acts.appendChild(cancel);
+    }
+    var edit = h("button", { class: "btn quiet sm", type: "button", title: "编辑" }, icon("edit"));
+    edit.addEventListener("click", function () {
+      worldOpen("m", ek, { id: dec.id, question: dec.question || "", choice: dec.choice || "", status: dec.status || "pending" });
+    });
+    var del = h("button", { class: "btn quiet sm danger", type: "button", title: "彻底删除" }, icon("trash"));
+    armed(del, "确认删除", function () {
+      worldPost({ kind: "comp_decision", action: "delete", id: dec.id }, "已删除");
+    });
+    acts.appendChild(edit);
+    acts.appendChild(del);
+    row.appendChild(acts);
+    return row;
+  }
+
+  function worldCompDecForm(d, dec) {
+    var key = "dec:" + dec.id;
+    var wk = "m:" + key;
+    var f = S.mEdit[key];
+    var box = edBox(wk, "改待拍板事项", worldLabel(d, dec.bot) + " · #" + dec.id);
+    box.appendChild(edSec(edInput(f.question, "问主人的问题", function (v) { f.question = v; }, { area: true, cls: "ed-body", focus: true })));
+    var p = edProps();
+    edRow(p, "状态", edChips([
+      { key: "pending", label: "待拍板" },
+      { key: "resolved", label: "已拍板" },
+      { key: "completed", label: "已完成" },
+      { key: "cancelled", label: "已取消" }
+    ], f.status, function (v) { f.status = v; }));
+    edRow(p, "主人拍板", edInput(f.choice, "可空，例如：改吃辣炒蛏子", function (v) { f.choice = v; }, { area: true }));
+    box.appendChild(edSec(p));
+    return worldFormFoot(box, function () { worldClose("m", key); }, "保存", function () {
+      return worldPost({
+        kind: "comp_decision", action: "update", id: dec.id,
+        question: f.question, choice: f.choice, status: f.status
+      }, "已保存", function () { delete S.mEdit[key]; }, { from: wk, to: wk });
+    }, function () { return worldDirty(f); });
+  }
+
+  function worldCompNoticeRow(nt) {
+    var ek = "notice:" + nt.bot + ":" + String(nt.ts);
+    var row = h("div", { class: "lrow", "data-wk": "m:" + ek });
+    row.appendChild(h("div", { class: "lt" },
+      h("div", null, h("span", { class: "what", text: nt.text })),
+      h("div", { class: "lm" },
+        nt.injected ? h("span", { class: "tag acc", text: "注入中" }) : null,
+        nt.at ? h("span", { text: nt.at + " 留的" }) : null)));
+    var acts = h("div", { class: "la" });
+    var edit = h("button", { class: "btn quiet sm", type: "button", title: "编辑" }, icon("edit"));
+    edit.addEventListener("click", function () {
+      worldOpen("m", ek, { who: nt.bot, ts: nt.ts, text: nt.text || "" });
+    });
+    var del = h("button", { class: "btn quiet sm danger", type: "button", title: "删除这条留言" }, icon("trash"));
+    armed(del, "确认删除", function () {
+      worldPost({ kind: "comp_notice", action: "delete", who: nt.bot, ts: nt.ts, text: nt.text }, "已删除");
+    });
+    acts.appendChild(edit);
+    acts.appendChild(del);
+    row.appendChild(acts);
+    return row;
+  }
+
+  function worldCompNoticeForm(d, nt) {
+    var key = "notice:" + nt.bot + ":" + String(nt.ts);
+    var wk = "m:" + key;
+    var f = S.mEdit[key];
+    var box = edBox(wk, "改待说留言", worldLabel(d, nt.bot) + (nt.at ? " · " + nt.at : ""));
+    box.appendChild(edSec(edInput(f.text, "留言内容", function (v) { f.text = v; }, { area: true, cls: "ed-body", focus: true })));
+    return worldFormFoot(box, function () { worldClose("m", key); }, "保存", function () {
+      if (!String(f.text || "").trim()) { toast("留言不能空", { err: true }); return null; }
+      return worldPost({
+        kind: "comp_notice", action: "update", who: nt.bot, ts: nt.ts, text: f.text
+      }, "已保存", function () { delete S.mEdit[key]; }, { from: wk, to: wk });
     }, function () { return worldDirty(f); });
   }
 

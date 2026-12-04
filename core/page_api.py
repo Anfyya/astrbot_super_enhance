@@ -700,6 +700,11 @@ class ContextPageApi:
                 "bots": [
                     {"key": bot, "label": self._world_label(life, bot)} for bot in bots
                 ],
+                "companionship": (
+                    life.companionship.safe("panel_view", life._now(), bots=bots, default=None)
+                    if getattr(life, "companionship", None) is not None
+                    else None
+                ) or {"scene": "", "notes": [], "decisions": [], "notices": []},
                 "master_mood": self._master_mood_summary(life, life._now()),
                 "status": {
                     "mode": "live",
@@ -881,6 +886,60 @@ class ContextPageApi:
                 if isinstance(data, dict):
                     world.set_routine(str(body.get("who") or ""), data)
                     ok = True
+            elif kind == "comp_note":
+                comp = getattr(life, "companionship", None)
+                if comp is not None:
+                    nid = str(body.get("id") or "")
+                    if action == "delete":
+                        ok = comp.delete_note(nid)
+                    elif action == "update":
+                        ok = comp.update_note(
+                            nid,
+                            text=body.get("text") if body.get("text") is not None else None,
+                            scope=body.get("scope") if body.get("scope") is not None else None,
+                        )
+                    else:
+                        ok = bool(comp.add_note(
+                            str(body.get("who") or ""),
+                            str(body.get("text") or ""),
+                            scope=str(body.get("scope") or "lasting"),
+                            now=life._now(),
+                        ))
+                    if ok:
+                        world.note_manual()
+            elif kind == "comp_decision":
+                comp = getattr(life, "companionship", None)
+                if comp is not None:
+                    did = str(body.get("id") or "")
+                    if action == "delete":
+                        ok = comp.delete_decision(did)
+                    elif action == "cancel":
+                        ok = comp.update_decision(
+                            did,
+                            status="cancelled",
+                            choice=body.get("choice") if body.get("choice") is not None else "面板手动取消",
+                            now=life._now(),
+                        )
+                    elif action == "update":
+                        ok = comp.update_decision(
+                            did,
+                            status=body.get("status") if body.get("status") is not None else None,
+                            choice=body.get("choice") if body.get("choice") is not None else None,
+                            question=body.get("question") if body.get("question") is not None else None,
+                            now=life._now(),
+                        )
+                    if ok:
+                        world.note_manual()
+            elif kind == "comp_notice":
+                comp = getattr(life, "companionship", None)
+                if comp is not None:
+                    who = str(body.get("who") or "")
+                    if action == "delete":
+                        ok = comp.delete_notice(who, ts=body.get("ts"), text=body.get("text"))
+                    elif action == "update":
+                        ok = comp.update_notice(who, body.get("ts"), str(body.get("text") or ""))
+                    if ok:
+                        world.note_manual()
             return _ok({"ok": bool(ok)})
         except Exception as exc:
             logger.error("[super_enhance/ctx] 世界线编辑失败", exc_info=True)

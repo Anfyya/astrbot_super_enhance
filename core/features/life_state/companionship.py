@@ -2278,6 +2278,294 @@ class Companionship:
 
         return ""
 
+    # ---------- Web 管理台：相处近况（notes）/ 待拍板（decisions）/ 未通知留言（notices） ----------
+
+    def panel_view(self, now=None, *, bots=None) -> dict:
+        """返回当前场景下供 WebUI 展示与管理的 notes / decisions / notices，精准标出此刻真在注入给模型的条目。"""
+        moment = self._moment(now)
+        today_text = moment.date().isoformat()
+        scene = self._scene()
+        stamp = self._ts(moment)
+        data = self._data()
+
+        known_bots: list[str] = []
+        for b in (bots or []):
+            bid = str(b or "").strip()
+            if bid and bid not in known_bots:
+                known_bots.append(bid)
+        for src_list in (data.get("notes") or [], data.get("decisions") or [], data.get("notices") or []):
+            for item in src_list:
+                if isinstance(item, dict) and item.get("scene") == scene:
+                    bid = str(item.get("bot") or "").strip()
+                    if bid and bid not in known_bots:
+                        known_bots.append(bid)
+
+        # 1. notes：严格复刻 render() 的倒序前 6 条规则标出 injected
+        notes_out: list[dict] = []
+        for bot in known_bots:
+            raw_notes = [
+                x for x in (data.get("notes") or [])
+                if isinstance(x, dict) and x.get("bot") == bot and x.get("scene") == scene
+            ]
+            replaced: set[str] = set()
+            injected_ids: set[str] = set()
+            for item in reversed(raw_notes):
+                src = item.get("source") or {}
+                is_cand = item.get("scope") == "lasting" or src.get("date") == today_text
+                sup = str(item.get("supersedes") or "").strip()
+                if not is_cand and not sup:
+                    continue
+                if item.get("id") in replaced:
+                    continue
+                if not self._valid(src, moment):
+                    continue
+                if sup:
+                    replaced.add(sup)
+                if is_cand and len(injected_ids) < 6:
+                    injected_ids.add(str(item.get("id") or ""))
+            for item in reversed(raw_notes):
+                nid = str(item.get("id") or "")
+                src = item.get("source") or {}
+                notes_out.append({
+                    "id": nid,
+                    "bot": bot,
+                    "text": str(item.get("text") or ""),
+                    "scope": "lasting" if item.get("scope") == "lasting" else "today",
+                    "date": str(src.get("date") or ""),
+                    "quote": str(src.get("quote") or ""),
+                    "supersedes": str(item.get("supersedes") or ""),
+                    "manual": str(src.get("role") or "") == "shortcut",
+                    "superseded": nid in replaced,
+                    "injected": nid in injected_ids,
+                })
+
+        # 2. decisions：标出此刻会注入的 pending（最新4条）和 recent_resolved（最新3条）
+        decs_out: list[dict] = []
+        for bot in known_bots:
+            inj_dec_ids: set[str] = set()
+            for dec in self.pending_decisions(moment, bot=bot)[-4:]:
+                inj_dec_ids.add(str(dec.get("id") or ""))
+            for dec in self.recent_resolved_decisions(moment, bot=bot)[-3:]:
+                inj_dec_ids.add(str(dec.get("id") or ""))
+            raw_decs = [
+                x for x in (data.get("decisions") or [])
+                if isinstance(x, dict) and x.get("bot") == bot and x.get("scene") == scene
+            ]
+            for dec in reversed(raw_decs):
+                did = str(dec.get("id") or "")
+                decs_out.append({
+                    "id": did,
+                    "bot": bot,
+                    "topic": str(dec.get("topic") or "other"),
+                    "question": str(dec.get("question") or ""),
+                    "status": str(dec.get("status") or ""),
+                    "created": str(dec.get("created") or ""),
+                    "asked_at": str(dec.get("asked_at") or ""),
+                    "resolved_at": str(dec.get("resolved_at") or ""),
+                    "choice": str(dec.get("choice") or ""),
+                    "intent": str(dec.get("intent") or ""),
+                    "injected": did in inj_dec_ids,
+                })
+
+        # 3. notices：24小时内未消费留言（最新一条与 render() 保持一致标 injected=True）
+        notices_out: list[dict] = []
+        for bot in known_bots:
+            raw_notices = [
+                x for x in (data.get("notices") or [])
+                if isinstance(x, dict) and x.get("bot") == bot and x.get("scene") == scene
+                and 0 <= stamp - float(x.get("ts") or 0) < 86400
+                and (not x.get("used_at") or float(x.get("used_at") or 0) > stamp)
+            ]
+            last_ts = float(raw_notices[-1].get("ts") or 0) if raw_notices else -1.0
+            for idx, row in enumerate(reversed(raw_notices)):
+                ts_val = float(row.get("ts") or 0)
+                at_text = ""
+                try:
+                    at_text = datetime.datetime.fromtimestamp(ts_val, self.world.tz).strftime("%m-%d %H:%M")
+                except Exception:
+                    at_text = ""
+                notices_out.append({
+                    "bot": bot,
+                    "ts": ts_val,
+                    "at": at_text,
+                    "text": str(row.get("text") or ""),
+                    "injected": idx == 0 and abs(ts_val - last_ts) < 1e-6,
+                })
+
+        return {
+            "scene": scene,
+            "notes": notes_out,
+            "decisions": decs_out,
+            "notices": notices_out,
+        }
+
+    def add_note(self, bot: str, text: str, scope: str = "lasting", now=None) -> dict | None:
+        """面板手动新增一条相处近况。"""
+        bid = str(bot or "").strip()
+        body = clean_text(text, 240)
+        if not bid or not body:
+            return None
+        moment = self._moment(now)
+        ts_val = self._ts(moment)
+        data = self._data()
+        existing_ids = {str(x.get("id") or "") for x in (data.get("notes") or []) if isinstance(x, dict)}
+        nid = self._id("n")
+        while nid in existing_ids:
+            nid = self._id("n")
+        row = {
+            "id": nid,
+            "bot": bid,
+            "scene": self._scene(),
+            "text": body,
+            "source": {
+                "key": "manual:%s:%.3f" % (nid, ts_val),
+                "umo": "",
+                "role": "shortcut",
+                "ts": ts_val,
+                "date": moment.date().isoformat(),
+                "quote": "面板手动添加",
+                "received": True,
+            },
+            "scope": "lasting" if str(scope or "").strip() == "lasting" else "today",
+            "supersedes": "",
+        }
+        data["notes"].append(row)
+        self._prune_notes(data, moment)
+        self._save()
+        return row
+
+    def update_note(self, note_id: str, *, text=None, scope=None) -> bool:
+        """面板修改指定相处近况的内容或生效范围（lasting / today）。"""
+        nid = str(note_id or "").strip()
+        if not nid:
+            return False
+        data = self._data()
+        for row in data.get("notes") or []:
+            if isinstance(row, dict) and str(row.get("id") or "") == nid:
+                changed = False
+                if text is not None:
+                    body = clean_text(text, 240)
+                    if not body:
+                        return False
+                    row["text"] = body
+                    changed = True
+                if scope is not None:
+                    row["scope"] = "lasting" if str(scope).strip() == "lasting" else "today"
+                    changed = True
+                if changed:
+                    self._save()
+                return changed
+        return False
+
+    def delete_note(self, note_id: str) -> bool:
+        """面板删除指定相处近况。"""
+        nid = str(note_id or "").strip()
+        if not nid:
+            return False
+        data = self._data()
+        old = data.get("notes") or []
+        kept = [x for x in old if not (isinstance(x, dict) and str(x.get("id") or "") == nid)]
+        if len(kept) == len(old):
+            return False
+        data["notes"] = kept
+        self._save()
+        return True
+
+    def update_decision(self, dec_id: str, *, status=None, choice=None, question=None, now=None) -> bool:
+        """面板修改或取消/完结一条待拍板事项。"""
+        did = str(dec_id or "").strip()
+        if not did:
+            return False
+        moment = self._moment(now)
+        data = self._data()
+        for dec in data.get("decisions") or []:
+            if isinstance(dec, dict) and str(dec.get("id") or "") == did:
+                changed = False
+                if question is not None:
+                    q = clean_text(question, 240)
+                    if q:
+                        dec["question"] = q
+                        changed = True
+                if choice is not None:
+                    dec["choice"] = clean_text(choice, 320)
+                    changed = True
+                if status is not None:
+                    st = str(status).strip()
+                    if st in ("pending", "idea", "resolved", "completed", "cancelled", "lapsed"):
+                        dec["status"] = st
+                        if st in ("resolved", "completed") and not dec.get("resolved_at"):
+                            dec["resolved_at"] = fmt_time(moment)
+                        changed = True
+                if changed:
+                    self._save()
+                return changed
+        return False
+
+    def delete_decision(self, dec_id: str) -> bool:
+        """面板永久删除指定待拍板事项。"""
+        did = str(dec_id or "").strip()
+        if not did:
+            return False
+        data = self._data()
+        old = data.get("decisions") or []
+        kept = [x for x in old if not (isinstance(x, dict) and str(x.get("id") or "") == did)]
+        if len(kept) == len(old):
+            return False
+        data["decisions"] = kept
+        self._save()
+        return True
+
+    def update_notice(self, bot: str, ts, text: str) -> bool:
+        """面板修改指定未通知留言。"""
+        bid = str(bot or "").strip()
+        body = clean_text(text, 240)
+        if not bid or not body:
+            return False
+        try:
+            ts_val = float(ts)
+        except Exception:
+            return False
+        data = self._data()
+        for row in data.get("notices") or []:
+            if isinstance(row, dict) and row.get("bot") == bid and abs(float(row.get("ts") or 0) - ts_val) < 0.05:
+                row["text"] = body
+                self._save()
+                return True
+        return False
+
+    def delete_notice(self, bot: str, ts=None, text=None) -> bool:
+        """面板删除指定未通知留言（优先按 bot + ts，次按 bot + text）。"""
+        bid = str(bot or "").strip()
+        if not bid:
+            return False
+        ts_val = None
+        if ts is not None and str(ts).strip() != "":
+            try:
+                ts_val = float(ts)
+            except Exception:
+                ts_val = None
+        txt = str(text or "").strip()
+        data = self._data()
+        old = data.get("notices") or []
+        kept = []
+        removed = False
+        for row in old:
+            hit = False
+            if isinstance(row, dict) and row.get("bot") == bid:
+                if ts_val is not None and abs(float(row.get("ts") or 0) - ts_val) < 0.05:
+                    hit = True
+                elif ts_val is None and txt and str(row.get("text") or "").strip() == txt:
+                    hit = True
+            if hit:
+                removed = True
+                continue
+            kept.append(row)
+        if not removed:
+            return False
+        data["notices"] = kept
+        self._save()
+        return True
+
     def safe(self, name, *args, default=None, **kwargs):
         try:
             return getattr(self, name)(*args, **kwargs)
