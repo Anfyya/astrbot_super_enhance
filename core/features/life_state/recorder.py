@@ -229,6 +229,7 @@ REVIEW_TEMPLATE = """请判断下面还在生效的规矩（约束）中，哪�
 算「不该再管着」的情况：到期条件已经达成；主人撤销或放宽了；后来发生的事已经和它对不上了
 （例如被赶出去、禁足之后主人又叫她回来、原谅了她；说好"这几天"的那几天已经过了）；
 规矩是因为某件事才定的（例如因为丛雨被赶走，才让亚托莉别去找她、这几天只陪主人），那件事结束了，规矩也跟着撤。
+**严禁把“角色或补写自己一时没严格遵守这条规矩”（例如天黑后干完活忘了熄煤油灯、说话不小心漏带了禁词）当成“规矩已失效”而撤销——没遵守属于违规，不代表主人撤了规矩！**
 说话方式这类一直有效的规矩（例如回话不许用某个字）不要动。拿不准就不动。
 
 现在是 {now}。只输出 JSON：{{"lift": [{{"id": "c10", "reason": "一句话说明"}}]}}
@@ -723,7 +724,7 @@ class Recorder:
             "请结合上方完整对话、主人后续回话和「今天已记下的世界线」，逐条判断这条打算是否有效：",
             "1) 若世界线上此刻正在做或马上（约 15 分钟内）本来就排好了同一件事，直接丢弃忽略（或记打算并填 same_as 指向原段），绝不打断原排程；",
             "2) 若对话里主人没同意、改口、叫停，或提议与实际对话对不上，直接丢弃忽略；",
-            "3) 若确实需要此刻动身去做这件新事，**不要写进 entries（绝不要替她捏造一整段无分步的时长，连「往那边去的路上」也不要写进 entries）**，请记成一条 `intentions`（`now: true`，`since` 填提议时刻，`text` 写清要做什么、在哪、和谁、`why` 写清对话起因，和主人一起的带 `with: [\"master\"]`），把出门、赶路、拆段写分步以及现场缺不缺东西全部交给补写自由发挥！（只有对话里她已经做完或已发生的既成事实才写进 entries。）",
+            "3) 若确实需要此刻动身去做这件新事，**不要写进 entries（绝不要替她捏造一整段无分步的时长，连「往那边去的路上」也不要写进 entries）**，请记成一条 `intentions`（`now: true`，`since` 填提议时刻，`text` 写清要做什么、在哪、和谁、`why` 写清对话起因，和主人一起的带 `with: [\"master\"]`），把出门、赶路、拆段写分步以及现场缺不缺东西全部交给补写自由发挥！（只有对话里她已经做完或已发生的既成事实才写进 entries；若该事同时回应了下方待拍板 `d` 编号且已在 `companionship.decisions` 里填了 `resolved`，则不必在 `intentions` 里重复再写一条。）",
         ]
         for p in proposals:
             who_lbl = self.label(p.get("bot")) or p.get("bot") or ""
@@ -996,7 +997,33 @@ class Recorder:
                 previous = companion.safe("reply_context", umo, batch, now, default=[])
                 extra_plans = companion.safe("apply_record", umo, comp_raw, previous + batch, now, default=[])
                 if extra_plans:
-                    data = dict(data, intentions=list(data.get("intentions") or []) + extra_plans)
+                    orig_intents = list(data.get("intentions") or [])
+                    # 防 start_doing 提议与 decisions.resolved 对同一件事双建 intentions
+                    merged_intents = list(orig_intents)
+                    for plan in extra_plans:
+                        p_who = str(plan.get("who") or "")
+                        p_now = bool(plan.get("now"))
+                        dup_idx = next(
+                            (
+                                idx_i for idx_i, oi in enumerate(merged_intents)
+                                if isinstance(oi, dict)
+                                and str(oi.get("who") or "") == p_who
+                                and (
+                                    (p_now and bool(oi.get("now")))
+                                    or (
+                                        str(oi.get("date") or "") == str(plan.get("date") or "")
+                                        and str(oi.get("window") or "") == str(plan.get("window") or "")
+                                    )
+                                )
+                            ),
+                            None,
+                        )
+                        if dup_idx is not None:
+                            # 复用记录员那条 intention，只透传 _decision_id 供回绑 decision.intent
+                            merged_intents[dup_idx] = dict(merged_intents[dup_idx], _decision_id=plan.get("_decision_id"))
+                        else:
+                            merged_intents.append(plan)
+                    data = dict(data, intentions=merged_intents)
             # 预扫本批合法 same_as 承接，防止前面 _apply_stale 误删待承接段或无条件 _touch 把精准刹车打穿
             self._prescan_same_as(data.get("entries") or [], bots, flat_now)
             # 先定对不上的那几段怎么收场（收尾、做完、交接要几分钟），再记这次的新条目：免得新条目先把手上的事一刀截断
@@ -2686,8 +2713,12 @@ class Recorder:
             view[tid] = trial
             if stage.get("into"):
                 store.link_source(into, tid)
-            logger.info("[super_enhance/things] %s 记一步：%s %s%s", tid, stage["at"][5:], norm_step(stage.get("what"), cat),
+            step_what_norm = norm_step(stage.get("what"), cat)
+            logger.info("[super_enhance/things] %s 记一步：%s %s%s", tid, stage["at"][5:], step_what_norm,
                         "（做进了 %s）" % into if stage.get("into") else "")
+            # 主人明确把食物吃完了时，若世界线里主人正挂着未填 end 的进食 activity，顺手补上 end 防挂数小时「正在吃晚饭」
+            if cat == CAT_FOOD and str(stage.get("by") or "").strip().lower() == "master" and step_what_norm in ("吃完了", "吃光了"):
+                self._close_master_eating(stage.get("at") or "", flat)
         # 菜的 from 里写了、料那边没记「用掉」的：补一步，剩多少没说
         for dish in dishes:
             first = dish["stages"][0]
@@ -2709,6 +2740,26 @@ class Recorder:
                 })
                 if why and not why.startswith("重复"):
                     logger.debug("[super_enhance/things] 补记用料跳过 %s -> %s：%s", sid, dish["id"], why)
+
+    def _close_master_eating(self, at_str: str, flat: datetime.datetime) -> None:
+        """主人明确「吃完了」某道菜时，若世界线里主人正挂着未结束的进食 activity，顺手把 end 补上。"""
+        at_dt = parse_time(at_str)
+        if at_dt is None:
+            return
+        eat_re = re.compile(r"吃|晚饭|午饭|早饭|夜宵|米饭|饭菜|火锅|喝粥|喝汤|吃面|用餐")
+        cur = self.world.current("master", flat)
+        if not isinstance(cur, dict) or is_event(cur) or str(cur.get("end") or "").strip():
+            return
+        if not eat_re.search(str(cur.get("doing") or "")):
+            return
+        st_dt = parse_time(cur.get("start"))
+        if st_dt is None or at_dt < st_dt:
+            return
+        try:
+            self.world.update(st_dt.date().isoformat(), str(cur.get("id") or ""), mode="normal", end=fmt_time(at_dt))
+            logger.info("[super_enhance/world] 主人吃完联动结束进食段 %s（end=%s）", cur.get("id"), fmt_time(at_dt)[5:])
+        except Exception:
+            logger.debug("[super_enhance/world] 联动结束主人进食段失败", exc_info=True)
 
     def _apply_money(self, raws, umo: str, items, now: datetime.datetime) -> None:
         """把对话原文中已实际发生的收支、拨款/拿取与欠账写入人民币账本。"""

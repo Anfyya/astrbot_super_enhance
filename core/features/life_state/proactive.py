@@ -904,6 +904,9 @@ class ProactivePlanner:
             home = str(store.home_at(flat) or "").strip() if hasattr(store, "home_at") else ""
         from . import view as view_mod
 
+        # 区分船屋甲板/屋外与船舱室内，避免人在甲板/船篷顶/码头隔墙提醒舱内未动饭菜
+        _OUTDOOR_DECK_RE = re.compile(r"甲板|船篷|船舷|船头|船尾|舱门外|门外|仓棚|码头")
+
         candidates: list[str] = []
         for bot in bot_list:
             if not self._targets(bot):
@@ -913,6 +916,9 @@ class ProactivePlanner:
             if ref is None or is_sleep(ref):
                 continue
             if view_mod._is_outside_place(ref.get("place"), ref.get("at_home"), home):
+                continue
+            place_txt = str(ref.get("place") or "")
+            if _OUTDOOR_DECK_RE.search(place_txt) and "船舱" not in place_txt:
                 continue
             candidates.append(bot)
         if not candidates:

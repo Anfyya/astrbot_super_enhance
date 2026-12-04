@@ -137,7 +137,9 @@ def clean_conditions(value) -> dict:
 
 
 def dry_asserted(text: str) -> bool:
-    return asserted(text, RESET_DRY + ("已干燥", "干燥", "干柴", "干枯枝", "高潮线以上")) and not asserted(text, WET_WORDS + GREEN_WORDS)
+    # 排除「干燥架 / 干燥棚 / 干燥箱」等设施名，避免「码上干燥架晾着」误触发瞬间烘干
+    cleaned = re.sub(r"干燥[架棚箱室]", "", str(text or ""))
+    return asserted(cleaned, RESET_DRY + ("已干燥", "干燥", "干柴", "干枯枝", "高潮线以上")) and not asserted(cleaned, WET_WORDS + GREEN_WORDS)
 
 
 def _is_legacy_item(item: dict) -> bool:
@@ -272,6 +274,10 @@ def wood_fuel_meta(item: dict, now: datetime.datetime | None = None) -> dict:
             size = w["fuel_size"]
         if "split" in w:
             declared_split = w["split"]
+        else:
+            sc = storage_conditions(s)
+            if sc.get("split") is True:
+                declared_split = True
 
     if size == "kindling" or (not size and kind == "引火料"):
         tier = "kindling"
@@ -302,7 +308,7 @@ def is_charcoal_wood(item: dict, now: datetime.datetime | None = None) -> bool:
 def storage_conditions(stage: dict) -> dict:
     text = " ".join(str(stage.get(key) or "") for key in ("state", "note", "place", "keep"))
     out = {}
-    if asserted(text, ("遮雨", "挡雨", "顶部盖", "顶上盖", "只盖顶部", "雨棚内", "柴架", "仓棚")):
+    if asserted(text, ("遮雨", "挡雨", "顶部盖", "顶上盖", "只盖顶部", "雨棚内", "柴架", "仓棚", "帆布", "油布", "苫布", "雨布", "盖着", "盖严", "罩严")):
         out["rain_cover"] = True
     if any(word in text for word in ("撤掉帆布", "掀开遮盖", "移到露天", "无遮挡", "无遮雨")):
         out["rain_cover"] = False
@@ -314,7 +320,7 @@ def storage_conditions(stage: dict) -> dict:
         out["off_ground"] = True
     if any(word in text for word in ("直接落地", "贴地", "放在泥地")):
         out["off_ground"] = False
-    if asserted(text, ("劈开了", "已劈开", "劈成细柴", "裁短劈开")):
+    if asserted(text, ("劈开了", "已劈开", "劈开", "锯短劈开", "劈成细柴", "劈成", "裁短劈开", "劈好了", "劈完")):
         out["split"] = True
     out.update(clean_conditions(stage.get("weather")))
     return out

@@ -2134,9 +2134,14 @@ class LifeStep:
                 now_lines.append("- %s：这会儿没有记录" % (self.label(bot) or bot))
                 continue
             pct = None if cur.get("idle") else progress_of(cur, flat)
-            now_lines.append("- %s：%s %s%s（%s 起%s%s）" % (
-                self.label(bot) or bot, cur.get("place") or "", cur.get("doing") or "",
-                "（闲着）" if cur.get("idle") else "（睡着）" if is_sleep(cur) else event_text_at(cur, flat),
+            if cur.get("idle"):
+                cur_desc = "%s %s（闲着）" % (cur.get("place") or "", cur.get("doing") or "")
+            elif is_sleep(cur):
+                cur_desc = "%s %s（睡着）" % (cur.get("place") or "", cur.get("doing") or "")
+            else:
+                cur_desc = event_text_at(cur, flat) or ("%s %s" % (cur.get("place") or "", cur.get("doing") or ""))
+            now_lines.append("- %s：%s（%s 起%s%s）" % (
+                self.label(bot) or bot, cur_desc.strip(),
                 timeutil.day_hm(cur.get("start")),
                 "，预计 %s 做完" % timeutil.day_hm(cur.get("end")) if cur.get("end") else "，还没定什么时候做完",
                 "，做了 %d%%" % pct if pct is not None else "",
@@ -3528,7 +3533,73 @@ class LifeStep:
                         if _tid not in batch_item_consumed_at or _ss < batch_item_consumed_at[_tid]:
                             batch_item_consumed_at[_tid] = _ss
 
+        # 预扣已排在先（未结算）与本轮先序的 stove="charcoal" 闷炭消耗，杜绝 0 克空烧小炭炉
+        charcoal_exhausted_segs: set[tuple[str, int]] = set()
+        if seaside:
+            charcoal_events: list[tuple[datetime.datetime, int, str, object]] = []
+            # 1) 世界线上尚未结算（end > flat）的已有用炭段
+            for d_off in (0, 1):
+                d_iso = (flat.date() + datetime.timedelta(days=d_off)).isoformat()
+                for ex in self.world.entries(d_iso, ""):
+                    if is_event(ex) or real_stop(ex) or str(ex.get("stove") or "") != "charcoal":
+                        continue
+                    ex_s = parse_time(ex.get("start"))
+                    ex_e = parse_time(ex.get("end"))
+                    if ex_s is None or ex_e is None or ex_e <= flat:
+                        continue
+                    # 若某位 bot 在本轮已被重新排程覆盖该时段则不重复计入
+                    ex_who = str(ex.get("who") or "")
+                    if ex_who in kept_by_bot:
+                        b_kept_ex = kept_by_bot[ex_who][0]
+                        if b_kept_ex and ex_s >= b_kept_ex[0][2]:
+                            continue
+                    ex_mins = max(1, round((ex_e - ex_s).total_seconds() / 60.0))
+                    charcoal_events.append((ex_e, 1, "use", 200.0 if ex_mins >= 20 else 80.0))
+            # 2) 本轮新入库闷炭与本轮用炭段
+            for _b_k, (b_kept_c, _, _) in kept_by_bot.items():
+                for _idx_c, _raw_c, _ss_c, _se_c, _sc_c in b_kept_c:
+                    if _sc_c in ("do", "idle") and _raw_c.get("at_home") is True:
+                        for _ef_c in (_raw_c.get("items") or []):
+                            if isinstance(_ef_c, dict) and _ef_c.get("new"):
+                                _kd_c = clean_text(_ef_c.get("kind"), 10)
+                                if is_charcoal({"cat": CAT_ITEM, "name": _ef_c.get("name"), "kind": _kd_c}):
+                                    _p_amt = parse_amount(str(_ef_c.get("amount") or ""))
+                                    _add_g = float(_p_amt[0]) if (_p_amt and _p_amt[1] == "克") else (float(_p_amt[0]) * 1000.0 if (_p_amt and _p_amt[1] == "公斤") else 200.0)
+                                    charcoal_events.append((_ss_c, 0, "add", max(80.0, _add_g)))
+                    if str(_raw_c.get("stove") or "") == "charcoal" and _raw_c.get("at_home") is not False:
+                        _cm = max(1, round((_se_c - _ss_c).total_seconds() / 60.0))
+                        charcoal_events.append((_ss_c, 2, "batch_use", (_b_k, _idx_c, 200.0 if _cm >= 20 else 80.0)))
+            charcoal_events.sort(key=lambda x: (x[0], x[1]))
+            rem_charcoal_g = float(inv_state.get("charcoal_g") or 0.0)
+            for _ts_c, _ord_c, _kind_c, _val_c in charcoal_events:
+                if _kind_c == "add":
+                    rem_charcoal_g += float(_val_c)
+                elif _kind_c == "use":
+                    rem_charcoal_g = max(0.0, rem_charcoal_g - float(_val_c))
+                elif _kind_c == "batch_use":
+                    _bk, _bi, _need_g = _val_c
+                    if rem_charcoal_g <= 0.0:
+                        charcoal_exhausted_segs.add((_bk, _bi))
+                    else:
+                        rem_charcoal_g = max(0.0, rem_charcoal_g - float(_need_g))
+
         # 逐人逐段做纯结构化校验
+        _NIGHT_FINE_LAMP_RE = re.compile(
+            r"画|写日记|写字|写信|写纸条|标.{0,6}海图|旧海图|摹|抄|图鉴|缝补|缝|纳鞋|织|编织|修收音机|修表|修零件|焊|看书|翻书|翻日志|记账"
+        )
+        _OUTDOOR_PLACE_RE = re.compile(r"甲板|码头|仓棚|船篷|外")
+        _HOME_INTERIOR_PLACE_RE = re.compile(r"船舱|船屋|柴架|砖炕|灶台|灶上|矮桌|甲板")
+        _ROUTE_PLACE_RE = re.compile(r"路上|往船屋|回船屋|到船屋|去船屋")
+
+        def _place_text_of(p_val) -> str:
+            if isinstance(p_val, dict):
+                return "·".join(str(p_val.get(k) or "").strip() for k in ("area", "at", "detail") if str(p_val.get(k) or "").strip())
+            return str(p_val or "").strip()
+
+        def _is_teleport_home_place(p_val) -> bool:
+            pt = _place_text_of(p_val)
+            return bool(pt and _HOME_INTERIOR_PLACE_RE.search(pt) and not _ROUTE_PLACE_RE.search(pt))
+
         for bot, (bot_kept, final_cursor, until) in kept_by_bot.items():
             who_lbl = self.label(bot) or bot
             if not bot_kept:
@@ -3713,6 +3784,18 @@ class LifeStep:
                         or (first_kerosene_at is not None and first_kerosene_at <= seg_start)
                     ):
                         errors.append(f"{tag}：家里煤油已点完且在此之前未把新煤油带回船屋，lamp 不能填 true")
+                elif (
+                    seaside
+                    and st_code == "do"
+                    and raw.get("at_home") is True
+                    and raw.get("lamp") is False
+                    and inv_state.get("lamp_ok")
+                    and (seg_start.hour >= 18 or seg_start.hour < 6)
+                    and not _OUTDOOR_PLACE_RE.search(str(raw.get("place") or ""))
+                    and _NIGHT_FINE_LAMP_RE.search(str(raw.get("doing") or ""))
+                    and not any(w in str(raw.get("doing") or "") for w in ("摸黑", "省煤油", "不点灯", "借月光", "借炉火"))
+                ):
+                    errors.append(f"{tag}：天黑后在船舱做读写画/缝补/修整等细活且家里还有煤油，lamp 必须填 true（不能漏点煤油灯）")
 
                 if raw.get("send_msg") is True:
                     m_at = str(raw.get("msg_at") or "").strip()
@@ -3764,6 +3847,8 @@ class LifeStep:
                         errors.append(f"{tag}：外出段（at_home=false）不在船屋，不能由本人标生火，stove 必须填 \"\"")
                     elif stove_val == "charcoal" and inv_state["charcoal_g"] <= 0 and not self_got_charcoal and not (first_charcoal_at is not None and first_charcoal_at <= seg_start):
                         errors.append(f"{tag}：家里闷炭现余 0 克且在此之前未把闷炭带回船屋，stove 严禁填 \"charcoal\"")
+                    elif stove_val == "charcoal" and (bot, idx) in charcoal_exhausted_segs and not self_got_charcoal:
+                        errors.append(f"{tag}：前面已排或本轮在先的用炭段已耗尽家里闷炭（余 0 克），在此之前未补新炭，stove 严禁填 \"charcoal\"")
                     elif stove_val == "wood" and inv_state["wood_kg"] <= 0 and not self_got_wood and not (first_wood_at is not None and first_wood_at <= seg_start):
                         errors.append(f"{tag}：家里干柴为 0 公斤且在此之前未把干柴带回船屋，stove 严禁填 \"wood\"")
                     if stove_val == "wood":
@@ -3907,6 +3992,8 @@ class LifeStep:
                             errors.append(f"{tag} things[{t_i}]（{nm}）：海边船屋食物与调料已在清单列明，严禁填 what=\"原来就有\"（须通过做好了/买回来/收到获取）")
                         if not _valid_place_struct(eff.get("place")):
                             errors.append(f"{tag} things[{t_i}]（{nm}）：place 格式不合法（须填 {{\"area\": ..., \"at\": ...}} 且均非空）")
+                        elif seaside and raw.get("at_home") is False and _is_teleport_home_place(eff.get("place")):
+                            errors.append(f"{tag} things[{t_i}]（{nm}）：外出段（at_home=false）人不在船屋，严禁把 place 直接写进船舱/船屋/甲板（应先写随身拿着，回到船屋那段再放进屋）")
                         if what == "做好了":
                             ck = str(eff.get("cook") or "").strip().lower()
                             if ck not in ("boil", "fry", "steam", "roast", "cold"):
@@ -4059,6 +4146,8 @@ class LifeStep:
                             )
                         if not _valid_place_struct(eff.get("place")):
                             errors.append(f"{tag} items[{i_i}]（{nm}）：place 格式不合法（须填 {{\"area\": ..., \"at\": ...}} 且均非空）")
+                        elif seaside and raw.get("at_home") is False and _is_teleport_home_place(eff.get("place")):
+                            errors.append(f"{tag} items[{i_i}]（{nm}）：外出段（at_home=false）人不在船屋，严禁把 place 直接写进船舱/船屋/柴架/甲板（应先写随身拿着或当地暂放，回到船屋那段再挪进船屋）")
                     else:
                         bot_has_used_item = True
                         tid = str(eff.get("id") or "").strip()

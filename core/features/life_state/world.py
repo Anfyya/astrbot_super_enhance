@@ -545,6 +545,20 @@ class WorldStore:
                 result = {"id": entry.get("id"), "deleted": True}
             else:
                 fields = {"end": fmt_time(moment), "stopped": True, "intent": ""}
+                # 按截断时刻估算已完成步数（完整做完或已做到 >=75% 的最后一步计为完成，未开始的步不计）
+                _, orig_mins = parse_steps(entry.get("steps_planned") or entry.get("steps"))
+                orig_mins = orig_mins or step_minutes(entry)
+                if orig_mins:
+                    elapsed_m = max(0.0, (moment - start).total_seconds() / 60.0)
+                    acc = 0.0
+                    done_step = 0
+                    for idx_m, m_val in enumerate(orig_mins, 1):
+                        if acc + m_val <= elapsed_m + 1e-6:
+                            done_step = idx_m
+                        elif elapsed_m > acc and (elapsed_m - acc) / max(float(m_val), 1.0) >= 0.75:
+                            done_step = idx_m
+                        acc += m_val
+                    fields["stop_at_step"] = done_step
                 if clean_text(why, MAX_STOP_WHY):
                     fields["stop_why"] = clean_text(why, MAX_STOP_WHY)
                 elif clean_text(by, MAX_STOP_WHY):
@@ -1988,6 +2002,16 @@ def step_finished_at(entry: dict, number: int = 0):
         return None
     if minutes:
         finish = start + datetime.timedelta(minutes=sum(minutes[:number]))
+        if entry.get("stopped") and end is not None and finish > end:
+            completed = entry.get("stop_at_step")
+            if isinstance(completed, int) and number <= completed:
+                return end
+            if completed is None:
+                # 历史截断条目未填 stop_at_step：若该步已开始且完成度 >= 75%（如差 1~2 分钟收尾），以截断时刻 end 结算
+                prev_end = start + datetime.timedelta(minutes=sum(minutes[:number - 1]))
+                step_dur = max(float(minutes[number - 1]), 1.0)
+                if prev_end < end and ((end - prev_end).total_seconds() / 60.0) / step_dur >= 0.75:
+                    return end
     elif end is not None and not entry.get("stopped"):
         finish = start + (end - start) * number / len(texts)
     else:

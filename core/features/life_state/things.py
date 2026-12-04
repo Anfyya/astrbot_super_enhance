@@ -861,8 +861,28 @@ def _is_master_eatable(item: dict, last: dict) -> bool:
     return True
 
 
+_PASSIVE_AFTER_OPEN_EAT = frozenset({"挪地方", "放回", "清点", "变了样"})
+
+
+def _master_open_eat_stage(stages: list) -> dict | None:
+    """若主人已明确开吃（what=='开吃' 且 by=='master'），且后续只有挪地方/放回等顺手动作（未重新加热或重做、未结单），返回那条开吃 stage。"""
+    if not stages:
+        return None
+    ordered = sorted(stages, key=lambda s: (str(s.get("at") or ""), int(s.get("_i", 0))))
+    if str(ordered[-1].get("what") or "").strip() in END_STEPS:
+        return None
+    for idx in range(len(ordered) - 1, -1, -1):
+        st = ordered[idx]
+        w = str(st.get("what") or "").strip()
+        if w == "开吃" and str(st.get("by") or "").strip().lower() == "master":
+            return st
+        if w not in _PASSIVE_AFTER_OPEN_EAT:
+            return None
+    return None
+
+
 def master_done(items: dict, now: datetime.datetime) -> int:
-    """只有主人明确开吃（最后一步为 what='开吃' 且 by='master'）后满 MASTER_DONE_MINUTES 无人再动，才自动核销为吃完了。
+    """只有主人明确开吃（最后一步为 what='开吃' 且 by='master'，或开吃后仅跟随挪地方等被动动作）后满 MASTER_DONE_MINUTES 无人再动，才自动核销为吃完了。
     单方面摆在主人跟前的食物绝不自动吃完；对新规上线（MASTER_OPEN_EAT_SINCE）前遗留停在主人跟前的历史旧食物沿用旧规结单，避免复活成过期坏菜。"""
     done = 0
     for item in items.values():
@@ -881,17 +901,16 @@ def master_done(items: dict, now: datetime.datetime) -> int:
         last_what = str(last.get("what") or "").strip()
         if last_what in END_STEPS:
             continue
-        is_open_eat = (
-            last_what == "开吃"
-            and str(last.get("by") or "").strip().lower() == "master"
-        )
+        open_eat_st = _master_open_eat_stage(stages)
+        is_open_eat = open_eat_st is not None
         if not is_open_eat:
             at_str = str(last.get("at") or "")
             if at_str >= "2026-11-27 18:43" or "主人" not in str(last.get("place") or ""):
                 continue
         if is_ended(item) is not None:
             continue
-        if not _is_master_eatable(item, last):
+        ref_stage = open_eat_st if open_eat_st is not None else last
+        if not _is_master_eatable(item, ref_stage):
             continue
         moment = parse_time(last.get("at"))
         if moment is None:
@@ -938,7 +957,7 @@ def master_untouched_foods(
             continue
         if not _is_master_eatable(item, last):
             continue
-        if str(last.get("what") or "").strip() in ("开吃", "吃了一部分"):
+        if str(last.get("what") or "").strip() in ("开吃", "吃了一部分") or _master_open_eat_stage(stages) is not None:
             continue
         moment = parse_time(last.get("at"))
         if moment is None or moment < MASTER_OPEN_EAT_SINCE:

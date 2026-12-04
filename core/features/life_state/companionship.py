@@ -32,16 +32,14 @@ RECORDER_NOTE = """
 "companionship": {
   "owner": {"place": "明确地点或空", "quote": "主人本批原话"},
   "decisions": [{"id": "已有 d 编号", "choice": "主人拍板定下的具体做法/买哪样/接不接", "quote": "主人本批拍板原话",
-                 "status": "resolved/deferred/cancelled", "with_master": false, "date": "明确日期或空", "window": "明确时间段或空", "now": false}],
-  "notes": [{"text": "值得后续接上的具体内容", "kind": "preference/topic/experience",
-             "scope": "today/lasting", "quote": "本批原话", "supersedes": "被明确更正的笔记编号或空"}]
+                 "status": "resolved/deferred/cancelled", "with_master": false, "date": "明确日期或空", "window": "明确时间段或空", "now": false}]
 }
 说明：
 - 主人的睡眠与清醒状态已由快捷指令独立维护，不要根据聊天推测睡眠状态；仅在主人明确交代位置时记录 owner.place。
-- decisions：只有主人明确回话拿了主意才填 resolved（哪怕主人只回了“衣服吧”“先买被子”这类简短拍板，只要是在回应请示，也必须写入 decisions 且 status="resolved"，quote 照抄主人原话；程序会自动转成可执行打算。主人说陪她一起去办填 with_master=true，只发话让她去买/去办填 false；立刻马上去办才填 now=true，约定稍后或明早再去填 now=false 并填 date/window）；主人说“等会再说”填 deferred；说“都别买/算了”填 cancelled；没提到该 d 编号就不要动它。
+- decisions：只有主人明确回话拿了主意才填 resolved（哪怕主人只回了“衣服吧”“先买被子”这类简短拍板，只要是在回应请示，也必须写入 decisions 且 status="resolved"，quote 照抄主人原话中的单句完整片段；程序会自动转成可执行打算。主人说陪她一起去办填 with_master=true，只发话让她去买/去办填 false；立刻马上去办才填 now=true，约定稍后或明早再去填 now=false 并填 date/window）；主人说“等会再说”填 deferred；说“都别买/算了”填 cancelled；没提到该 d 编号就不要动它。
 - 已有 d 待拍板事项的回应只写在这里，程序会自动接入普通打算，不要再给同一件事重复写 intentions，更不要因为后面聊了别的话题就把主人刚答应的打算塞进 drop_intentions。
-- notes 只记主人的客观喜好、习惯、有趣互动和具体生活约定（用正面或客观中性写法，如「主人吃饭要热的」）；主人对她某一回的不满、数落或批评不写进 notes（需要长期遵守的会由主人定成规矩）。
 """.strip()
+# （2026-12-05 按用户要求暂时注释停用相处近况 notes：原 RECORDER_NOTE 中的 notes 字段与说明先停用）
 
 
 DECISION_TOPICS = ("meal", "winter_gear", "salvage_order", "sealed_loot", "dive_outing", "other")
@@ -375,15 +373,32 @@ class Companionship:
         return source.get("key") in cached[1]
 
     def _match(self, items, quote, role=None):
-        value = _key(quote)
+        raw_quote = str(quote or "").strip()
+        value = _key(raw_quote)
         if not value:
             return None
+        pool = []
         for item in reversed(list(items or [])):
             if role and item.get("role") != role:
                 continue
             body = strip_inline_system(str(item.get("text") or ""))
-            if value in _key(body):
+            pool.append((item, _key(body)))
+        # 1) 先按整串严格子串匹配
+        for item, body_key in pool:
+            if value in body_key:
                 return self._source(item)
+        # 2) 模型常把主人连续几条短消息用 …… / … / / / ； 拼成一个 quote，拆段后按倒序（偏晚的原话优先）匹配
+        parts = [
+            _key(seg) for seg in re.split(r"(?:……|\.\.\.|…|[／/｜|；;\n])+", raw_quote)
+            if _key(seg)
+        ]
+        if len(parts) > 1:
+            long_parts = [p for p in parts if len(p) >= 2]
+            cands = long_parts if long_parts else parts
+            for part in reversed(cands):
+                for item, body_key in pool:
+                    if part in body_key:
+                        return self._source(item)
         return None
 
     def _id(self, prefix):
@@ -949,21 +964,22 @@ class Companionship:
             if source:
                 # 睡眠/清醒状态完全走快捷指令，这里只采纳明确交代的地点。
                 self._observe(bot, source, "", owner.get("place", ""))
-        for note in raw.get("notes") or []:
-            if not isinstance(note, dict):
-                continue
-            source = self._match(items, note.get("quote"), "user" if note.get("kind") in ("preference", "experience") else None)
-            text = clean_text(note.get("text"), 240)
-            if not source or not text:
-                continue
-            notes = self._data()["notes"]
-            if any(x["source"]["key"] == source["key"] and x["text"] == text for x in notes):
-                continue
-            notes.append({"id": self._id("n"), "bot": bot, "scene": self._scene(), "text": text,
-                          "source": source, "scope": "lasting" if note.get("scope") == "lasting" else "today",
-                          "supersedes": str(note.get("supersedes") or "")})
-            self._prune_notes(self._data(), now)
-            self._save()
+        # （2026-12-05 按用户要求暂时注释停用相处近况 notes 写入，保留历史数据不动）
+        # for note in raw.get("notes") or []:
+        #     if not isinstance(note, dict):
+        #         continue
+        #     source = self._match(items, note.get("quote"), "user" if note.get("kind") in ("preference", "experience") else None)
+        #     text = clean_text(note.get("text"), 240)
+        #     if not source or not text:
+        #         continue
+        #     notes = self._data()["notes"]
+        #     if any(x["source"]["key"] == source["key"] and x["text"] == text for x in notes):
+        #         continue
+        #     notes.append({"id": self._id("n"), "bot": bot, "scene": self._scene(), "text": text,
+        #                   "source": source, "scope": "lasting" if note.get("scope") == "lasting" else "today",
+        #                   "supersedes": str(note.get("supersedes") or "")})
+        #     self._prune_notes(self._data(), now)
+        #     self._save()
         plans = []
         for d_raw in raw.get("decisions") or []:
             if not isinstance(d_raw, dict):
@@ -973,6 +989,10 @@ class Companionship:
                 continue
             d_source = self._match(items, d_raw.get("quote"), "user")
             if not d_source:
+                logger.warning(
+                    "[super_enhance/companionship] decision %s 的 quote 未命中本批主人原话，已跳过（status=%s, quote=%r）",
+                    d_raw.get("id") or "", d_status, d_raw.get("quote") or "",
+                )
                 continue
             d_id = str(d_raw.get("id") or "").strip()
             decs = self._data().get("decisions") or []
@@ -1059,29 +1079,29 @@ class Companionship:
             if owner_line:
                 lines.append(owner_line)
         today_text = now.date().isoformat()
-        scene = self._scene()
-        raw_notes = [x for x in self._data()["notes"] if x.get("bot") == bot and x.get("scene") == scene]
-        replaced: set[str] = set()
-        picked: list[dict] = []
-        # 倒序扫描：仅对可能展示（today 或 lasting）或带 supersedes 的记录调用 _valid，收齐 6 条即早停，避免全量扫历史 raw_log
-        for item in reversed(raw_notes):
-            src = item.get("source") or {}
-            is_candidate = item.get("scope") == "lasting" or src.get("date") == today_text
-            sup = str(item.get("supersedes") or "").strip()
-            if not is_candidate and not sup:
-                continue
-            if item.get("id") in replaced:
-                continue
-            if not self._valid(src, now):
-                continue
-            if sup:
-                replaced.add(sup)
-            if is_candidate:
-                picked.append(item)
-                if len(picked) >= 6:
-                    break
-        for item in reversed(picked):
-            lines.append("%s 相处近况：%s" % (item["id"], item["text"]))
+        # （2026-12-05 按用户要求暂时注释停用相处近况 notes 注入，不再塞进提示词）
+        # scene = self._scene()
+        # raw_notes = [x for x in self._data()["notes"] if x.get("bot") == bot and x.get("scene") == scene]
+        # replaced: set[str] = set()
+        # picked: list[dict] = []
+        # for item in reversed(raw_notes):
+        #     src = item.get("source") or {}
+        #     is_candidate = item.get("scope") == "lasting" or src.get("date") == today_text
+        #     sup = str(item.get("supersedes") or "").strip()
+        #     if not is_candidate and not sup:
+        #         continue
+        #     if item.get("id") in replaced:
+        #         continue
+        #     if not self._valid(src, now):
+        #         continue
+        #     if sup:
+        #         replaced.add(sup)
+        #     if is_candidate:
+        #         picked.append(item)
+        #         if len(picked) >= 6:
+        #             break
+        # for item in reversed(picked):
+        #     lines.append("%s 相处近况：%s" % (item["id"], item["text"]))
         if include_decisions:
             for dec in self.pending_decisions(now, bot=bot)[-4:]:
                 lines.append(format_decision_line(dec, today_text, label_fn=self.label, include_bot=False, show_status=True))
