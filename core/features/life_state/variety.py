@@ -76,6 +76,7 @@ def _e(
     min_temp: float | None = None,
     min_water: float | None = None,
     when: str = "",
+    late_night: bool = False,
     mood_states: tuple[str, ...] | list[str] | str = (),
 ) -> dict:
     return {
@@ -93,6 +94,7 @@ def _e(
         "min_temp": min_temp,
         "min_water": min_water,
         "when": when,
+        "late_night": bool(late_night),
         "mood_states": _clean_mood_states(mood_states),
     }
 
@@ -383,12 +385,15 @@ _DEFAULT_POOLS_RAW: dict[str, tuple[dict, ...]] = {
         _t("外头大雪落满甲板，两人跑上甲板堆了个歪歪扭扭的小雪人、互扔雪球闹得满身雪沫", 0.95, group="玩雪", bucket="出门走走", where="海边小镇", wx="heavy_snow", outdoor=True),
         _t("风雨刚停放晴，两人拎着大网兜结伴冲去漂流物小湾和礁石滩抢捡头茬冲上岸的好货", 0.95, group="雨后扫滩", bucket="水域探索", where="海边小镇", wx="after_storm", outdoor=True, link="salvage"),
         _t("酷暑天热得直冒汗，两人一个泡水里一个蹲船舷打水仗，闹累了再一块躲船篷底下吹风", 0.9, group="酷暑戏水", bucket="水域探索", where="海边小镇", wx="hot", outdoor=True),
+        _t("晚上围着铁桶柴炉边烤暖手脚边轮流讲怪谈或瞎编水下旧城的奇闻，讲到一半互相吓唬拆台", 0.85, group="围炉夜话", bucket="心绪人情", where="海边小镇", link="wood_stove"),
+        _t("在矮桌油灯下翻出白天攒的小零碎或贝壳玻璃片，两人商量着挑顺眼的拼成小挂件或摆件", 0.8, group="摆弄旧零碎", bucket="手边静心", where="海边小镇"),
+        _t("晚上闲着无聊，两人在矮桌上拿旧作业本和彩笔玩你画我猜或接龙画怪鱼，画歪了笑作一团", 0.85, group="画画比试", bucket="心绪人情", where="海边小镇"),
     ),
     "night_twists": (
         # ---------- 通用（均改为单人视角起念，去翻本子/发呆/补小事凑数） ----------
         _e("晚上抬头看星星或月亮看了很久", 0.5, 0.7, bucket="观察闲逛", wx="sunny"),
         _e("给身上的衣裳添了两针线脚，把磨松的纽扣或开线处补牢", 0.35, 0.45, group="修东西", bucket="手边静心", short=True),
-        _e("睡前给主人写一张小纸条或留言", 0.6, 0.6, group="写纸条", bucket="心绪人情", short=True),
+        _e("睡前给主人写一张小纸条或留言", 0.6, 0.6, group="写纸条", bucket="心绪人情", short=True, late_night=True),
 
         # ---------- 穗织夜晚 ----------
         _e("夜里风吹得竹林沙沙响，疑神疑鬼不敢一个人待着", 0.6, 0, group="怪声", bucket="天候应对", where="穗织"),
@@ -430,7 +435,15 @@ _DEFAULT_POOLS_RAW: dict[str, tuple[dict, ...]] = {
         _e("夜里大风把一件沾满海藻的怪漂流物「哐当」拍上甲板，趁风歇探头先拽回舱角，打算明早给主人瞧", 0.55, 0.8, group="大风漂物", bucket="天候应对", where="海边小镇", wx="strong_wind", short=True),
         _e("狂风巨浪把船屋晃得直打摆子，夜里不敢睡沉，隔阵子探头确认缆绳没松、顺便互相壮胆熬过风头", 0.65, 0.9, group="台风守夜", bucket="天候应对", where="海边小镇", wx="gale"),
         _e("夜里大雪压沉船篷「噗通」滑进海里一大团，吓了一跳探头出去看，满海面浮着还没化透的白雪沫", 0.85, 0.75, group="雪落海面", bucket="观察闲逛", where="海边小镇", wx="snow", short=True),
-        _e("寒潮冰点夜里炕头烧得暖烘烘，借着铁桶柴炉透出的红火光暖脚丫，缩在被窝边聊起从前过冬的旧事", 0.85, 0.7, group="围炉夜话", bucket="心绪人情", where="海边小镇", wx="freeze", link="wood_stove"),
+        _e("寒潮冰点夜里炕头烧得暖烘烘，借着铁桶柴炉透出的红火光暖脚丫，缩在被窝边聊起从前过冬的旧事", 0.85, 0.7, group="围炉夜话", bucket="心绪人情", where="海边小镇", wx="freeze", link="wood_stove", late_night=True),
+        _e("守着烧旺的铁桶柴炉，拿炉沿烘热几条小鱼干或干粮当夜里零嘴，顺便煨一壶热水慢慢喝", 0.8, 0.85, group="围炉零嘴", bucket="心绪人情", where="海边小镇", link="wood_stove"),
+        _e("就着油灯把白天淘回或捞上来的铜铁小零件一件件擦去锈迹、试着上油拧松卡死的螺丝", 0.55, 0.85, group="摆弄旧零碎", bucket="手边静心", where="海边小镇"),
+        _e("在船舱矮桌边翻出旧麻绳和补网梭，慢悠悠补几道渔网破口、顺手练几种新学的船员绳结", 0.7, 0.8, group="补网绳结", bucket="手边静心", where="海边小镇"),
+        _e("窝在柴炉旁翻看补给船捎来的大陆旧报纸或旧图鉴，挑稀奇的段落念出来消磨晚上", 0.75, 0.8, group="看书", bucket="手边静心", where="海边小镇"),
+        _e("在油灯下把矮桌抽屉里攒的旧纸片、贝壳、小徽章和玻璃珠倒出来重新挑拣归置，顺手回味每件哪儿捡的", 0.75, 0.75, group="摆弄旧零碎", bucket="手边静心", where="海边小镇"),
+        _e("夜里船舱风缝漏冷气，找来旧布条或纸捻顺着舷窗和门缝仔仔细细塞严实，顺手把油灯灯芯剪齐", 0.65, 0.8, group="修东西", bucket="船舶整备", where="海边小镇"),
+        _e("夜里听见外头浪拍码头，坐在炉边一边烤火一边替明天的打捞或集市采买列一张歪歪扭扭的小清单", 0.65, 0.8, group="旧海图", bucket="手边静心", where="海边小镇"),
+        _e("夜里闲得发慌，趁炉火暖和在舱里玩起叠贝壳或抛接小石子的小把戏，跟自己较劲非要创个新纪录", 0.8, 0.75, group="游戏", bucket="心绪人情", where="海边小镇"),
     ),
     "pastimes": (
         # ---------- 通用（不产出新东西、不凭空吃库存零食） ----------
@@ -915,7 +928,39 @@ _NEW_DEFAULT_TEXTS = frozenset((
     "夜里风大船身吱呀轻晃，把被角掖紧贴着炕壁躺着，听风从烟管口呜呜掠过去",
     "夜里落着细雪，靠在圆舷窗边看码头微光映出飘飘扬扬的雪影，安静得连浪声都闷了半拍",
     "夜里海雾漫过防波堤，窗外白茫茫一片什么也看不清，抱膝坐在炕边安安静静听雾里的水声",
+    "晚上围着铁桶柴炉边烤暖手脚边轮流讲怪谈或瞎编水下旧城的奇闻，讲到一半互相吓唬拆台",
+    "在矮桌油灯下翻出白天攒的小零碎或贝壳玻璃片，两人商量着挑顺眼的拼成小挂件或摆件",
+    "晚上闲着无聊，两人在矮桌上拿旧作业本和彩笔玩你画我猜或接龙画怪鱼，画歪了笑作一团",
+    "守着烧旺的铁桶柴炉，拿炉沿烘热几条小鱼干或干粮当夜里零嘴，顺便煨一壶热水慢慢喝",
+    "就着油灯把白天淘回或捞上来的铜铁小零件一件件擦去锈迹、试着上油拧松卡死的螺丝",
+    "在船舱矮桌边翻出旧麻绳和补网梭，慢悠悠补几道渔网破口、顺手练几种新学的船员绳结",
+    "窝在柴炉旁翻看补给船捎来的大陆旧报纸或旧图鉴，挑稀奇的段落念出来消磨晚上",
+    "在油灯下把矮桌抽屉里攒的旧纸片、贝壳、小徽章和玻璃珠倒出来重新挑拣归置，顺手回味每件哪儿捡的",
+    "夜里船舱风缝漏冷气，找来旧布条或纸捻顺着舷窗和门缝仔仔细细塞严实，顺手把油灯灯芯剪齐",
+    "夜里听见外头浪拍码头，坐在炉边一边烤火一边替明天的打捞或集市采买列一张歪歪扭扭的小清单",
+    "夜里闲得发慌，趁炉火暖和在舱里玩起叠贝壳或抛接小石子的小把戏，跟自己较劲非要创个新纪录",
 ))
+# 临睡/被窝专属条目：仅 22:00 之后（或凌晨 <06:00）才入池，防止 18:00–21:59 提前催睡
+_LATE_NIGHT_TEXTS = frozenset((
+    "睡前给主人写一张小纸条或留言",
+    "睡前拿热水泡暖冻凉的手脚，浑身暖和过来再钻进被窝",
+    "熄灯躺下睡不着，窝在被窝里小声聊起以前刚遇见主人那阵的糗事，说着说着先笑出声",
+    "睡前悄悄给明天想拉船长去探的水下旧街起怪外号（像「蟹大王老巢」），标在旧海图边准备逗主人笑",
+    "严寒夜里把柴炉压出暖意，躲在烧烫的砖炕被窝里听船外寒风呼啸、小声聊以前的趣事",
+    "寒潮冰点夜里炕头烧得暖烘烘，借着铁桶柴炉透出的红火光暖脚丫，缩在被窝边聊起从前过冬的旧事",
+    "躺在被褥上歇着，还没睡",
+    "坐在被褥边，还不想躺下",
+    "坐在被褥边抱着膝盖发呆",
+    "趴在被褥上，脸埋在枕头里",
+    "躺在砖炕上，听船底下的水声",
+    "躺在砖炕上，听风把舱外篷布吹得一鼓一鼓",
+    "把被子拉到下巴底下，听外头海风擦过桅杆的呼呼声",
+    "借着窗外防波堤尽头和远处港口的零星微光，侧躺在砖炕上什么也不干地发一会儿呆",
+    "听着夜雨一阵紧一阵松地砸在铁皮船篷上，缩在暖和被窝里眨着眼数雨声发困",
+    "夜里风大船身吱呀轻晃，把被角掖紧贴着炕壁躺着，听风从烟管口呜呜掠过去",
+))
+_CABIN_BOUND_WORDS = ("砖炕", "地铺", "吊床", "铁桶柴炉", "柴炉", "舷窗", "船篷", "船舱", "矮桌", "船屋", "桅杆")
+_BANISH_POOL_RE = re.compile(r"(?:不许|不准)(?:再)?(?:回|进|靠近|露面)|(?:已被|被)(?:赶出|驱逐)")
 _OBSOLETE_LINKS = frozenset((
     "ship_day", "charcoal", "charcoal_stove", "kerosene", "winter_gear",
     "firewood", "use_charcoal", "rainwater", "restock", "barter_item",
@@ -950,6 +995,7 @@ for _pool_kind, _rows in _DEFAULT_POOLS_RAW.items():
             "low_tide": bool(_row.get("low_tide")),
             "min_temp": _row.get("min_temp"),
             "min_water": _row.get("min_water"),
+            "late_night": bool(_row.get("late_night")) or (_row["text"] in _LATE_NIGHT_TEXTS),
             "mood_states": list(_row.get("mood_states") or ()),
         }
 
@@ -1079,6 +1125,9 @@ def clean_pool_item(kind: str, item: dict) -> dict:
         item["min_water"] if "min_water" in item else defaults["min_water"],
         label="最低水温", lo=-5.0, hi=40.0,
     )
+    late_night = bool(item["late_night"]) if "late_night" in item and item.get("late_night") is not None else (
+        bool(defaults.get("late_night")) or (text in _LATE_NIGHT_TEXTS)
+    )
     if "mood_states" in item and item.get("mood_states") is not None:
         mood_states = _clean_mood_states(item.get("mood_states"))
     elif "mood_state" in item and item.get("mood_state") is not None:
@@ -1101,6 +1150,7 @@ def clean_pool_item(kind: str, item: dict) -> dict:
         "low_tide": low_tide,
         "min_temp": min_temp,
         "min_water": min_water,
+        "late_night": late_night,
         "mood_states": mood_states,
     }
 
@@ -1409,7 +1459,33 @@ def build_live_context(
                 "ship_recent": int(st.get("since", 99)) <= 1,
                 "ship_unpicked": picked is False,
                 "lamp_hours": lamp_h,
+                "town_power": bool(st.get("power")),
+                "power_hours": tuple(getattr(supply_mod, "POWER_HOURS", (18, 21))),
             })
+        except Exception:
+            pass
+
+    if world is not None:
+        try:
+            banished_names: set[str] = set()
+            lbl_map = labels if isinstance(labels, dict) else {}
+            for c in (world.constraints(active_only=True, scene=ctx["home"]) or []):
+                ct = str(c.get("text") or "")
+                m = _BANISH_POOL_RE.search(ct)
+                if not m:
+                    continue
+                prefix = ct[max(0, m.start() - 6):m.start()]
+                if any(cond in prefix for cond in ("否则", "不然", "要不然", "否则就")):
+                    continue
+                c_who = str(c.get("who") or "").strip()
+                if not c_who:
+                    banished_names.update(str(v) for v in lbl_map.values() if v)
+                else:
+                    banished_names.add(c_who)
+                    if lbl_map.get(c_who):
+                        banished_names.add(str(lbl_map[c_who]))
+            if banished_names:
+                ctx["banished_bots"] = banished_names
         except Exception:
             pass
 
@@ -2211,7 +2287,33 @@ def _eval_gates(
     notes: list[str] = []
     max_mult_cap = MAX_ITEM_MULTIPLIER
 
-    # ① 主人情绪专属插曲门禁 & ② 常规娱乐池抑制
+    # ① 临睡专属门禁（22:00 之后或凌晨 <06:00 才触发，防止 18:00–21:59 提前催睡）
+    if bool(item.get("late_night")) or text in _LATE_NIGHT_TEXTS:
+        st_dt = ctx.get("start")
+        if isinstance(st_dt, datetime.datetime) and not (st_dt.hour >= 22 or st_dt.hour < 6):
+            return base, 0.0, [("late_night_only", "hard", "临睡专属，22:00 之后才触发")], []
+
+    # ② 镇上柴油发电亮灯门禁（停电夜或非发电时段拦截）
+    if grp == "镇上亮灯" or "柴油发电" in text:
+        if ctx.get("has_supply"):
+            if ctx.get("town_power") is False:
+                return base, 0.0, [("no_town_power", "hard", "今晚镇上不发电，坡顶无路灯")], []
+            st_dt = ctx.get("start")
+            en_dt = ctx.get("end") or st_dt
+            p_from, p_to = ctx.get("power_hours") or (18, 21)
+            if isinstance(st_dt, datetime.datetime) and isinstance(en_dt, datetime.datetime):
+                p_start = st_dt.replace(hour=int(p_from), minute=0, second=0, microsecond=0)
+                p_end = st_dt.replace(hour=int(p_to), minute=0, second=0, microsecond=0)
+                if en_dt <= p_start or st_dt >= p_end:
+                    return base, 0.0, [("outside_power_hours", "hard", "不在镇上发电时段内")], []
+
+    # ③ 受驱逐/禁回船屋约束的角色不抽船舱内设施绑定项
+    banished_bots = ctx.get("banished_bots")
+    if banished_bots and name and name in banished_bots:
+        if any(w in text for w in _CABIN_BOUND_WORDS):
+            return base, 0.0, [("banished_no_cabin", "hard", "当前受禁回船屋约束，暂停船舱内候选")], []
+
+    # ④ 主人情绪专属插曲门禁 & 常规娱乐池抑制
     is_together_item = not isinstance(item.get("w"), dict)
     mv_list = _mood_views_for_eval("" if is_together_item else name, ctx)
     mood_mult = 1.0
@@ -2632,7 +2734,7 @@ ACCIDENT_CHANCE = 0.1  # 全天约十天一回
 WINDOW_ACCIDENT_CHANCE = 0.03  # 按补写窗口抽时单窗概率（白天约 3~4 窗 ≈ 10%/天）
 # 旧全天口径常量保留兼容；实际按窗即时抽签用 WINDOW_PICKS
 DAY_PICK = 2
-NIGHT_PICK = 2
+NIGHT_PICK = 3
 TOGETHER_PICK = 1
 PASTIME_PICK = 2
 IDLE_PICK = 2
@@ -2797,7 +2899,7 @@ def last_drawn(history: dict, date_text: str, bot: str, groups: dict | None = No
 def twists_of(seed: dict, night: bool = False) -> tuple[dict, list]:
     """插曲提取：({机器人: [...]}, [两人一起的])。"""
     value = (seed or {}).get("night_twists" if night else "twists")
-    together = [] if night else list((seed or {}).get("together") or [])
+    together = list((seed or {}).get("together") or [])
     return ({bot: list(items or []) for bot, items in value.items()} if isinstance(value, dict) else {}), together
 
 
@@ -2977,19 +3079,37 @@ def draw_window(
     together: list[str] = []
     all_mvs = _mood_views_for_eval("", ctx)
     both_mood_active = any(str(mv.get("code") or "") in ("1u_both", "2u_both", "3_both") for mv in all_mvs)
-    if not night and len(labels) >= 2 and (not had_together_today or both_mood_active):
-        both: dict = {}
-        for bot in labels:
-            for k, d in seen[bot].items():
-                both[k] = min(d, both.get(k, d))
-        cand_tog = rows_for(pools["together"], "", home, work=True, ctx=ctx)
-        together = _pick_cooled(
-            cand_tog, both, TOGETHER_PICK, rng, groups,
-            offered=(offered or {}).get("together"), buckets=buckets,
-        )
-        for bot in labels:
-            for t in together:
-                seen[bot][cool_key(t, groups)] = 0
+    if len(labels) >= 2:
+        if not night and (not had_together_today or both_mood_active):
+            both: dict = {}
+            for bot in labels:
+                for k, d in seen[bot].items():
+                    both[k] = min(d, both.get(k, d))
+            cand_tog = rows_for(pools["together"], "", home, work=True, ctx=ctx)
+            together = _pick_cooled(
+                cand_tog, both, TOGETHER_PICK, rng, groups,
+                offered=(offered or {}).get("together"), buckets=buckets,
+            )
+            for bot in labels:
+                for t in together:
+                    seen[bot][cool_key(t, groups)] = 0
+        elif night:
+            # 夜间放开室内静态双人候选（outdoor=False），让晚饭后也有伴可玩
+            banished_any = bool((ctx or {}).get("banished_bots"))
+            if not banished_any:
+                both = {}
+                for bot in labels:
+                    for k, d in seen[bot].items():
+                        both[k] = min(d, both.get(k, d))
+                indoor_tog_pool = [r for r in pools["together"] if isinstance(r, dict) and not r.get("outdoor")]
+                cand_tog = rows_for(indoor_tog_pool, "", home, work=True, ctx=ctx)
+                together = _pick_cooled(
+                    cand_tog, both, TOGETHER_PICK, rng, groups,
+                    offered=(offered or {}).get("together"), buckets=buckets,
+                )
+                for bot in labels:
+                    for t in together:
+                        seen[bot][cool_key(t, groups)] = 0
 
     def _draw_slot(
         pool_items: list,

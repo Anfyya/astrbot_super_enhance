@@ -76,11 +76,13 @@ _OUT_BACK_PURPOSE_WORDS = (
 )
 _NON_OUT_BACK_KEEP_WORDS = ("早安", "早上好", "晚安", "吃饭", "开饭", "早饭", "午饭", "晚饭", "夜宵")
 _SLEEP_PURE_GREET_WORDS = ("早安", "早上好", "晚安", "道早安", "说早安", "道晚安", "说晚安")
-# 空闲随口戳一戳：主人清醒且跨号安静满 1~1.5 小时、角色眼下闲着时触发（不设每日次数上限，靠安静间隔与未回上限自然节制）
+# 空闲随口戳一戳：主人清醒且跨号安静满阈值、角色眼下闲着时触发（不再用 23:00 死钟点封口，由下方主人睡眠状态把关）
 IDLE_POKE_MIN_SECONDS = 60 * 60
 IDLE_POKE_MAX_SECONDS = 90 * 60
-IDLE_POKE_START_HOUR = 9
-IDLE_POKE_END_HOUR = 23
+IDLE_POKE_NIGHT_MIN_SECONDS = 45 * 60
+IDLE_POKE_NIGHT_MAX_SECONDS = 75 * 60
+IDLE_POKE_START_HOUR = 0
+IDLE_POKE_END_HOUR = 24
 _IDLE_BUSY_WORDS = (
     "赶路", "路上", "下水", "潜水", "打捞", "扛", "劈柴", "搬", "挑水", "打水",
     "修船", "补漏", "大扫除", "卖废", "过秤", "买柴", "买菜", "洗漱", "睡觉", "入睡",
@@ -1046,11 +1048,14 @@ class ProactivePlanner:
         if last_activity_ts <= 0:
             return 0
 
-        # 确定性 1~1.5 小时安静阈值（同一安静窗口稳定，不卡整点）
+        # 确定性安静阈值（同一安静窗口稳定，不卡整点；22:00–05:00 主人未睡时 45~75 分钟即可自然搭话）
+        late_night_awake = local_now.hour >= 22 or local_now.hour < 5
+        min_gap = IDLE_POKE_NIGHT_MIN_SECONDS if late_night_awake else IDLE_POKE_MIN_SECONDS
+        max_gap = IDLE_POKE_NIGHT_MAX_SECONDS if late_night_awake else IDLE_POKE_MAX_SECONDS
         anchor_bucket = int(last_activity_ts // 600)
         seed_num = sum((idx + 1) * ord(ch) for idx, ch in enumerate(f"{day_str}:{anchor_bucket}"))
-        span = max(1, IDLE_POKE_MAX_SECONDS - IDLE_POKE_MIN_SECONDS)
-        gap_seconds = IDLE_POKE_MIN_SECONDS + (seed_num % span)
+        span = max(1, max_gap - min_gap)
+        gap_seconds = min_gap + (seed_num % span)
         if now_ts - last_activity_ts < gap_seconds:
             return 0
 
@@ -1107,10 +1112,18 @@ class ProactivePlanner:
             scene_bits.append("，".join(peer_bits))
         scene_prefix = ("；".join(scene_bits) + "。") if scene_bits else ""
         quiet_mins = max(1, int(round((now_ts - last_activity_ts) / 60.0)))
-        purpose = (
-            f"{scene_prefix}已经差不多 {quiet_mins} 分钟没跟主人搭话了——不用找正事借口，"
-            "顺着你眼下的心情随便戳他一句（聊眼前看到的小事、吐槽下室友、撒个娇、或者随口问个小问题都行）"
-        )
+        if late_night_awake:
+            hm_now = local_now.strftime("%H:%M")
+            purpose = (
+                f"{scene_prefix}现在已经 {hm_now} 了，主人还没睡，也差不多 {quiet_mins} 分钟没搭话了——"
+                "别干坐着一言不发，自然开口陪他聊两句（顺嘴问一句主人怎么还不睡、这么晚还在忙啥，"
+                "或者撒个娇/打趣说陪着他都有点犯迷糊了、聊眼前的小事都行）"
+            )
+        else:
+            purpose = (
+                f"{scene_prefix}已经差不多 {quiet_mins} 分钟没跟主人搭话了——不用找正事借口，"
+                "顺着你眼下的心情随便戳他一句（聊眼前看到的小事、吐槽下室友、撒个娇、或者随口问个小问题都行）"
+            )
 
         self.install_gate()
         at = (local_now + datetime.timedelta(seconds=random.randint(25, 65))).replace(microsecond=0)
@@ -2257,7 +2270,7 @@ class ProactivePlanner:
                 )
             else:
                 lines.append(
-                    "决定发就调用 send_message_to_user 把话发给主人（发出后本轮自动结束，不会重复外发）；"
-                    "要是看上面的聊天记录觉得这事刚聊过、眼下没必要再发，就什么工具也别调（不要调 stay_silent），直接回一句「暂不发」结束（这句话不会发给主人）。"
+                    "默认就调用 send_message_to_user 顺口把话发给主人（发出后本轮自动结束，不会重复外发），别轻易自己憋回去；"
+                    "只有在几分钟内刚把完全同一件事聊透了、或主人刚明确说过别打扰时，才不调工具直接回一句「暂不发」结束（不要调 stay_silent，这句话不会发给主人）。"
                 )
         return "\n".join(lines)

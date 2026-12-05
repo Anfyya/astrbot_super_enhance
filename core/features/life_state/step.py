@@ -114,10 +114,11 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
    - 拿起「手边的消遣」来做是做事：state 填「做事」，照常写 steps，result 写做到哪了（看到哪、织了多少）；做到一半去忙别的，回头可以接着做。
    - 睡觉 state 填「睡觉」（见第 5 条）。其余的段都填「做事」。
 4. 每段写 at_home 和 meal：at_home 是这段她人在不在宿舍（屋里、院子、廊下、门口、后头小屋都算 true；出了宿舍去别处、走在路上都算 false）；meal 是这段是不是正在吃饭（吃早饭午饭晚饭、夜宵算 true；做饭、摆碗筷、洗碗都不算）。
-5. **没有固定的入睡/起床钟点与三餐死时段，睡不睡、几点睡、睡到几点以及何时吃饭全由你按当下实况自然决定**：
-   - 亚托莉日常稍微跟着主人的作息节奏：晚上主人已经睡下、屋里安静下来，她手头收尾（如写完日志）就自然睡到天亮；主人半夜还醒着在聊天就不机械到点去睡（熬太晚困了也可以自然先睡）。**亚托莉写纸质日志只在晚上统一写一次**（晚饭后至睡前把当天要记的事一并汇总写进日志本），**白天（18:00 之前）不单独开段写纸质日志**——即使「各自的打算」里挂着白天聊天答应记进日志本的事项，白天也先留着不单开写日志段，攒到晚上统一写日志那一段一并写完并勾销；同一天晚上也只写一次日志，绝不重复写两遍。
-   - 丛雨按人设不必每天睡，累了、病了、犯困或屋里安静就自然睡到天亮；不困也能醒着，但夜深了严禁为了打发时间反复编擦桌子、核对钱或翻肉这类空转家务。
-   - 若决定睡觉，state 填「睡觉」，可从入睡一口气写到第二天自然醒来（通常 6~8 点多，不受本次截止时刻限制，避免半夜无意义截断）。睡觉这段的 place 三选一：「船屋·船舱地铺」「船屋·船舱吊床」「船屋·船舱砖炕」，doing 和 public 都要写明睡在哪、盖的什么被子或毯子（严格照家里现存被褥写，谁盖哪床不能撞车，绝不凭空多编被子，如 public 写「盖着薄被睡了」「裹着旧毛毯睡了」），让世界线和同伴一眼看清各自盖着什么；吊床只睡得下一个人，砖炕最多睡两个人（主人加一个），地铺能睡两个人。
+5. **没有固定的入睡/起床钟点与三餐死时段，但须严格守住两人的原作人设与主仆作息底线**：
+   - **亚托莉是高性能仿生人、丛雨是五百年的神刀之灵，两人本就不需要像普通人那样自己先困到睡死；平时睡觉主要是陪主人睡。只要主人此刻还醒着（未睡下），除非有生效中的生病/养伤卧床约束、或主人亲口发话让她们先去睡，否则两人一个都不许排 `state="睡觉"`（程序会直接硬打回）**。
+   - **主人还没睡时**：晚饭后就自然排晚间室内日常、双人小游戏、围炉烤火、做手边消遣或安静陪着主人；哪怕有点乏了，也只写靠在炉边/炕边眯神歇会儿（`state="闲着"`，随时清醒能回话，不提前压小封火门、不锁死入睡）。**亚托莉写纸质日志只在晚上统一写一次**（白天 `18:00` 之前不单开写日志段，攒到晚上汇总写完，同一晚只写一次），且写完日志不等于就要去睡——主人还醒着就继续自然过晚上。
+   - **主人已经睡下后**：屋里安静下来，亚托莉收尾（写完今晚日志、添柴压小封火门、洗漱）后自然上床陪主人睡到天亮；丛雨按刀灵人设不必每天睡，想陪主人睡或犯困了就一起钻被窝睡到天亮，不想睡也可以守炉火、看书、听雨发呆（夜深严禁编擦桌子、核对钱或翻肉这类空转家务）。
+   - 若满足入睡条件决定睡觉，`state` 填「睡觉」，可从入睡一口气写到第二天自然醒来（通常 6~8 点多，不受本次截止时刻限制，避免半夜无意义截断）。睡觉这段的 place 三选一：「船屋·船舱地铺」「船屋·船舱吊床」「船屋·船舱砖炕」，doing 和 public 都要写明睡在哪、盖的什么被子或毯子（严格照家里现存被褥写，谁盖哪床不能撞车，绝不凭空多编被子，如 public 写「盖着薄被睡了」「裹着旧毛毯睡了」），让世界线和同伴一眼看清各自盖着什么；吊床只睡得下一个人，砖炕最多睡两个人（主人加一个），地铺能睡两个人。
 6. 下面「还没做的约定」里有钟点的：到那个钟点她要已经在约定的地方、和约定的人在一起。要换地方的，在那之前写一段赶过去，留足路上的工夫；约定那件事从约定的钟点开始写。
 7. **不许生成主人的条目，也不许替主人编他做了什么、说了什么、吃了什么、听了什么或怎么回应。** 不仅禁止替主人编台词，也**严禁在 `doing`/`steps`/`result`/`mood` 里把主人的任何动作、在场反应或互动结果写成既定事实**（比如「主人热乎乎吃上了三只汉堡」「新发现说给主人了」「跟主人一起摊开海图圈完位置」「挨着主人聊天搭话」——哪怕没写主人说话也不行！）。主人在哪只看「主人最近的动向」：他最后说在哪、之后没说离开，她们可以在同屋安静做自己的事；他说了出门、去上课、睡了这类，就照那个写，别写他在场。**凡是想找主人互动的事（叫主人开饭、把刚发现的旧铺面或趣事讲给主人听、拿海图或物件找主人商量），补写里只写到她这边做好准备这一步**（例如做好饭菜摆上桌给主人留出热份、自己吃自己的；或回船屋摊开旧海图先把发现的位置圈好记牢），并把真正开口讲给主人听、叫主人吃饭或问主人拿主意交给对应段的 `send_msg: true` 或 `ask_master`（到点触发实际对话），**严禁把「讲给主人听、一起商量完、主人吃上了」直接静音演进段里跳过实际对话**。**主人眼下在船屋里且没到你们明确约好钟点的出发时刻前，严禁补写擅自写 `at_home=false` 且 `with` 里带上 `"master"` 强行把主人带出门**（想约主人出门请先在家标 `send_msg: true` 开口喊他，或用 `ask_master` 问准点，或自己单独去办不写 `master`）。只有两种例外：① 约好了具体钟点的约定/打算（如明确写着 14:00 一起出海），到点才写成和主人一起出门；② 主人已经自己出门在外头了，之后同一趟里接着往下的段才写 `"master"`。**只要带主人一起出了门（`at_home=false` 且 `with` 含 `"master"`），回家的路途段也必须把 `"master"` 写进 `with` 一起带回来，严禁中途把主人丢在外面自己回家；带回到家就为止，到家之后（`at_home=true` 的段）她们各做各的事，不再把 `"master"` 写进 with。** 在家吃饭时，若主人清醒在家，她俩做好摆桌并给主人盛好或留好温着，标 `send_msg: true` 叫主人开饭（同屋一起开饭可在 `with` 里记上 `"master"`，但严禁替主人编吃没吃、吃多少、怎么聊——这些全留给实际对话）；主人睡着或外出不在家时 `with` 里一律不写 `"master"`；主人明确约好钟点一起办的事才在外出段 `with` 里写 `"master"`，除此之外不擅自把 `"master"` 写进 `with`。
    做给主人的、拿主人买回来的东西做的，那份是主人的：做好了端给主人或者给他留着，她们别再吃它、分它；主人吃没吃、剩下的给谁，后面聊天里定。
@@ -132,7 +133,11 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
      2) **晚安**：晚上入睡那一段（`state: "睡觉"` **必须填 `msg_at: "start"`**，入睡前说晚安，严禁填 `"end"`）；
      3) **叫主人吃饭**：早饭、午饭、晚饭或夜宵做好开饭时（只要主人醒着），在做饭段的 `"end"` **或** 吃饭段的 `"start"` 挑一处标 `send_msg: true` 叫主人吃饭（每人二选一，严禁同一个人两段连着标；**两人一起做饭/吃饭时两个人都各自标 `send_msg: true` 叫主人**）；
      4) **按需说出远门/带东西回来**：去打水、倒垃圾、走一趟码头路口这类**平淡出门和回来默认标 `false`，不用像打卡一样每趟报备**；只有出远门（如下海打捞、去远处镇上/旧校）、或者回来时真带回了新鲜东西/卖了钱/路上撞见了有意思的事，才标 `send_msg: true`（`msg_purpose` 直接写那件好玩或新鲜的事，别只写“回来了”）。
-   - **优先把主动开口留给有生活味、有情绪的瞬间（`msg_kind: "casual"`）**：探路瞧见新露出的旧铺面或铁箱、捞到或捡到稀奇东西、做菜或干活翻车的小糗事、修好东西的小得意、想吐槽或告状另一位室友刚才干的傻事、看到好看的海景天气、或者闲着发呆突然惦记主人想撒个娇/问个小问题，想跟主人说就标 `send_msg: true`（若需要主人拍板定夺则填 `ask_master` 并把 `at` 填在回屋开口那一刻；同一件事已填 `ask_master` 的，对应段不再重复标 `send_msg: true`，以免同一分钟说两遍），**绝不把“讲给主人听”闷在段里演完却填 `send_msg: false`**；安安静静洗碗、擦桌子、打水、码柴这类平淡家务填 `false`。不设死板条数上限，先看一眼上面「今天已发过的主动消息」，同一件事别反复说就行。
+   - **积极把有意思的事和干完的实事分享给主人（`msg_kind: "casual"`，不要憋在世界线里一句话不提）**：
+     · **默认都该标 `send_msg: true`** 的情况：做了上方抽中的好玩插曲（`twist`/`night_twist`/`together` 里的奇景天象、海浩/闪电/大船/野猫、比手影/画画/下棋/讲怪谈、翻旧报纸稀奇事）、捡到或做出新鲜物件、卖废品/接单挣了钱或换回好东西、或者干完了一件实打实的要紧活（闷出炭、劈完柴垛、补好漏、修好家什、买回好菜、菜做翻车出小糗事），**都积极标 `send_msg: true` 兴冲冲跟主人分享、显摆、吐槽或讨夸**（两人一起玩一件趣事时各自想吐槽的也可以都发，不用憋着）；
+     · 若需要主人拍板定夺则填 `ask_master` 并把 `at` 填在回屋开口那一刻（同一件事已填 `ask_master` 的，对应段不再重复标 `send_msg: true`）；**绝不把“讲给主人听”闷在段里演完却填 `send_msg: false`**；
+     · **尤其是 `22:00` 以后若主人还没睡，不要像木头一样整晚干坐着一言不发**——可以在陪主人熬夜、炉边闲聊、做消遣或发呆的段里自然标 `send_msg: true`，顺嘴问一句「主人怎么还不睡呀」「这么晚还在忙啥呢」「我都陪着你犯迷糊啦，早点歇着好不好」这类活人话；
+     · 只有纯流水账杂务（安安静静洗碗、擦桌子、普通打水、空手来回走）才标 `false`。不设死板条数上限，只要不把刚发过的同一件事连着重复说就行。
    - **两人同行各发各的**：早安、晚安、叫吃饭，或者两个人各自碰到不同趣事想分开聊的，**两个人都各自标 `send_msg: true` 各自发，不要只留一个人说**。
    - **主人睡觉时照常按实际情况标 `send_msg`**：主人在睡觉时，早上道早安、做好留着饭或撞见真有意思的事想跟他说时照常标 `send_msg: true`（到点时程序会自动不吵觉，把趣事攒到他醒来再顺嘴提）；平淡家务和普通出门回来填 `false`。若两人都要出门不在家，把早饭盖好温着，再在 `items` 里写一张留给主人的字条压在堂屋矮桌上。
 11. 段里是在练「在练的事」里的某件，training 填它的编号（例如 "#2"）；不是在练就留空，不要往里写别的。
@@ -1842,7 +1847,13 @@ class LifeStep:
                     % (timeutil.day_hm(item.get("start")), item.get("place") or "", with_tag, doing_str)
                 )
             if lines:
-                blocks.append("【%s 已经发生的】\n%s" % (date_text, "\n".join(lines)))
+                if date_offset > 0:
+                    blocks.append(
+                        "【%s 已经发生的（仅作事件与物品连续性承接；昨晚封火、洗漱、入睡钟点只是昨晚实况，今晚按今晚处境排，勿照搬昨日钟点）】\n%s"
+                        % (date_text, "\n".join(lines))
+                    )
+                else:
+                    blocks.append("【%s 已经发生的】\n%s" % (date_text, "\n".join(lines)))
         return blocks
 
     def _master_with_tag(self, item: dict, text: str = "") -> str:
@@ -2449,7 +2460,7 @@ class LifeStep:
         slow_ctx, live_ctx = self._context_blocks_split(bots, now, tasks)
         horizon = fmt_time(max(min(x["start"] or now for x in tasks.values()), now) + datetime.timedelta(hours=HORIZON_HOURS))
         tail_turn = (
-            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；没事可做就用一段闲着写到那儿，不必硬填做事），下面这几位角色接下来做什么，由你来安排。\n\n这次要你写的：\n%s"
+            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；「本次最多写到」只是滚动排程的分批切片边界，到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时严禁擅自排睡觉，写完日常活动或闲着到截止时刻自然停笔即可），下面这几位角色接下来做什么，由你来安排。\n\n这次要你写的：\n%s"
             % (fmt_time(now), horizon, self._task_block(tasks))
         )
         blocks = [
@@ -3689,6 +3700,62 @@ class LifeStep:
 
                 if sleep and raw.get("at_home") is False:
                     errors.append(f"{tag}：睡觉段 at_home 必须为 true")
+                if sleep:
+                    _master_cur = self.world.current("master", flat)
+                    _master_sleeping = bool(
+                        (_master_cur is not None and is_sleep(_master_cur) and not _master_cur.get("end"))
+                        or (comp_ref is not None and comp_ref.safe("resting", now, default=False))
+                    )
+                    if not _master_sleeping:
+                        _SICK_SLEEP_HINTS = ("发烧", "高烧", "生病", "养病", "退烧", "卧床", "养伤")
+                        _sick_exempt = any(
+                            str(c.get("who") or "") in ("", bot)
+                            and any(k in str(c.get("text") or "") for k in _SICK_SLEEP_HINTS)
+                            for c in (self.world.constraints(active_only=True, scene=self.home) or [])
+                        )
+                        _SLEEP_ALLOW_WORDS = ("先睡", "去睡", "早点睡", "睡吧", "快睡", "先歇", "去歇", "不用等我", "别等我")
+                        _told_sleep = False
+                        _cut_4h = flat - datetime.timedelta(hours=4)
+                        for _it in (self.world.intentions(bot) or []):
+                            if any(w in str(_it.get("text") or "") for w in _SLEEP_ALLOW_WORDS):
+                                _told_sleep = True
+                                break
+                        if not _told_sleep:
+                            for _d_back in (0, 1):
+                                _d_str = (flat.date() - datetime.timedelta(days=_d_back)).isoformat()
+                                for _ev in self.world.entries(_d_str):
+                                    if not is_event(_ev):
+                                        continue
+                                    _es = parse_time(_ev.get("start"))
+                                    if _es is None or _es < _cut_4h or _es > flat:
+                                        continue
+                                    if any(w in str(_ev.get("doing") or "") for w in _SLEEP_ALLOW_WORDS):
+                                        _told_sleep = True
+                                        break
+                                if _told_sleep:
+                                    break
+                        if not _told_sleep and self.raw_log is not None:
+                            try:
+                                _cut_ts = now.timestamp() - 4 * 3600
+                                for _umo in (self.raw_log.sessions_for(bot) if hasattr(self.raw_log, "sessions_for") else []):
+                                    for _m in (self.raw_log.recent(_umo, limit=12) or []):
+                                        if str(_m.get("role") or "") != "user":
+                                            continue
+                                        if float(_m.get("ts") or 0) < _cut_ts:
+                                            continue
+                                        if any(w in str(_m.get("text") or "") for w in _SLEEP_ALLOW_WORDS):
+                                            _told_sleep = True
+                                            break
+                                    if _told_sleep:
+                                        break
+                            except Exception:
+                                pass
+                        if not _sick_exempt and not _told_sleep:
+                            errors.append(
+                                f"{tag}：主人此刻还没睡下，亚托莉是仿生人、丛雨是刀灵，两人本就不用先于主人睡死；"
+                                f"主人未睡时严禁擅自排 state=\"睡觉\"，请改排晚间日常、室内双人/单人消遣、围炉陪伴或安静歇神（state=\"闲着\"），"
+                                f"22:00 后也可以标 send_msg=true 自然问一句主人怎么还不睡"
+                            )
                 if st_code != "do" and raw.get("meal") is True:
                     errors.append(f"{tag}：非做事段 meal 必须为 false")
                 if st_code == "do" and raw.get("meal") is True:
@@ -4223,8 +4290,18 @@ class LifeStep:
                         )
 
             # 强制采纳插曲池校验：本轮给了可用插曲/双人候选时，严禁全靠纯自拟 from="self" 水段跳过池子
-            # （本轮已安排睡觉、主人情绪触发 exempt_forced_twist、或该成员身上有发烧/生病/养病/禁足约束时豁免）
-            bot_has_sleep = any(st_code == "sleep" for _idx, _raw, _s, _e, st_code in bot_kept)
+            # （仅当开局 30 分钟内即入睡收尾、主人情绪触发 exempt_forced_twist、或该成员身上有发烧/生病/养病/禁足约束时豁免）
+            _first_sleep_start = next(
+                (_s for _idx, _raw, _s, _e, st_code in bot_kept if st_code == "sleep"),
+                None,
+            )
+            _bot_win_start = tasks.get(bot, {}).get("start") or flat
+            if isinstance(_bot_win_start, datetime.datetime) and _bot_win_start.tzinfo is not None:
+                _bot_win_start = _bot_win_start.replace(tzinfo=None)
+            bot_has_sleep = (
+                _first_sleep_start is not None
+                and (_first_sleep_start - _bot_win_start).total_seconds() < 30 * 60
+            )
             bot_mood_exempt = False
             if comp_ref is not None:
                 all_bots = list(self.raw_log.enabled_bots()) if self.raw_log is not None else list(tasks.keys())
@@ -5000,7 +5077,7 @@ class LifeStep:
                 if cabin_cool and not recent_wood:
                     if inv["wood_kg"] > 0:
                         nudges.append(
-                            "- 严寒生炉过冬：屋外已跌至约 %.0f℃，船舱此刻也降到了约 %.0f℃（%s）——早起舱冷、外出吹透海风回来或入夜前，顺着冷意抱干柴把铁桶柴炉生旺暖舱（生火/添柴段必填 \"stove\": \"wood\"），睡前拨小封火门压火留余温。"
+                            "- 严寒生炉过冬：屋外已跌至约 %.0f℃，船舱此刻也降到了约 %.0f℃（%s）——早起舱冷、外出吹透海风回来或入夜前，顺着冷意抱干柴把铁桶柴炉生旺暖舱（生火/添柴段必填 \"stove\": \"wood\"），等夜深准备歇下时再拨小封火门压火留余温。"
                             % (min_temp, th_win["cabin"], th_win["stove_desc"])
                         )
                     else:
@@ -5016,7 +5093,7 @@ class LifeStep:
             elif chilly and cabin_cool and not recent_wood:
                 if inv["wood_kg"] > 0:
                     nudges.append(
-                        "- 天凉生炉暖舱：这阵子船舱返潮发冷（最低约 %.0f℃），别写成全知提前预判，写成坐着觉得手脚发凉时起身抱干柴把铁桶柴炉生起来暖舱（该段必填 \"stove\": \"wood\"），睡前记得压火看炉。"
+                        "- 天凉生炉暖舱：这阵子船舱返潮发冷（最低约 %.0f℃），别写成全知提前预判，写成坐着觉得手脚发凉时起身抱干柴把铁桶柴炉生起来暖舱（该段必填 \"stove\": \"wood\"），等夜深准备歇下时再压火看炉。"
                         % min_temp
                     )
                 else:

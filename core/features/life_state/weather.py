@@ -1091,7 +1091,7 @@ def warnings(moment: datetime.datetime, until: datetime.datetime, text_of, home:
     if first_freeze is not None and sea:
         at, fz_t = first_freeze
         lines.append(
-            "约 %s 起屋外跌破零度（低至约 %s 度）：甲板上敞放的淡水桶盆夜里会结冰，饮用淡水记得拎进船舱，睡前给铁桶柴炉添柴压小封火门留余温（白天回升到 3 度以上会化冻，港湾海水不封冻）"
+            "约 %s 起屋外跌破零度（低至约 %s 度）：甲板上敞放的淡水桶盆夜里会结冰，饮用淡水记得趁早拎进船舱；晚间人在舱里活动时正常添柴烧着铁桶柴炉暖舱，等夜深准备歇下时再添柴压小封火门留余温（白天回升到 3 度以上会化冻，港湾海水不封冻）"
             % (at.strftime("%H:%M"), _deg(fz_t))
         )
     if 10 in first_wind:
