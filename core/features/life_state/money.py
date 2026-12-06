@@ -907,7 +907,7 @@ class MoneyBook(_JsonBook):
                 raise ValueError("时间格式要写成 YYYY-MM-DD HH:MM")
             op = {
                 "kind": kind,
-                "account": normalize_account(payload.get("account")),
+                "account": "" if kind == "transfer" else normalize_account(payload.get("account")),
                 "from_account": normalize_account(payload.get("from_account")),
                 "to_account": normalize_account(payload.get("to_account")),
                 "amount": amt,
@@ -1152,20 +1152,32 @@ class MoneyBook(_JsonBook):
                                                      "，" + d.get("about") if d.get("about") else ""))
             lines.append("- 账本未结：%s" % "；".join(d_bits))
         visible_accs = {bot, "tin_box"}
+        def _rec_accs(r: dict) -> set:
+            if r.get("kind") == "transfer":
+                return {r.get("from_account"), r.get("to_account")}
+            return {r.get("account"), r.get("from_account"), r.get("to_account")}
         recs = [
             r for r in snap["records"]
             if r.get("kind") != "adjust"
-            and ({r.get("account"), r.get("from_account"), r.get("to_account")} & visible_accs or r.get("who") == bot)
+            and (_rec_accs(r) & visible_accs or r.get("who") == bot)
         ]
         today_recs = [r for r in recs if str(r.get("at") or "")[:10] == today]
         recent = today_recs[-3:] if today_recs else recs[-2:]
         if recent:
             r_bits = []
             for r in recent:
-                r_bits.append("%s %s %s元（%s）" % (
-                    str(r.get("at") or "")[5:16], KIND_LABELS.get(r.get("kind"), ""),
-                    fmt_yuan(abs(float(r.get("amount") or 0))), r.get("what") or r.get("counterparty") or "",
-                ))
+                note = r.get("what") or r.get("counterparty") or ""
+                amt_s = fmt_yuan(abs(float(r.get("amount") or 0)))
+                at_s = str(r.get("at") or "")[5:16]
+                if r.get("kind") == "transfer":
+                    fa = (accs.get(r.get("from_account")) or {}).get("label") or r.get("from_account") or ""
+                    ta = (accs.get(r.get("to_account")) or {}).get("label") or r.get("to_account") or ""
+                    direction = f"{fa}→{ta}" if (fa and ta) else KIND_LABELS.get("transfer", "存取交接")
+                    r_bits.append(f"{at_s} {direction} {amt_s}元" + (f"（{note}）" if note else ""))
+                else:
+                    r_bits.append("%s %s %s元（%s）" % (
+                        at_s, KIND_LABELS.get(r.get("kind"), ""), amt_s, note,
+                    ))
             lines.append("- 最近几笔进出：%s" % "；".join(r_bits))
         lines.append("（日常说话不用刻意报余额数字，遇到要买东西、省钱盘算、发愁或主人问起时照真实余额说，绝不凭空多钱）")
         return "\n".join(lines)
@@ -1200,10 +1212,17 @@ class MoneyBook(_JsonBook):
         if recent:
             lines.append("最近几笔真实进出（延续现状用，别重复入账）：")
             for r in recent:
-                lines.append("  - %s [%s] %s元｜%s" % (
-                    r.get("at"), KIND_LABELS.get(r.get("kind"), ""), fmt_yuan(abs(float(r.get("amount") or 0))),
-                    r.get("what") or r.get("counterparty") or "",
-                ))
+                note = r.get("what") or r.get("counterparty") or ""
+                amt_s = fmt_yuan(abs(float(r.get("amount") or 0)))
+                if r.get("kind") == "transfer":
+                    fa = (snap["accounts"].get(r.get("from_account")) or {}).get("label") or r.get("from_account") or ""
+                    ta = (snap["accounts"].get(r.get("to_account")) or {}).get("label") or r.get("to_account") or ""
+                    direction = f"{fa}→{ta}" if (fa and ta) else KIND_LABELS.get("transfer", "存取交接")
+                    lines.append("  - %s [%s] %s元%s" % (r.get("at"), direction, amt_s, f"｜{note}" if note else ""))
+                else:
+                    lines.append("  - %s [%s] %s元｜%s" % (
+                        r.get("at"), KIND_LABELS.get(r.get("kind"), ""), amt_s, note,
+                    ))
         return "\n".join(lines)
 
     def recorder_block(self, now: datetime.datetime, world) -> str:

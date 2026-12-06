@@ -41,9 +41,14 @@ from ..common.patching import PatchSet
 
 SIZE_RE = re.compile(r"^\s*(\d{2,5})\s*[xX*×]\s*(\d{2,5})\s*$")
 RATIO_RE = re.compile(r"^\s*(\d{1,2})\s*[:：]\s*(\d{1,2})\s*$")
-DATA_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*data:(image/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+?)\s*\)")
-URL_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*(https?://[^)\s]+)\s*\)")
-ANY_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_ALT = r"(?:[^\[\]\r\n]|\[[^\[\]\r\n]*\])*"
+DATA_IMAGE = re.compile(
+    r"!\[" + _MD_ALT + r"\]\(\s*data:(image/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+?)\s*\)",
+    re.IGNORECASE,
+)
+RAW_DATA_IMAGE = re.compile(r"data:(image/[\w.+-]+);base64,([A-Za-z0-9+/=]+)", re.IGNORECASE)
+URL_IMAGE = re.compile(r"!\[" + _MD_ALT + r"\]\(\s*(https?://[^)\s]+)\s*\)")
+ANY_IMAGE = re.compile(r"!\[" + _MD_ALT + r"\]\([^)]*\)")
 ID_RE = re.compile(r"img\d+", re.IGNORECASE)
 SENT_KEEP_SECONDS = 30 * 60  # 主人发过的图，半小时内还算「刚发的」
 SENT_MAX = 4  # 每个会话记最近几张
@@ -55,17 +60,17 @@ CHARACTER_ALIASES = {  # 她填的名字 → 立绘文件名（不含扩展名�
     "丛雨": "丛雨", "从雨": "丛雨", "murasame": "丛雨", "ムラサメ": "丛雨",
 }
 PREVIEW_SIDE = 768  # 给她看的预览最长边
-EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp"}
 EXTRA_KEY = "super_enhance_drawn"  # 这一轮画好、还没给她看的图（挂在事件上，不会串到别的轮次）
 TURN_LAST_KEY = "super_enhance_turn_last_image"  # 仅本轮内最近呈现的画面编号（跨轮次自动清空，禁止沿用上一轮的图）
 TARGET = "_iter_llm_responses_with_fallback"
 VIEW_SUFFIX = ".view.jpg"  # 回看用的小图：<原图名去掉扩展名>.view.jpg
-MAX_IMAGE_SIDE = 2048  # 临时锁定 2K：按原比例统一缩放到最长边 2048
-DEFAULT_IMAGE_SIZE = "2048x1280"  # 未填尺寸时默认 16:10 2K
+MAX_IMAGE_SIDE = 1024  # 锁定 1K：最长边超过 1024 时按比例缩到 1024 以下
+DEFAULT_IMAGE_SIZE = "1024x640"  # 未填尺寸时默认 16:10 1K
 
 
 def clean_size(text) -> str:
-    """分辨率写成 宽x高；按原比例统一缩放到最长边 MAX_IMAGE_SIDE（临时 2K=2048），防模型惯性传 1K；比例写成 16:10 同样按 2K 换算。"""
+    """分辨率写成 宽x高；1K（1024）以下原样保留，超过 1024 按原比例缩到最长边 1024；比例写成 16:10 按 1K 换算。"""
     raw = str(text or "").strip()
     m = SIZE_RE.match(raw)
     if m:
@@ -73,7 +78,7 @@ def clean_size(text) -> str:
         if not (64 <= w <= 8192 and 64 <= h <= 8192):
             return ""
         top = max(w, h)
-        if top != MAX_IMAGE_SIDE:
+        if top > MAX_IMAGE_SIDE:
             scale = MAX_IMAGE_SIDE / top
             w = max(64, round(w * scale))
             h = max(64, round(h * scale))
@@ -337,14 +342,36 @@ class ImageGenFeature:
 
     @staticmethod
     def images_in(message) -> list:
-        """回复里的图：[(mime, base64)]。正文里夹的 data URI，和 message.images 里的都认。"""
-        text = str(getattr(message, "content", "") or "")
-        found = [(m.group(1).lower(), re.sub(r"\s+", "", m.group(2))) for m in DATA_IMAGE.finditer(text)]
+        """回复里的图：[(mime, base64)]。正文里夹的 data URI（含嵌套方括号 markdown / 裸 data URI）、多模态列表和 message.images 都认。"""
+        raw_content = getattr(message, "content", None)
+        found = []
+        if isinstance(raw_content, list):
+            parts = []
+            for part in raw_content:
+                if isinstance(part, dict):
+                    if part.get("type") == "text":
+                        parts.append(str(part.get("text") or ""))
+                    elif part.get("type") == "image_url":
+                        u = part.get("image_url")
+                        u = u.get("url") if isinstance(u, dict) else u
+                        m = re.match(r"data:(image/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$", str(u or "").strip(), re.IGNORECASE)
+                        if m:
+                            found.append((m.group(1).lower(), re.sub(r"\s+", "", m.group(2))))
+                elif isinstance(part, str):
+                    parts.append(part)
+            text = "\n".join(parts)
+        else:
+            text = str(raw_content or "")
+        md_found = [(m.group(1).lower(), re.sub(r"\s+", "", m.group(2))) for m in DATA_IMAGE.finditer(text)]
+        if md_found:
+            found.extend(md_found)
+        else:
+            found.extend((m.group(1).lower(), m.group(2)) for m in RAW_DATA_IMAGE.finditer(text))
         extra = getattr(message, "images", None) or (getattr(message, "model_extra", None) or {}).get("images") or []
         for item in extra if isinstance(extra, list) else []:
             url = item.get("image_url") if isinstance(item, dict) else getattr(item, "image_url", None)
             url = url.get("url") if isinstance(url, dict) else (getattr(url, "url", None) or url)
-            m = re.match(r"data:(image/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$", str(url or "").strip())
+            m = re.match(r"data:(image/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$", str(url or "").strip(), re.IGNORECASE)
             if m:
                 found.append((m.group(1).lower(), re.sub(r"\s+", "", m.group(2))))
         return found
