@@ -101,8 +101,8 @@ _ASSERT_AFTER_1 = re.compile(r"(?:前|后再|以后|之前|才能|才可|就能)
 _ASSERT_AFTER_2 = re.compile(r"(?:了)?(?:没有|了吗|吗|没有呢|不够)")
 
 
-def asserted(text: str, words) -> bool:
-    raw = str(text or "")
+@functools.lru_cache(maxsize=16384)
+def _asserted_cached(raw: str, words: tuple[str, ...]) -> bool:
     if not raw or not any(word in raw for word in words):
         return False
     for clause in _CLAUSE_SPLIT_RE.split(raw):
@@ -120,6 +120,15 @@ def asserted(text: str, words) -> bool:
                         return True
                 pos = clause.find(word, pos + wlen)
     return False
+
+
+def asserted(text: str, words) -> bool:
+    raw = str(text or "")
+    if not raw:
+        return False
+    if isinstance(words, tuple):
+        return _asserted_cached(raw, words)
+    return _asserted_cached(raw, tuple(words))
 
 
 def clean_conditions(value) -> dict:
@@ -247,36 +256,96 @@ def usable_stove_wood(item: dict, now: datetime.datetime, day_text, home_at, fir
     return True
 
 
+_SPLIT_WORDS = ("劈开了", "已劈开", "劈开", "锯短劈开", "劈成细柴", "劈成", "裁短劈开", "劈好了", "劈完")
+_RAIN_COVER_WORDS = ("遮雨", "挡雨", "顶部盖", "顶上盖", "只盖顶部", "雨棚内", "柴架", "仓棚", "帆布", "油布", "苫布", "雨布", "盖着", "盖严", "罩严")
+_RAIN_UNCOVER_WORDS = ("撤掉帆布", "掀开遮盖", "移到露天", "无遮挡", "无遮雨")
+_VENT_ON_WORDS = ("通风", "透气", "留着缝", "留出缝", "留缝", "干燥架", "柴架", "敞着", "晾")
+_VENT_OFF_WORDS = ("密封", "裹紧", "不通风", "闷着")
+_OFF_GROUND_ON_WORDS = ("离地", "垫高", "架空", "垫木上", "干燥架", "柴架", "木架", "枕木")
+_OFF_GROUND_OFF_WORDS = ("直接落地", "贴地", "放在泥地")
+
+
+@functools.lru_cache(maxsize=8192)
+def _storage_text_conditions(state: str, note: str, place: str, keep: str) -> tuple[tuple[str, bool], ...]:
+    text = f"{state} {note} {place} {keep}"
+    if not text.strip():
+        return ()
+    out: list[tuple[str, bool]] = []
+    if _asserted_cached(text, _RAIN_COVER_WORDS):
+        out.append(("rain_cover", True))
+    if any(word in text for word in _RAIN_UNCOVER_WORDS):
+        out.append(("rain_cover", False))
+    if _asserted_cached(text, _VENT_ON_WORDS):
+        out.append(("ventilated", True))
+    if any(word in text for word in _VENT_OFF_WORDS):
+        out.append(("ventilated", False))
+    if _asserted_cached(text, _OFF_GROUND_ON_WORDS):
+        out.append(("off_ground", True))
+    if any(word in text for word in _OFF_GROUND_OFF_WORDS):
+        out.append(("off_ground", False))
+    if _asserted_cached(text, _SPLIT_WORDS):
+        out.append(("split", True))
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=8192)
+def _split_text_asserted(state: str, note: str, place: str, keep: str) -> bool:
+    if not (state or note or place or keep):
+        return False
+    return _asserted_cached(f"{state} {note} {place} {keep}", _SPLIT_WORDS)
+
+
 def wood_fuel_meta(item: dict, now: datetime.datetime | None = None) -> dict:
     """纯按结构化字段读取炉柴的来源与规格（kindling/split/log），零关键词猜测。"""
-    kind = re.sub(r"\s+", "", str(item.get("kind") or ""))
-    stages = list(item.get("stages") or [])
+    raw_kind = item.get("kind") or ""
+    kind = raw_kind if (isinstance(raw_kind, str) and not any(ch.isspace() for ch in raw_kind)) else re.sub(r"\s+", "", str(raw_kind))
+    stages = item.get("stages") or []
     flat = now.replace(tzinfo=None) if now is not None else None
-    ordered = sorted(
-        (x for x in stages if isinstance(x, dict) and (flat is None or _parse(x.get("at")) is None or _parse(x.get("at")) <= flat)),
-        key=lambda x: str(x.get("at") or ""),
-    )
+    filtered = []
+    need_sort = False
+    prev_at = ""
+    for x in stages:
+        if not isinstance(x, dict):
+            continue
+        at_s = str(x.get("at") or "")
+        if flat is not None:
+            at_dt = _parse(at_s)
+            if at_dt is not None and at_dt > flat:
+                continue
+        if at_s < prev_at:
+            need_sort = True
+        prev_at = at_s
+        filtered.append(x)
+    ordered = sorted(filtered, key=lambda x: str(x.get("at") or "")) if need_sort else filtered
     source = ""
     size = ""
     declared_split = None
     top_w = clean_conditions(item.get("weather"))
-    if top_w.get("fuel_source"):
-        source = top_w["fuel_source"]
-    if top_w.get("fuel_size"):
-        size = top_w["fuel_size"]
-    if "split" in top_w:
-        declared_split = top_w["split"]
+    if top_w:
+        if top_w.get("fuel_source"):
+            source = top_w["fuel_source"]
+        if top_w.get("fuel_size"):
+            size = top_w["fuel_size"]
+        if "split" in top_w:
+            declared_split = top_w["split"]
     for s in ordered:
-        w = clean_conditions(s.get("weather"))
-        if w.get("fuel_source"):
-            source = w["fuel_source"]
-        if w.get("fuel_size"):
-            size = w["fuel_size"]
-        if "split" in w:
-            declared_split = w["split"]
-        else:
-            sc = storage_conditions(s)
-            if sc.get("split") is True:
+        raw_w = s.get("weather")
+        w = clean_conditions(raw_w) if raw_w else {}
+        if w:
+            if w.get("fuel_source"):
+                source = w["fuel_source"]
+            if w.get("fuel_size"):
+                size = w["fuel_size"]
+            if "split" in w:
+                declared_split = w["split"]
+                continue
+        if declared_split is not True:
+            if _split_text_asserted(
+                str(s.get("state") or ""),
+                str(s.get("note") or ""),
+                str(s.get("place") or ""),
+                str(s.get("keep") or ""),
+            ):
                 declared_split = True
 
     if size == "kindling" or (not size and kind == "引火料"):
@@ -306,23 +375,15 @@ def is_charcoal_wood(item: dict, now: datetime.datetime | None = None) -> bool:
 
 
 def storage_conditions(stage: dict) -> dict:
-    text = " ".join(str(stage.get(key) or "") for key in ("state", "note", "place", "keep"))
-    out = {}
-    if asserted(text, ("遮雨", "挡雨", "顶部盖", "顶上盖", "只盖顶部", "雨棚内", "柴架", "仓棚", "帆布", "油布", "苫布", "雨布", "盖着", "盖严", "罩严")):
-        out["rain_cover"] = True
-    if any(word in text for word in ("撤掉帆布", "掀开遮盖", "移到露天", "无遮挡", "无遮雨")):
-        out["rain_cover"] = False
-    if asserted(text, ("通风", "透气", "留着缝", "留出缝", "留缝", "干燥架", "柴架", "敞着", "晾")):
-        out["ventilated"] = True
-    if any(word in text for word in ("密封", "裹紧", "不通风", "闷着")):
-        out["ventilated"] = False
-    if asserted(text, ("离地", "垫高", "架空", "垫木上", "干燥架", "柴架", "木架", "枕木")):
-        out["off_ground"] = True
-    if any(word in text for word in ("直接落地", "贴地", "放在泥地")):
-        out["off_ground"] = False
-    if asserted(text, ("劈开了", "已劈开", "劈开", "锯短劈开", "劈成细柴", "劈成", "裁短劈开", "劈好了", "劈完")):
-        out["split"] = True
-    out.update(clean_conditions(stage.get("weather")))
+    out = dict(_storage_text_conditions(
+        str(stage.get("state") or ""),
+        str(stage.get("note") or ""),
+        str(stage.get("place") or ""),
+        str(stage.get("keep") or ""),
+    ))
+    raw_w = stage.get("weather")
+    if raw_w:
+        out.update(clean_conditions(raw_w))
     return out
 
 
@@ -333,6 +394,7 @@ MONTH_TEMP = {"海边小镇": (-1.5, -1.0, 4.0, 9.5, 14.5, 18.5, 22.5, 24.5, 19.
 DEFAULT_MONTH_TEMP = (2, 3, 7, 12, 17, 21, 25, 26, 22, 15, 9, 4)
 
 
+@functools.lru_cache(maxsize=4096)
 def exposure_of(place: str = "", spot: str = "", keep: str = "", holder: str = "", food: bool = False) -> str:
     """放在哪 → open 露天 / semi 半挡着 / covered 露天但收着盖着 / inside 屋里 / sealed 收好 / carried 带在身上 / sea 海里。"""
     if holder:
@@ -371,6 +433,7 @@ def exposure_of(place: str = "", spot: str = "", keep: str = "", holder: str = "
     return result
 
 
+@functools.lru_cache(maxsize=4096)
 def material_of(name: str, kind: str = "", food: bool = False) -> str:
     """材质识别：优先看结构化 kind（避免「铅笔画（比剪刀手）」被「剪」当成铁器、「卖铜得的钱」被当成铜器），仅当 kind 未命中时再按容器/器物词看 name。"""
     if food:
@@ -396,6 +459,7 @@ def material_of(name: str, kind: str = "", food: bool = False) -> str:
     return "别的"
 
 
+@functools.lru_cache(maxsize=4096)
 def weight_of(name: str, kind: str = "", food: bool = False) -> int:
     if food:
         return 7
@@ -439,11 +503,27 @@ def _parse(text) -> datetime.datetime | None:
     return _parse_cached(s)
 
 
+@functools.lru_cache(maxsize=2048)
+def _day_has_extreme_inside_rain(date_iso: str, weather_text: str, home: str) -> bool:
+    hours = weather_mod.day_hours(date_iso, weather_text, home)
+    return any(h["wind"] >= 10 and h["rain"] >= 8 for h in hours)
+
+
 def _has(text: str, words) -> bool:
     return any(w in text for w in words)
 
 
-def simulate(item: dict, now: datetime.datetime, day_text, home_at, food: bool = False, fire_lit_fn=None) -> dict | None:
+def simulate(
+    item: dict,
+    now: datetime.datetime,
+    day_text,
+    home_at,
+    food: bool = False,
+    fire_lit_fn=None,
+    *,
+    _ckpt_store: dict | None = None,
+    _ckpt_key=None,
+) -> dict | None:
     """这件此刻的样子；没什么可说的返回 None。day_text(date) 给那天的天气原文（可带「住处::」），home_at(moment) 给那时住在哪。"""
     flat = now.replace(tzinfo=None)
     parsed_stages: list[tuple[datetime.datetime, str, dict]] = []
@@ -487,6 +567,18 @@ def simulate(item: dict, now: datetime.datetime, day_text, home_at, food: bool =
     index = 0
     n_stages = len(stages)
     cur = start
+    hour_floor = flat.replace(minute=0, second=0, microsecond=0)
+    can_ckpt = (_ckpt_store is not None and _ckpt_key is not None and stage_dts[-1] <= hour_floor and start <= hour_floor)
+    ckpt_saved = False
+    if can_ckpt:
+        saved = _ckpt_store.get(_ckpt_key)
+        if saved is not None:
+            st = dict(saved["st"])
+            conditions = dict(saved["conditions"])
+            place, spot, keep, holder, tied, near_stove, previous_state, base_exposure, oil_protected_until = saved["vars"]
+            index = n_stages
+            cur = hour_floor
+            ckpt_saved = True
     cached_day_key: tuple[datetime.date, str] | None = None
     cached_day_hours = None
     while cur <= flat:
@@ -588,8 +680,59 @@ def simulate(item: dict, now: datetime.datetime, day_text, home_at, food: bool =
                 oil_protected_until = max(oil_protected_until or stage_at, stage_at + datetime.timedelta(days=30))
         if stage_changed:
             base_exposure = exposure_of(place, spot, keep, holder, food=food)
+        if can_ckpt and not ckpt_saved and index == n_stages and cur == hour_floor:
+            if len(_ckpt_store) > 2048:
+                _ckpt_store.clear()
+            _ckpt_store[_ckpt_key] = {
+                "st": dict(st),
+                "conditions": dict(conditions),
+                "vars": (place, spot, keep, holder, tied, near_stove, previous_state, base_exposure, oil_protected_until),
+            }
+            ckpt_saved = True
         if cur >= flat:
             break
+        next_stage_dt = stage_dts[index] if index < n_stages else flat
+        # 若可建整点检查点且尚未到达 hour_floor，保证跳跃停靠在 hour_floor 以便跨分钟 0 误差复用
+        stop_cap = hour_floor if (can_ckpt and not ckpt_saved and cur < hour_floor) else flat
+        # 0 误差 O(1) 恒静跳跃：
+        # 1) sealed 且干态且非燃料：所有物理量均恒为 0 变化，一步跳至下一个 stage 或 stop_cap
+        if (
+            not fuel
+            and st["wet"] == 0.0
+            and st["wet_hours"] == 0.0
+            and not st["moved"]
+            and base_exposure == "sealed"
+        ):
+            cur = min(next_stage_dt, stop_cap)
+            continue
+        # 2) inside 且干态且非燃料：无极端台风（wind>=10 & rain>=8）时按天闭式推进，结果与逐小时循环严格一致
+        if (
+            not fuel
+            and st["wet"] == 0.0
+            and st["wet_hours"] == 0.0
+            and not st["moved"]
+            and base_exposure == "inside"
+        ):
+            cur_date = cur.date()
+            day_end = datetime.datetime.combine(cur_date + datetime.timedelta(days=1), datetime.time.min)
+            jump_to = min(day_end, next_stage_dt, stop_cap)
+            home_start = home_at(cur) or "穗织"
+            home_end = home_at(jump_to - datetime.timedelta(seconds=1)) or "穗织" if jump_to > cur else home_start
+            # 若跨油保护临界点或跨搬家，拆到临界点或退回逐小时确保 0 误差
+            oil_split = oil_protected_until is not None and cur <= oil_protected_until < jump_to
+            if home_start == home_end and not oil_split:
+                w_txt = day_text(cur_date)
+                if not _day_has_extreme_inside_rain(cur_date.isoformat(), w_txt, home_start):
+                    dt_jump = (jump_to - cur).total_seconds() / 3600.0
+                    sea_j = home_start in SEA_HOMES
+                    if sea_j:
+                        st["salt"] = min(0.4, st["salt"] + 0.0001 * dt_jump)
+                    if material in ("铁", "铜") and not inherently_rust_free and not is_cookware:
+                        oiled_j = oil_protected_until is not None and cur <= oil_protected_until
+                        if not oiled_j and sea_j:
+                            st["rust"] += 0.0002 * (0.5 if material == "铜" else 1.0) * dt_jump
+                    cur = jump_to
+                    continue
         nxt = min(cur.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(hours=1), flat)
         if index < n_stages and stage_dts[index] < nxt:
             nxt = stage_dts[index]

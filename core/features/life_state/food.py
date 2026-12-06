@@ -1933,6 +1933,7 @@ def simulate(item: dict, life, now=None, weather_of=None, index: SpaceIndex | No
     end = next((x for x in stages if x.get("what") in END_WHATS), None)
     end_at = parse_time(end.get("at")) if end else None
     stop = min(flat, end_at) if end_at else flat
+    stop_early = (not quality) and (int(lookahead_days or 0) <= 0)
     started = False
     for i, stage in enumerate(stages):
         if stage.get("what") in END_WHATS:
@@ -1944,10 +1945,12 @@ def simulate(item: dict, life, now=None, weather_of=None, index: SpaceIndex | No
             sim.start(moment)
             started = True
         else:
-            sim.run(moment)
+            sim.run(moment, stop_bad=stop_early)
+            if stop_early and sim.frac >= 1.0:
+                break
         sim.apply(stage, moment, first=(i == 0))
-    if started:
-        sim.run(stop)
+    if started and not (stop_early and sim.frac >= 1.0):
+        sim.run(stop, stop_bad=stop_early)
     alive_limit = live_limit_of(sim.kind, sim.spot, sim.place)
     out = SimResult({
         "frac": sim.frac, "bad_since": sim.bad_since, "hurry_at": None, "bad_at": None, "life": sim.life,
@@ -1960,7 +1963,7 @@ def simulate(item: dict, life, now=None, weather_of=None, index: SpaceIndex | No
     elif quality:
         out["quality"] = []
         out["texture"] = 1.0
-    if (end_at is not None and end_at <= flat) or not started or sim.frac >= 1.0:
+    if (end_at is not None and end_at <= flat) or not started or sim.frac >= 1.0 or int(lookahead_days or 0) <= 0:
         return out
     hurry = 0.8
     sim.quality = False

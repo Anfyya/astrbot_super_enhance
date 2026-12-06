@@ -834,14 +834,19 @@ def _build_zone_curve(spans: list, text_of, home: str, zone: str):
         prev_kind = kind
 
     starts = [row[0] for row in table]
+    last_end = table[-1][1] if table else None
+    cold_after = (last_end + datetime.timedelta(hours=24)) if last_end is not None else None
+    _COLD_ZERO = (0.0, {"mode": "cold", "stove": "", "minutes": 0})
 
     def eval_zone(moment: datetime.datetime) -> tuple[float, dict]:
-        flat = moment.replace(tzinfo=None)
         if not table:
-            return 0.0, {"mode": "cold", "stove": "", "minutes": 0}
+            return _COLD_ZERO
+        flat = moment if moment.tzinfo is None else moment.replace(tzinfo=None)
+        if cold_after is not None and flat >= cold_after:
+            return _COLD_ZERO
         idx = bisect.bisect_right(starts, flat) - 1
         if idx < 0:
-            return 0.0, {"mode": "cold", "stove": "", "minutes": 0}
+            return _COLD_ZERO
         st, en, kind, d_start, d_end, target, tau = table[idx]
         if flat < en:
             dt = max(0.0, (flat - st).total_seconds() / 60.0)
@@ -849,6 +854,8 @@ def _build_zone_curve(spans: list, text_of, home: str, zone: str):
             return delta, {"mode": "burning", "stove": kind, "minutes": int(round(dt))}
         ago = max(0.0, (flat - en).total_seconds() / 60.0)
         t_dn = tau_down_w if kind == "wood" else tau_down_c
+        if ago > t_dn * 12.0:
+            return 0.0, {"mode": "cold", "stove": "", "minutes": int(round(ago))}
         delta = d_end * math.exp(-ago / t_dn)
         if delta < 0.6:
             return delta, {"mode": "cold", "stove": "", "minutes": int(round(ago))}
@@ -901,19 +908,34 @@ def _kang_clause(mode: str, kind: str, d_kang: float) -> str:
     return "，砖炕也快凉透了"
 
 
+_CABIN_TEMP_CACHE: dict[tuple, dict] = {}
+_CABIN_TEMP_CACHE_MAX = 128
+
+
 def cabin_temp_info(moment: datetime.datetime, world, text_of, home: str) -> dict:
     """计算此刻屋外与船舱内远近三档空气温差（near/mid/far）及砖炕炕面温度（kang）。"""
     from .food import room_temp
 
     flat = moment.replace(tzinfo=None)
-    hr = day_hours(flat.date().isoformat(), text_of(flat.date()), home)[flat.hour]
+    today_d = flat.date()
+    yday_d = today_d - datetime.timedelta(days=1)
+    w_today = str(text_of(today_d) or "")
+    w_yday = str(text_of(yday_d) or "")
+    world_rev = world.revision() if (world is not None and hasattr(world, "revision")) else None
+    cache_key = None
+    if world_rev is not None:
+        cache_key = (id(world), world_rev, flat.strftime("%Y-%m-%d %H:%M"), home, w_today, w_yday)
+        cached = _CABIN_TEMP_CACHE.get(cache_key)
+        if cached is not None:
+            return dict(cached)
+    hr = day_hours(today_d.isoformat(), w_today, home)[flat.hour]
     out_t = float(hr.get("temp", 15.0))
     feels_t = float(hr.get("feels", out_t))
-    w_txt = "%s::%s" % (home, text_of(flat.date())) if home else text_of(flat.date())
+    w_txt = "%s::%s" % (home, w_today) if home else w_today
     base_cabin = float(room_temp(flat, w_txt))
 
     if home != "海边小镇":
-        return {
+        res = {
             "outdoor": round(out_t, 1),
             "feels": round(feels_t, 1),
             "cabin": round(base_cabin, 1),
@@ -936,6 +958,11 @@ def cabin_temp_info(moment: datetime.datetime, world, text_of, home: str) -> dic
             "stove_desc": "",
             "zones_desc": "屋里约 %s 度" % _deg(base_cabin),
         }
+        if cache_key is not None:
+            if len(_CABIN_TEMP_CACHE) >= _CABIN_TEMP_CACHE_MAX:
+                _CABIN_TEMP_CACHE.clear()
+            _CABIN_TEMP_CACHE[cache_key] = dict(res)
+        return res
 
     spans, wood_spans, charcoal_spans = _split_stove_tracks(world, flat.date() - datetime.timedelta(days=1), flat.date(), clip_until=flat)
     _, eval_near = _build_zone_curve(spans, text_of, home, "near")
@@ -1023,7 +1050,7 @@ def cabin_temp_info(moment: datetime.datetime, world, text_of, home: str) -> dic
         desc = "炉子没点、早已凉透，砖炕也凉成室温了，船舱里到处都冷飕飕的" if out_t <= 12.0 else "没点炉火，自然室温"
         zones_desc = "船舱与砖炕都约 %s 度（%s）" % (_deg(base_cabin), desc)
 
-    return {
+    res = {
         "outdoor": round(out_t, 1),
         "feels": round(feels_t, 1),
         "cabin": round(mid_t, 1),
@@ -1046,6 +1073,11 @@ def cabin_temp_info(moment: datetime.datetime, world, text_of, home: str) -> dic
         "stove_desc": desc,
         "zones_desc": zones_desc,
     }
+    if cache_key is not None:
+        if len(_CABIN_TEMP_CACHE) >= _CABIN_TEMP_CACHE_MAX:
+            _CABIN_TEMP_CACHE.clear()
+        _CABIN_TEMP_CACHE[cache_key] = dict(res)
+    return res
 
 
 def warnings(moment: datetime.datetime, until: datetime.datetime, text_of, home: str) -> list:

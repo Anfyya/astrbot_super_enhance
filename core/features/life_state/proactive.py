@@ -19,6 +19,7 @@ import asyncio
 import datetime
 import math
 import random
+import re
 import time
 from dataclasses import dataclass
 from astrbot.api import logger

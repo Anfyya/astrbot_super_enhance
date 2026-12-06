@@ -105,6 +105,19 @@ def recorder_on(service) -> bool:
 async def world_loop(service) -> None:
     """世界线后台循环：记录员、补写和每日维护。"""
     try:
+        # 启动后立即在后台线程静默预热存货底座与温度/气味/世界线缓存，避免首轮聊天触发冷算卡顿主事件循环
+        try:
+            async def _warmup() -> None:
+                from . import view as view_mod
+                now0 = service._now()
+                def _do_warm() -> None:
+                    service.things.view(now0)
+                    for b in (service.enabled_bots() or []):
+                        view_mod.split_world_text(service, b, now0)
+                await asyncio.to_thread(_do_warm)
+            asyncio.create_task(_warmup())
+        except Exception:
+            pass
         await asyncio.sleep(20.0)
         while True:
             try:

@@ -92,6 +92,23 @@ def cabin_smell_info(
     try:
         if shelf is None:
             shelf = store.here(store.view(flat), flat)
+        shared = getattr(shelf, "_shared", None)
+        cache_key = None
+        if isinstance(shared, dict):
+            w_mode = str(temp_info.get("wood_mode") or "") if isinstance(temp_info, dict) else ""
+            w_mins = int(temp_info.get("wood_minutes") or 0) if isinstance(temp_info, dict) else 0
+            s_mode = str(temp_info.get("mode") or "") if isinstance(temp_info, dict) else ""
+            s_stove = str(temp_info.get("stove") or "") if isinstance(temp_info, dict) else ""
+            s_mins = int(temp_info.get("minutes") or 0) if isinstance(temp_info, dict) else 0
+            smoke_hint = (
+                w_mode == "burning" or (w_mode == "cooling" and w_mins <= _SMOKE_LINGER_MINUTES),
+                s_stove == "wood" and (s_mode == "burning" or (s_mode == "cooling" and s_mins <= _SMOKE_LINGER_MINUTES)),
+                temp_info is not None,
+            )
+            cache_key = (flat.strftime("%Y-%m-%d %H:%M"), home, smoke_hint, id(shelf))
+            hit = shared.setdefault("smell_cache", {}).get(cache_key)
+            if hit is not None:
+                return dict(hit)
         local_vals = store._local_items(shelf.values(), flat)
     except Exception:
         return res
@@ -151,8 +168,7 @@ def cabin_smell_info(
 
         if cat == things_mod.CAT_FOOD:
             try:
-                prof = store.profile(item, flat, shelf)
-                fresh_info = prof.get("fresh") or {}
+                fresh_info = store.fresh_now(item, flat, shelf)
                 fresh_lvl = str(fresh_info.get("level") or "")
             except Exception:
                 fresh_info = {}
@@ -306,6 +322,8 @@ def cabin_smell_info(
     res["tags"] = tags
     if clauses:
         res["text"] = "；".join(clauses[:2]) + "。"
+    if cache_key is not None and isinstance(shared, dict):
+        shared.setdefault("smell_cache", {})[cache_key] = dict(res)
     return res
 
 

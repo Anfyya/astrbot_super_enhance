@@ -286,6 +286,15 @@ class MoneyBook(_JsonBook):
         super().__init__(path, _blank_book())
         self._lock = threading.RLock()
         self._world = None
+        self._rev = 1
+        self._archive_noop_cache: tuple | None = None
+        self._chat_text_cache: dict[tuple, str] = {}
+
+    def _save(self) -> None:
+        super()._save()
+        self._rev = int(getattr(self, "_rev", 1)) + 1
+        self._archive_noop_cache = None
+        self._chat_text_cache.clear()
 
     def _resolve_world(self, world=None):
         if world is not None:
@@ -632,19 +641,39 @@ class MoneyBook(_JsonBook):
                 return 0
             self._resolve_world(world)
             flat = now.replace(tzinfo=None)
+            world_rev = world.revision() if hasattr(world, "revision") else None
+            rev = int(getattr(self, "_rev", 1))
+            noop = getattr(self, "_archive_noop_cache", None)
+            if (
+                world_rev is not None
+                and noop is not None
+                and noop[0] == (id(world), world_rev, rev, flat.date().isoformat())
+                and flat < noop[1]
+            ):
+                return 0
             cutoff = flat - datetime.timedelta(minutes=SETTLE_DELAY_MINUTES)
             data = self._ensure_shape()
             settled = data.setdefault("settled_wl", {})
             void_wl = data.get("void_wl") or {}
             pending = self._collect_pending_wl(flat, world, settled, void_wl)
             to_archive = []
+            next_due: datetime.datetime | None = None
             for wl_key, op_dt, op, meta in pending:
                 entry = meta["entry"]
                 end_dt = parse_time(entry.get("end"))
-                if end_dt is None or end_dt > cutoff:
+                if end_dt is None:
+                    continue
+                if end_dt > cutoff:
+                    due_at = end_dt + datetime.timedelta(minutes=SETTLE_DELAY_MINUTES)
+                    if next_due is None or due_at < next_due:
+                        next_due = due_at
                     continue
                 to_archive.append((wl_key, op_dt, op, meta))
             if not to_archive:
+                if world_rev is not None:
+                    # 若当前无任何未归档段，只需在 5 分钟后或 world_rev 变化时再查即可（未来段到期也包含在 5 分钟窗口内）
+                    guard = min(next_due, flat + datetime.timedelta(minutes=5)) if next_due is not None else (flat + datetime.timedelta(minutes=5))
+                    self._archive_noop_cache = ((id(world), world_rev, rev, flat.date().isoformat()), guard)
                 return 0
 
             accs = data["accounts"]
@@ -1131,6 +1160,15 @@ class MoneyBook(_JsonBook):
 
     def chat_now_text(self, now: datetime.datetime, world, bot: str, label_fn=str) -> str:
         """聊天/主动消息动态区注入：仅显示她自己口袋与家里公用铁盒余额，及与这两处相关的账目。"""
+        flat = now.replace(tzinfo=None)
+        world_rev = world.revision() if (world is not None and hasattr(world, "revision")) else None
+        rev = int(getattr(self, "_rev", 1))
+        ckey = None
+        if world_rev is not None:
+            ckey = (id(world), world_rev, rev, flat.strftime("%Y-%m-%d %H:%M"), str(bot))
+            hit = getattr(self, "_chat_text_cache", {}).get(ckey)
+            if hit is not None:
+                return hit
         snap = self.snapshot(now, world)
         accs = snap["accounts"]
         today = now.replace(tzinfo=None).date().isoformat()
@@ -1180,7 +1218,14 @@ class MoneyBook(_JsonBook):
                     ))
             lines.append("- 最近几笔进出：%s" % "；".join(r_bits))
         lines.append("（日常说话不用刻意报余额数字，遇到要买东西、省钱盘算、发愁或主人问起时照真实余额说，绝不凭空多钱）")
-        return "\n".join(lines)
+        out = "\n".join(lines)
+        if ckey is not None:
+            cache = getattr(self, "_chat_text_cache", None)
+            if cache is not None:
+                if len(cache) > 64:
+                    cache.clear()
+                cache[ckey] = out
+        return out
 
     def _account_lines(self, snap: dict) -> list[str]:
         accs = snap["accounts"]

@@ -125,6 +125,7 @@ class WorldStore:
         self._dirty_days: set[str] = set()
         self._state_dirty: bool = False
         self._revision = 1
+        self._homes_cache: tuple[int, tuple[tuple[str, str], ...], list[dict]] | None = None
         self._fact_errors = {}
         self._drop_buffer_stack: list[list[dict[str, set[str]]]] = []
         self.on_drop = None
@@ -213,28 +214,49 @@ class WorldStore:
 
     # ---------- 住在哪的变更历史（存货按这个分两处：住海边小镇时看不到穗织宿舍里的东西） ----------
 
+    def _homes_cached(self) -> tuple[tuple[tuple[str, str], ...], list[dict]]:
+        """缓存按时间排好序的住处历史，避免高频调用 home_at / homes 反复加锁与 sorted。"""
+        cache = getattr(self, "_homes_cache", None)
+        rev = self._revision
+        if cache is not None and cache[0] == rev:
+            return cache[1], cache[2]
+        with self._lock:
+            cache = getattr(self, "_homes_cache", None)
+            rev = self._revision
+            if cache is not None and cache[0] == rev:
+                return cache[1], cache[2]
+            rows = [x for x in self._load_state().get("homes") or [] if isinstance(x, dict) and x.get("home")]
+            ordered = sorted(rows, key=lambda x: str(x.get("since") or ""))
+            pairs = tuple((str(r.get("since") or ""), str(r["home"])) for r in ordered)
+            self._homes_cache = (rev, pairs, ordered)
+            return pairs, ordered
+
     def homes(self) -> list:
         """[{"since": "YYYY-MM-DD HH:MM", "home": 住处}]，按时间排；没记过是空的。"""
-        with self._lock:
-            rows = [x for x in self._load_state().get("homes") or [] if isinstance(x, dict) and x.get("home")]
-        return sorted(rows, key=lambda x: str(x.get("since") or ""))
+        _pairs, ordered = self._homes_cached()
+        return list(ordered)
 
     def home_at(self, moment) -> str:
         """那一刻住在哪：最后一条 since 不晚于这一刻的；比第一条还早的算第一条那处；没记过返回空串。"""
-        text = fmt_time(moment) if isinstance(moment, datetime.datetime) else str(moment or "")[:16]
-        rows = self.homes()
-        if not rows:
+        pairs, _ordered = self._homes_cached()
+        if not pairs:
             return ""
-        found = rows[0]["home"]
-        for row in rows:
-            if str(row.get("since") or "") <= text:
-                found = row["home"]
-        return str(found)
+        if len(pairs) == 1:
+            return pairs[0][1]
+        text = fmt_time(moment) if isinstance(moment, datetime.datetime) else str(moment or "")[:16]
+        found = pairs[0][1]
+        for since, home in pairs:
+            if since <= text:
+                found = home
+        return found
 
     def moves_after(self, moment) -> list:
         """这一刻以后（不含）换住处的那几次：[(since, home)]。"""
+        pairs, _ordered = self._homes_cached()
+        if not pairs:
+            return []
         text = fmt_time(moment) if isinstance(moment, datetime.datetime) else str(moment or "")[:16]
-        return [(str(r.get("since") or ""), str(r["home"])) for r in self.homes() if str(r.get("since") or "") > text]
+        return [(since, home) for since, home in pairs if since > text]
 
     def _arrival_info(self, moment) -> tuple | None:
         rows = self.homes()
