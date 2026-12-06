@@ -641,6 +641,7 @@ class LifeStep:
 
     def _crisis_context(self, flat: datetime.datetime) -> list[str]:
         """判断船屋此刻是否处于未解严令/人身控制/重大冲突局势（用于免除日常和睦前提与强制插曲校验）。"""
+        flat = flat.replace(tzinfo=None)
         hits: list[str] = []
         today = flat.date().isoformat()
         try:
@@ -2531,7 +2532,7 @@ class LifeStep:
         labels = {bot: (self.label(bot) or bot) for bot in bots}
         win_seed, night = self._draw_window_for(tasks, now, labels)
         self._last_cand_map = self._build_candidate_catalog(win_seed, labels, night) if win_seed else {}
-        crisis_now = bool(self._crisis_context(flat))
+        crisis_now = bool(self._crisis_context(now.replace(tzinfo=None)))
         seed_text = self._seed_text(
             win_seed, labels, night, cand_map=self._last_cand_map, pools_data=self._pools(),
             crisis_active=crisis_now,
