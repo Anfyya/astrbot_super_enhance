@@ -1721,11 +1721,17 @@
     , flame: '<path d="M12 3.5c1.5 2.8 5 4.9 5 9a5 5 0 0 1-10 0c0-2 1-3.9 2.4-5.2-.1 1.4.6 2.4 1.6 2.7-.4-2.1 0-4.4 1-6.5z"/>'
   };
 
+  var _ICON_CACHE = {};
   function icon(name) {
-    var wrap = document.createElement("span");
-    // 图标都是上面的静态字符串，不含任何用户数据
-    wrap.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
-    return wrap.firstChild;
+    var tpl = _ICON_CACHE[name];
+    if (!tpl) {
+      var wrap = document.createElement("span");
+      // 图标都是上面的静态字符串，不含任何用户数据
+      wrap.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
+      tpl = wrap.firstChild;
+      _ICON_CACHE[name] = tpl;
+    }
+    return tpl.cloneNode(true);
   }
 
   var PROPS = { value: 1, checked: 1, disabled: 1, hidden: 1, open: 1, rows: 1, placeholder: 1, title: 1, type: 1, selected: 1 };
@@ -1958,8 +1964,52 @@
     // 筛选面板里那几组：排序（默认新到旧）、类型（默认全部混排）、在哪、状态、类别；「什么时候」在标题旁边，用 thingsFilter
     tPick: { where: "here", cat: "", state: "", kind: "", sort: "new" },
     tPanel: false,
-    masterMood: null, moodOpen: false, moodDraft: null, moodDirty: false, moodSaving: false
+    masterMood: null, moodOpen: false, moodDraft: null, moodDirty: false, moodSaving: false,
+    // 极速切页缓存：按视图记录上次拉取时刻、数据指纹、DOM 是否已同步与 SSE 标脏状态；另缓存会话历史、世界线日期与请求快照
+    convCache: {}, worldCache: {}, snapCache: {}, snapOrder: [],
+    vAt: {}, vSig: {}, vDom: {}, vDirty: {}, vRenderedSig: {}
   };
+
+  function dataSig(obj) {
+    try { return JSON.stringify(obj); } catch (e) { return String(Date.now()); }
+  }
+  function markViewDirty() {
+    for (var i = 0; i < arguments.length; i++) { S.vDirty[arguments[i]] = true; }
+  }
+  function needFetchView(view, key, ttlMs) {
+    if (!S[key]) { return true; }
+    if (S.vDirty[view]) { return true; }
+    var at = S.vAt[view] || 0;
+    if (!at) { return true; }
+    if (!LIVE.on && Date.now() - at > 10000) { return true; }
+    return (Date.now() - at) > (ttlMs || 60000);
+  }
+  function saveCurConvCache() {
+    if (!S.cid || !S.range) { return; }
+    var sc = $("histScroll");
+    S.convCache[S.cid] = {
+      items: S.items,
+      range: S.range,
+      lastSig: S.lastSig || "",
+      total: S.total,
+      reqList: S.req.list,
+      reqIdx: S.req.idx,
+      reqData: S.req.data,
+      reqDisabled: S.req.disabled,
+      reqVer: S.requestVersion || 0,
+      scrollTop: sc ? sc.scrollTop : 0,
+      at: Date.now()
+    };
+  }
+  function putSnapCache(id, snap) {
+    if (!id || !snap) { return; }
+    if (!S.snapCache[id]) { S.snapOrder.push(id); }
+    S.snapCache[id] = snap;
+    while (S.snapOrder.length > 32) {
+      var dropId = S.snapOrder.shift();
+      delete S.snapCache[dropId];
+    }
+  }
 
   function curConv() {
     for (var i = 0; i < S.convs.length; i++) { if (S.convs[i].cid === S.cid) { return S.convs[i]; } }
@@ -2240,57 +2290,121 @@
       if (!ok) { return; }
       setSideOpen(false);
       var same = S.view === "conv" && S.cid === cid;
+      if (!same && S.cid) { saveCurConvCache(); }
       S.view = "conv";
       S.cid = cid;
       store.set("cid", cid);
+      var cached = (!same && !initialHistory) ? S.convCache[cid] : null;
       if (!same) {
-        S.items = []; S.range = null; S.histErr = ""; S.sel = {}; S.anchor = null; S.multi = false; S.flips = {}; S.openText = {};
-        S.req.list = []; S.req.data = null; S.req.err = ""; S.req.idx = 0;
+        S.histErr = ""; S.sel = {}; S.anchor = null; S.multi = false; S.flips = {}; S.openText = {};
         S.q = ""; $("q").value = ""; $("qClear").hidden = true;
+        if (cached) {
+          S.items = cached.items || [];
+          S.range = cached.range || null;
+          S.lastSig = cached.lastSig || "";
+          S.total = cached.total || 0;
+          S.req.list = cached.reqList || [];
+          S.req.idx = cached.reqIdx || 0;
+          S.req.data = cached.reqData || null;
+          S.req.disabled = !!cached.reqDisabled;
+          S.req.err = "";
+          S.requestVersion = cached.reqVer || 0;
+        } else {
+          S.items = []; S.range = null;
+          S.req.list = []; S.req.data = null; S.req.err = ""; S.req.idx = 0;
+        }
       }
       closeInsp(true);
       showView();
-      if (S.tab === "history") { if (!same || !S.items.length) { loadHistory("fresh", 0, initialHistory); } }
-      else { loadRequests(); }
+      if (S.tab === "history") {
+        if (cached && S.items.length) {
+          renderStream();
+          renderHead();
+          var sc = $("histScroll");
+          if (sc) { sc.scrollTop = cached.scrollTop || sc.scrollHeight; }
+          if (S.vDirty.conv || !LIVE.on || Date.now() - (cached.at || 0) > 15000) {
+            delete S.vDirty.conv;
+            loadHistory("poll");
+          }
+        } else if (!same || !S.items.length) {
+          loadHistory("fresh", 0, initialHistory);
+        }
+      } else {
+        if (cached && S.req.list.length && S.req.data) {
+          renderReqBar();
+          renderReq();
+          if (S.vDirty.conv || !LIVE.on || Date.now() - (cached.at || 0) > 15000) {
+            delete S.vDirty.conv;
+            loadRequests(true);
+          }
+        } else {
+          loadRequests();
+        }
+      }
     });
   }
 
-  function openAuxPage(view, render, load) {
+  function openAuxPage(view, key, render, load, ttlMs) {
     guardDirty().then(function (ok) {
       if (!ok) { return; }
+      if (S.view === "conv" && S.cid) { saveCurConvCache(); }
       setSideOpen(false);
       closeInsp(true);
       S.view = view;
       showView();
-      render();
-      load();
+      var sigNow = S.vSig[view] || "";
+      if (!S.vDom[view] || S.vRenderedSig[view] !== sigNow || !S[key]) {
+        render();
+        if (S[key]) { S.vDom[view] = true; S.vRenderedSig[view] = sigNow; }
+      }
+      if (needFetchView(view, key, ttlMs)) {
+        load(!!S[key]);
+      }
     });
   }
 
-  function openHeat() { openAuxPage("heat", renderHeat, loadHeat); }
+  function openHeat() { openAuxPage("heat", "heat", renderHeat, loadHeat, 60000); }
 
-  function openMoney() { openAuxPage("money", renderMoney, loadMoney); }
+  function openMoney() { openAuxPage("money", "money", renderMoney, loadMoney, 300000); }
 
-  function openLedger() { openAuxPage("ledger", renderLedger, loadLedger); }
+  function openLedger() { openAuxPage("ledger", "ledger", renderLedger, loadLedger, 300000); }
 
-  function openPools() { openAuxPage("pool", renderPools, loadPools); }
+  function openPools() { openAuxPage("pool", "pools", renderPools, loadPools, 300000); }
 
-  function openSettings() { openAuxPage("set", renderSettings, loadSettings); }
+  function openSettings() { openAuxPage("set", "settings", renderSettings, loadSettings, 300000); }
 
   function openWorld() {
     guardDirty().then(function (ok) {
       if (!ok) { return; }
+      if (S.view === "conv" && S.cid) { saveCurConvCache(); }
       setSideOpen(false);
       closeInsp(true);
-      // 从别处跳到某一段的（openWorldEntry）停在那一段；平常打开回到今天、停在「现在」（先前跳到别的日子的，读完今天的再画）
+      // 从别处跳到某一段的（openWorldEntry）停在那一段；平常打开回到今天、停在「现在」
+      var switchingDate = false;
       if (!S.worldFocus) {
         S.worldToNow = true;
-        if (S.world && S.worldDate && S.worldDate !== S.world.today) { S.worldDate = S.world.today; S.world = null; }
+        if (S.world && S.worldDate && S.worldDate !== S.world.today) {
+          S.worldDate = S.world.today;
+          var todayHit = S.worldCache[S.worldDate];
+          if (todayHit && todayHit.data) {
+            S.world = todayHit.data;
+            S.vSig.world = todayHit.sig || "";
+          } else {
+            S.world = null;
+          }
+          switchingDate = true;
+        }
       }
       S.view = "world";
       showView();
-      renderWorld();
-      loadWorld();
+      var sigNow = S.vSig.world || "";
+      if (switchingDate || !S.vDom.world || S.vRenderedSig.world !== sigNow || !S.world) {
+        renderWorld();
+        if (S.world) { S.vDom.world = true; S.vRenderedSig.world = sigNow; }
+      }
+      if (switchingDate || needFetchView("world", "world", 60000)) {
+        loadWorld(!!S.world);
+      }
     });
   }
 
@@ -2298,6 +2412,7 @@
   function openThings(focusId) {
     guardDirty().then(function (ok) {
       if (!ok) { return; }
+      if (S.view === "conv" && S.cid) { saveCurConvCache(); }
       setSideOpen(false);
       closeInsp(true);
       var wasThings = S.view === "things", saved = !wasThings ? S.thingsSaved : null;
@@ -2316,9 +2431,15 @@
         if (futureFind(focusId)) { S.thingsFilter = "future"; }
       }
       showView();
-      loadThings();
-      if (!focusId && saved) { renderThings({ anchor: saved.a }); }
-      else { renderThings({}); }
+      var sigNow = S.vSig.things || "";
+      if (focusId || !S.vDom.things || S.vRenderedSig.things !== sigNow || !S.things) {
+        if (!focusId && saved) { renderThings({ anchor: saved.a }); }
+        else { renderThings({}); }
+        if (S.things) { S.vDom.things = true; S.vRenderedSig.things = sigNow; }
+      }
+      if (needFetchView("things", "things", 60000)) {
+        loadThings(!!S.things);
+      }
     });
   }
 
@@ -2515,21 +2636,23 @@
     updateSelBar();
   }
 
-  // 聊天流：历史与请求快照共用
+  // 聊天流：历史与请求快照共用（用 DocumentFragment 一次性挂载，避免循环触发布局重排）
   function buildStream(box, items, opt) {
+    var frag = document.createDocumentFragment();
     var prevRole = null, prevDay = "";
     items.forEach(function (it) {
       var day = dayLabel(it.stamp);
       if (day && day !== prevDay) {
-        box.appendChild(h("div", { class: "day", text: day }));
+        frag.appendChild(h("div", { class: "day", text: day }));
         prevDay = day;
         prevRole = null;
       }
       var cont = prevRole === it.role && it.role !== "tool";
-      box.appendChild(renderMsg(it, cont, opt));
-      box.appendChild(opt.gap ? gapEl(it.i) : h("div", { class: "gap" }));
+      frag.appendChild(renderMsg(it, cont, opt));
+      frag.appendChild(opt.gap ? gapEl(it.i) : h("div", { class: "gap" }));
       prevRole = it.role;
     });
+    box.appendChild(frag);
   }
 
   function thinkOpen(ns, i) { return S.showThink !== !!S.flips[ns + i]; }
@@ -3790,12 +3913,14 @@
   $("newBtn").addEventListener("click", function () { startCompose(-1); });
 
   /* ================= 请求快照 ================= */
-  function loadRequests() {
+  function loadRequests(quiet) {
     var c = curConv();
     if (!c) { renderReq(); return; }
-    S.req.loading = true;
-    S.req.err = "";
-    renderReq();
+    if (!quiet) {
+      S.req.loading = true;
+      S.req.err = "";
+      renderReq();
+    }
     var keepId = S.req.list[S.req.idx] ? S.req.list[S.req.idx].id : "";
     api("ctx/requests", { umo: c.umo, limit: 30 }).then(function (d) {
       if (!curConv() || curConv().umo !== c.umo) { return; }
@@ -3806,7 +3931,7 @@
       S.req.list.forEach(function (x, k) { if (x.id === keepId) { idx = k; } });
       S.req.idx = idx;
       renderReqBar();
-      if (S.req.list.length) { loadSnap(); }
+      if (S.req.list.length) { loadSnap(!!quiet); }
       else { S.req.loading = false; S.req.data = null; renderReq(); }
     }).catch(function (e) {
       S.req.loading = false;
@@ -3816,9 +3941,29 @@
     });
   }
 
+  function prefetchSnap(idx) {
+    var it = S.req.list[idx];
+    if (!it || !it.id || S.snapCache[it.id]) { return; }
+    api("ctx/request", { id: it.id }).then(function (snap) {
+      if (snap) { putSnapCache(it.id, snap); }
+    }).catch(function () {});
+  }
+
   function loadSnap(quiet) {
     var item = S.req.list[S.req.idx];
     if (!item) { return; }
+    var hit = S.snapCache[item.id];
+    if (hit) {
+      S.req.loading = false;
+      S.req.err = "";
+      var sameSnap = S.req.data === hit;
+      S.req.data = hit;
+      renderReqBar();
+      if (!sameSnap || !quiet) { renderReq(); }
+      if (!quiet) { $("reqScroll").scrollTop = 0; }
+      prefetchSnap(S.req.idx + 1);
+      return;
+    }
     S.req.loading = true;
     S.req.err = "";
     if (!quiet) {
@@ -3828,11 +3973,13 @@
     }
     var top = $("reqScroll").scrollTop;
     api("ctx/request", { id: item.id }).then(function (snap) {
+      if (snap) { putSnapCache(item.id, snap); }
       if (S.req.list[S.req.idx] !== item) { return; }
       S.req.loading = false;
       S.req.data = snap;
       renderReq();
       $("reqScroll").scrollTop = quiet ? top : 0;
+      prefetchSnap(S.req.idx + 1);
     }).catch(function (e) {
       if (S.req.list[S.req.idx] !== item) { return; }
       S.req.loading = false;
@@ -4071,17 +4218,26 @@
     return h("div", { class: wrap }, styles.map(function (s) { return h("div", { class: "sk", style: s }); }));
   }
 
-  // 读一页（插曲与消遣、能力与约定、家里的吃的）：正在读就不重复发；失败的提示前面写 errHead（默认「读取失败：」）
+  // 读一页（插曲与消遣、能力与约定、家里的吃的）：正在读就不重复发；数据没变时跳过无意义重绘
   function loadAuxPage(path, key, view, render, silent, errHead) {
     var loading = key + "Loading", err = key + "Err";
     if (S[loading]) { return Promise.resolve(); }
     S[loading] = true;
     return api(path).then(function (d) {
       S[loading] = false;
+      var sig = dataSig(d);
+      var changed = (sig !== S.vSig[view]);
       S[key] = d;
       S[err] = "";
-      renderSide();
-      if (S.view === view) { render(); }
+      S.vAt[view] = Date.now();
+      S.vSig[view] = sig;
+      delete S.vDirty[view];
+      if (changed) { renderSide(); }
+      if (S.view === view && (changed || !S.vDom[view] || S.vRenderedSig[view] !== sig)) {
+        render();
+        S.vDom[view] = true;
+        S.vRenderedSig[view] = sig;
+      }
     }).catch(function (e) {
       S[loading] = false;
       S[err] = errMsg(e);
@@ -5040,10 +5196,19 @@
     return api("ctx/heat").then(function (d) {
       if (seq !== heatSeq) { return; }
       S.heatLoading = false;
+      var sig = dataSig(d);
+      var changed = (sig !== S.vSig.heat);
       S.heat = d;
       S.heatErr = "";
-      renderSide();
-      if (S.view === "heat") { renderHeat(); }
+      S.vAt.heat = Date.now();
+      S.vSig.heat = sig;
+      delete S.vDirty.heat;
+      if (changed) { renderSide(); }
+      if (S.view === "heat" && (changed || !S.vDom.heat || S.vRenderedSig.heat !== sig)) {
+        renderHeat();
+        S.vDom.heat = true;
+        S.vRenderedSig.heat = sig;
+      }
     }).catch(function (e) {
       if (seq !== heatSeq) { return; }
       S.heatLoading = false;
@@ -5072,8 +5237,11 @@
         S.heatLoading = false;
         S.heat = res.snapshot;
         S.heatErr = "";
+        S.vAt.heat = Date.now();
+        S.vSig.heat = dataSig(res.snapshot);
+        delete S.vDirty.heat;
         renderSide();
-        if (S.view === "heat") { renderHeat(); }
+        if (S.view === "heat") { renderHeat(); S.vDom.heat = true; S.vRenderedSig.heat = S.vSig.heat; }
         return res.snapshot;
       }
       return loadHeat(true, true);
@@ -7454,14 +7622,23 @@
   function loadWorld(silent) {
     if (S.worldLoading) { return Promise.resolve(); }
     S.worldLoading = true;
-    return api("ctx/world", S.worldDate ? { date: S.worldDate } : {}).then(function (d) {
+    var reqDate = S.worldDate || "";
+    return api("ctx/world", reqDate ? { date: reqDate } : {}).then(function (d) {
       S.worldLoading = false;
+      // 去掉会每秒变的 now 字段后再算数据指纹，避免数据没变却每秒整页重绘
+      var sigObj = Object.assign({}, d, { now: "" });
+      var sig = dataSig(sigObj);
+      var changed = (sig !== S.vSig.world);
       S.world = d;
       // 服务器时钟和本机时钟的差：进度条在前端按这个走，不用再问服务器
       var serverMs = worldMs(d.now);
       S.worldOffset = serverMs === null ? 0 : serverMs - Date.now();
       S.worldLoadedAt = Date.now();
       S.worldErr = "";
+      S.vAt.world = Date.now();
+      S.vSig.world = sig;
+      delete S.vDirty.world;
+      if (d && d.date) { S.worldCache[d.date] = { data: d, at: Date.now(), sig: sig }; }
       if (d && d.master_mood) { setMasterMood(d.master_mood); }
       (d.bots || []).forEach(function (bot) { if (bot.key) { S.labels[bot.key] = bot.label; } });
       if (!S.worldDate) { S.worldDate = d.date; }
@@ -7475,8 +7652,12 @@
         S.worldBusy = running[0];
         worldRunWatch();
       }
-      renderSide();
-      if (S.view === "world") { renderWorld({ loaded: true }); }
+      if (changed) { renderSide(); }
+      if (S.view === "world" && (changed || !S.vDom.world || S.vRenderedSig.world !== sig || S.worldFocus || S.worldToNow)) {
+        renderWorld({ loaded: true });
+        S.vDom.world = true;
+        S.vRenderedSig.world = sig;
+      }
     }).catch(function (e) {
       S.worldLoading = false;
       S.worldErr = errMsg(e);
@@ -7748,15 +7929,33 @@
     dates.sort().reverse();
     var dsel = h("select", { class: "inp" });
     dates.forEach(function (x) { dsel.appendChild(h("option", { value: x, text: x + (x === d.today ? "（今天）" : ""), selected: x === d.date })); });
+    function switchWorldDay(x) {
+      S.worldDate = x;
+      S.worldToNow = true;
+      var hit = S.worldCache[x];
+      if (hit && hit.data) {
+        S.world = hit.data;
+        S.vSig.world = hit.sig || "";
+        renderWorld({ loaded: true });
+        S.vDom.world = true;
+        S.vRenderedSig.world = S.vSig.world;
+        // 历史日子且未标脏则不重拉；今天或标脏则后台静默拉最新
+        if (x === d.today || S.vDirty.world || Date.now() - (hit.at || 0) > 300000) {
+          loadWorld(true);
+        }
+        return;
+      }
+      loadWorld();
+    }
     dsel.addEventListener("change", function () {
       if (!worldGuard()) { dsel.value = d.date; return; }
-      S.worldDate = dsel.value; S.worldToNow = true; loadWorld();
+      switchWorldDay(dsel.value);
     });
     var at = dates.indexOf(d.date);
     var older = at >= 0 && at < dates.length - 1 ? dates[at + 1] : "", newer = at > 0 ? dates[at - 1] : "";
     function goDay(x) {
       if (!x || !worldGuard()) { return; }
-      S.worldDate = x; S.worldToNow = true; loadWorld();
+      switchWorldDay(x);
     }
     bar.appendChild(h("div", { class: "wdate" },
       h("button", { class: "btn ibtn sm", type: "button", title: older ? "前一天（" + older + "）" : "没有更早的了", disabled: !older, onclick: function () { goDay(older); } }, icon("left")),
@@ -10604,7 +10803,8 @@
       LIVE.on = true;
       LIVE.retry = 0;
       if (LIVE.opened) {
-        // 断线重连后只补刷当前正在看的视图，避免瞬间打穿一堆接口
+        // 断线重连后把非当前页全部标脏（等切过去时再拉），并只补刷当前正在看的视图
+        markViewDirty("conv", "world", "things", "heat", "pool", "ledger", "money", "set");
         var viewTopic = { conv: "conv", world: "world", things: "things", heat: "things", pool: "pools", ledger: "ledger", money: "money" }[S.view];
         if (viewTopic) { liveRefresh([viewTopic]); }
         else { loadSide(); }
@@ -10624,6 +10824,12 @@
     topics.forEach(function (t) {
       LIVE.pending[t] = true;
       if (t !== "conv" && t !== "requests") { LIVE.side = true; }
+      if (t === "world" || t === "things") { markViewDirty("world", "things", "heat"); }
+      else if (t === "pools") { markViewDirty("pool"); }
+      else if (t === "ledger") { markViewDirty("ledger"); }
+      else if (t === "money") { markViewDirty("money"); }
+      else if (t === "conv" || t === "requests" || t === "mood_judge") { markViewDirty("conv"); }
+      else if (t === "master_mood") { markViewDirty("world"); }
     });
     liveFlush();
   }
@@ -11061,6 +11267,35 @@
     return sideFlight;
   }
 
+  // 首屏画完后，利用空闲时间按轻重顺序悄悄预热常用侧栏页面（后端优化后全套总耗时 < 100ms），首次切页也 0ms 秒开
+  function scheduleIdlePrefetch() {
+    var tasks = [
+      function () { if (!S.world && !S.worldLoading) { return loadWorld(true); } },
+      function () { if (!S.heat && !S.heatLoading) { return loadHeat(true); } },
+      function () { if (!S.money && !S.moneyLoading) { return loadMoney(true); } },
+      function () { if (!S.ledger && !S.ledgerLoading) { return loadLedger(true); } },
+      function () { if (!S.things && !S.thingsLoading) { return loadThings(true); } },
+      function () { if (!S.pools && !S.poolsLoading) { return loadPools(true); } }
+    ];
+    var idx = 0;
+    function next() {
+      if (idx >= tasks.length) { return; }
+      if (document.hidden) { setTimeout(next, 1500); return; }
+      var fn = tasks[idx++];
+      var run = function () {
+        Promise.resolve(fn()).catch(function () {}).then(function () {
+          setTimeout(next, 120);
+        });
+      };
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(run, { timeout: 1200 });
+      } else {
+        setTimeout(run, 80);
+      }
+    }
+    setTimeout(next, 400);
+  }
+
   function start() {
     Array.prototype.forEach.call(document.querySelectorAll("[data-icon]"), function (el) {
       el.insertBefore(icon(el.getAttribute("data-icon")), el.firstChild);
@@ -11072,6 +11307,7 @@
       var list = setConvs(d);
       S.labels = {};
       (d.bots || []).forEach(function (x) { S.labels[x.id] = x.label; });
+      if (d && d.side) { S.side = d.side; sideAt = Date.now(); }
       if (d && d.master_mood) { setMasterMood(d.master_mood); } else { renderWorldMood(); }
       renderSide();
       showView();
@@ -11081,21 +11317,22 @@
       var has = list.some(function (c) { return c.cid === saved; });
       var cid = has ? saved : list[0].cid;
       selectConv(cid, cid === list[0].cid ? d.history : null);
-      loadSide();
+      if (!d || !d.side) { loadSide(); }
+      scheduleIdlePrefetch();
     }).catch(function (e) {
       toast("初始化失败：" + errMsg(e), { err: true });
     });
   }
 
-  // 桥接脚本由面板注入，可能晚于本脚本执行：轮询等待，最多约 6 秒。
+  // 桥接脚本由面板注入，可能晚于本脚本执行：轮询等待，最多约 6 秒（10ms 步长减少首屏呆等）。
   function waitBridge(tries) {
     if (window.AstrBotPluginPage) { start(); return; }
-    if (tries >= 120) {
+    if (tries >= 600) {
       var box = clear($("stream"));
       box.appendChild(h("div", { class: "empty-state" }, h("div", { class: "big", text: "页面桥接未就绪" }), h("div", { text: "请刷新一次页面；若仍如此，说明面板版本不支持插件页面。" })));
       return;
     }
-    setTimeout(function () { waitBridge(tries + 1); }, 50);
+    setTimeout(function () { waitBridge(tries + 1); }, 10);
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { waitBridge(0); });

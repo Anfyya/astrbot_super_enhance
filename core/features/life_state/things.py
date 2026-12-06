@@ -3276,6 +3276,11 @@ class ThingStore:
 
     def _weather_fn(self, flat: datetime.datetime):
         weathers = self._weathers(flat)
+        w_sig = self._digest(weathers) or ""
+        w_key = (flat.date().isoformat(), w_sig)
+        cached = getattr(self, "_weather_fn_cache", None)
+        if cached is not None and cached[0] == w_key:
+            return cached[1]
         known = [weathers[k] for k in sorted(weathers) if k <= flat.date().isoformat()]
         fallback = known[-1] if known else "多云"
         memo: dict = {}
@@ -3292,6 +3297,7 @@ class ThingStore:
                 text = memo[day] = str(weathers.get(day.isoformat()) or fallback)
             return text
 
+        self._weather_fn_cache = (w_key, weather_of)
         return weather_of
 
     @staticmethod
@@ -3497,20 +3503,44 @@ class ThingStore:
     def _sim_key(self, item: dict, flat: datetime.datetime, view) -> tuple | None:
         if view is None:
             shelf = ""
+            weathers = self._digest(self._weathers(flat))
+            fires = self._digest(self._fire_windows(flat)) if self.world is not None else ""
         else:
-            cached = getattr(view, "_food_digest", None)
+            cached = getattr(view, "_food_env_digest", None)
             if cached is None or cached[0] != flat:
-                cached = (flat, self._digest([[repr(k), v] for k, v in view.items()]))
-                view._food_digest = cached
-            shelf = cached[1]
+                shelf_d = self._digest([[repr(k), v] for k, v in view.items()])
+                w_d = self._digest(self._weathers(flat))
+                f_d = self._digest(self._fire_windows(flat)) if self.world is not None else ""
+                cached = (flat, shelf_d, w_d, f_d)
+                view._food_env_digest = cached
+            shelf, weathers, fires = cached[1], cached[2], cached[3]
             if shelf is None:
                 return None
         mine = self._digest(item)
-        weathers = self._digest(self._weathers(flat))
-        fires = self._digest(self._fire_windows(flat)) if self.world is not None else ""
         if mine is None or weathers is None or fires is None:
             return None
         return (flat, mine, shelf, weathers, fires)
+
+    def count_active(self, now: datetime.datetime) -> tuple[int, int]:
+        """供侧栏 ctx/side 使用的极速轻量计数：(当前住处+身上活食物件数, 活东西件数)，不计算任何新鲜度/口感模拟。"""
+        flat = now.replace(tzinfo=None)
+        shelf = self.view(flat)
+        home_rows = self.world.homes() if (self.world is not None and hasattr(self.world, "homes")) else []
+        here_home = self.world.home_at(flat) if home_rows else ""
+        food_n = 0
+        item_n = 0
+        for item in shelf.values():
+            if is_ended(item):
+                continue
+            if home_rows:
+                where = self.where_of(item, flat) or "带在身上"
+                if where not in ("带在身上", here_home):
+                    continue
+            if cat_of(item) == CAT_ITEM:
+                item_n += 1
+            else:
+                food_n += 1
+        return food_n, item_n
 
     def freshness(self, item: dict, now: datetime.datetime) -> dict:
         return self.profile(item, now)["fresh"]

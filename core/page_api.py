@@ -469,11 +469,43 @@ class ContextPageApi:
         self._pulse_cache = {}
         self._token_cache = {}
         self._pool_cache: tuple[Any, dict] | None = None
+        self._pool_lock = asyncio.Lock()
         self._things_cache: tuple[Any, dict] | None = None
         self._things_lock = asyncio.Lock()
+        self._world_cache: OrderedDict[str, tuple[Any, dict]] = OrderedDict()
+        self._heat_cache: tuple[Any, dict] | None = None
+        self._heat_lock = asyncio.Lock()
+        self._side_cache: tuple[Any, dict] | None = None
+        self._money_cache: tuple[Any, dict] | None = None
+        self._req_cache: OrderedDict[str, dict] = OrderedDict()
+        self._req_tools_cache: OrderedDict[str, list] = OrderedDict()
         self._sched_job: dict[str, Any] | None = None
         self._runs: dict[str, asyncio.Task] = {}
         self._live_patches = PatchSet()
+
+    def _ensure_lock(self, attr: str) -> asyncio.Lock:
+        lock = getattr(self, attr, None)
+        if lock is None:
+            lock = asyncio.Lock()
+            setattr(self, attr, lock)
+        return lock
+
+    def _invalidate_view_caches(self, *names: str) -> None:
+        for name in names:
+            if name == "world":
+                wc = getattr(self, "_world_cache", None)
+                if isinstance(wc, dict):
+                    wc.clear()
+            elif name == "things":
+                self._things_cache = None
+            elif name == "heat":
+                self._heat_cache = None
+            elif name == "side":
+                self._side_cache = None
+            elif name == "money":
+                self._money_cache = None
+            elif name == "pools":
+                self._pool_cache = None
 
     # ------------------------------------------------------------------ 基础
     @staticmethod
@@ -608,6 +640,36 @@ class ContextPageApi:
             if not date_text:
                 date_text = life._today()
             date_text = _validate_iso_date(date_text)
+            now = life._now().replace(tzinfo=None)
+            running = sorted(what for what, task in self._runs.items() if not task.done())
+            store = getattr(life, "things", None)
+            companion = getattr(life, "companionship", None)
+            world_rev = world.revision() if hasattr(world, "revision") else 0
+            comp_path = getattr(companion, "path", None) if companion is not None else None
+            wkey = (
+                date_text,
+                life._today(),
+                now.strftime("%Y-%m-%d %H:%M"),
+                world_rev,
+                _mtime_ns(world.root / "world_state.json") if hasattr(world, "root") else 0,
+                _mtime_ns(store.path) if (store is not None and hasattr(store, "path")) else 0,
+                _mtime_ns(life.data_dir / "daily_seeds.json"),
+                _mtime_ns(life.data_dir / "step_notes.json"),
+                _mtime_ns(life.data_dir / "step_thoughts.json"),
+                _mtime_ns(Path(comp_path)) if comp_path else 0,
+                tuple(running),
+            )
+            wcache = getattr(self, "_world_cache", None)
+            if not isinstance(wcache, OrderedDict):
+                wcache = OrderedDict()
+                self._world_cache = wcache
+            hit = wcache.get(date_text)
+            if hit is not None and hit[0] == wkey:
+                wcache.move_to_end(date_text)
+                payload = dict(hit[1])
+                payload["now"] = now.strftime("%Y-%m-%d %H:%M:%S")
+                return _ok(payload)
+
             base = datetime.date.fromisoformat(date_text)
             days = []
             for offset in (0,):
@@ -640,7 +702,6 @@ class ContextPageApi:
             dates = sorted(
                 (p.stem for p in world.dir.glob("*.json")), reverse=True
             ) if world.dir.exists() else []
-            now = life._now().replace(tzinfo=None)
             try:
                 next_step = life.life_step.next_due(now)
             except Exception:
@@ -652,7 +713,6 @@ class ContextPageApi:
                     current[bot] = str(cur.get("id") or "")
             # 段里标的吃的（补写写的 things）：编号 → 名字，网页上显示成「用掉一部分 w3 嫩豆腐」
             thing_names = {}
-            store = getattr(life, "things", None)
             if store is not None:
                 try:
                     # 此刻现算的（存下来的 + 世界线里做完的段标的）、另发编号认成已有那件的、往后的段要做出来的
@@ -678,7 +738,7 @@ class ContextPageApi:
                         key = str(step.get("id") or step.get("new") or "")
                         if key and step.get("name") and not thing_names.get(key):
                             thing_names[key] = str(step.get("name"))
-            return _ok({
+            result = {
                 "date": date_text,
                 "today": life._today(),
                 "now": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -701,8 +761,8 @@ class ContextPageApi:
                     {"key": bot, "label": self._world_label(life, bot)} for bot in bots
                 ],
                 "companionship": (
-                    life.companionship.safe("panel_view", life._now(), bots=bots, default=None)
-                    if getattr(life, "companionship", None) is not None
+                    companion.safe("panel_view", life._now(), bots=bots, default=None)
+                    if companion is not None
                     else None
                 ) or {"scene": "", "notes": [], "decisions": [], "notices": []},
                 "master_mood": self._master_mood_summary(life, life._now()),
@@ -714,9 +774,14 @@ class ContextPageApi:
                     "last_review": world.last_review(),
                     "cursors": cursors,
                     "errors": world.errors(),
-                    "running": [what for what, task in self._runs.items() if not task.done()],
+                    "running": running,
                 },
-            })
+            }
+            wcache[date_text] = (wkey, result)
+            wcache.move_to_end(date_text)
+            while len(wcache) > 8:
+                wcache.popitem(last=False)
+            return _ok(result)
         except Exception as exc:
             logger.error("[super_enhance/ctx] 读取世界线失败", exc_info=True)
             return _err(exc)
@@ -940,6 +1005,8 @@ class ContextPageApi:
                         ok = comp.update_notice(who, body.get("ts"), str(body.get("text") or ""))
                     if ok:
                         world.note_manual()
+            if ok:
+                self._invalidate_view_caches("world", "things", "heat", "side")
             return _ok({"ok": bool(ok)})
         except Exception as exc:
             logger.error("[super_enhance/ctx] 世界线编辑失败", exc_info=True)
@@ -1449,6 +1516,7 @@ class ContextPageApi:
                 why = "不支持的操作：%s" % action
             if why:
                 return _ok({"ok": False, "why": why, "id": tid})
+            self._invalidate_view_caches("things", "world", "heat", "side")
             logger.info("[super_enhance/ctx] 家里的吃的（网页）%s %s", action, tid)
             return _ok({"ok": True, "id": tid})
         except Exception as exc:
@@ -1503,32 +1571,21 @@ class ContextPageApi:
                 life.life_step.home,
             )
             cached = getattr(self, "_pool_cache", None)
-            if cached is None or cached[0] != key:
-                pools = life.pool_store.load()
-                history = life.seed_log.load() or {}
-                seed_today = history.get(today) if isinstance(history.get(today), dict) else {}
-                tone_today = str(seed_today.get("tone") or "")
-                weather_fn = life.life_step._weather_text_of()
-                home_name = life.life_step.home
-                ctx = await asyncio.to_thread(
-                    variety.build_live_context,
-                    start=now_flat,
-                    end=now_flat + datetime.timedelta(hours=3),
-                    home=home_name,
-                    weather_of=weather_fn,
-                    tone=tone_today,
-                    world=life.world,
-                    store=getattr(life, "things", None),
-                    companion=companion,
-                    money=money,
-                    labels=labels,
-                )
-                if now_flat.hour < 18:
-                    night_start = now_flat.replace(hour=20, minute=0)
-                    night_ctx = await asyncio.to_thread(
+            if cached is not None and cached[0] == key:
+                return _ok(cached[1])
+            async with self._ensure_lock("_pool_lock"):
+                cached = getattr(self, "_pool_cache", None)
+                if cached is None or cached[0] != key:
+                    pools = life.pool_store.load()
+                    history = life.seed_log.load() or {}
+                    seed_today = history.get(today) if isinstance(history.get(today), dict) else {}
+                    tone_today = str(seed_today.get("tone") or "")
+                    weather_fn = life.life_step._weather_text_of()
+                    home_name = life.life_step.home
+                    ctx = await asyncio.to_thread(
                         variety.build_live_context,
-                        start=night_start,
-                        end=night_start + datetime.timedelta(hours=3),
+                        start=now_flat,
+                        end=now_flat + datetime.timedelta(hours=3),
                         home=home_name,
                         weather_of=weather_fn,
                         tone=tone_today,
@@ -1538,40 +1595,55 @@ class ContextPageApi:
                         money=money,
                         labels=labels,
                     )
-                else:
-                    night_ctx = ctx
-                outlook = await asyncio.to_thread(
-                    variety.pool_outlook,
-                    pools,
-                    history,
-                    today,
-                    labels,
-                    _POOL_SIMS,
-                    home_name,
-                    ctx,
-                    life.world,
-                    night_ctx,
-                )
-                groups = variety.group_map(pools)
-                data = {
-                    "today": today,
-                    "next": outlook["date"],
-                    "sims": outlook["sims"],
-                    "custom": life.pool_store.custom(),
-                    "people": list(variety.TWIST_PEOPLE),
-                    "bots": bots,
-                    "kinds": [
-                        {"kind": k, "label": variety.POOL_LABELS[k], "pick": variety.POOL_PICKS[k]}
-                        for k in variety.POOL_KINDS
-                    ],
-                    "wx_labels": dict(variety.WX_LABELS),
-                    "link_labels": dict(variety.LINK_LABELS),
-                    "pools": pools,
-                    "view": outlook["bots"],
-                    "groups": sorted({g for g in groups.values() if g}),
-                    "cool_max": variety.COOL_MAX,
-                }
-                self._pool_cache = (key, data)
+                    if now_flat.hour < 18:
+                        night_start = now_flat.replace(hour=20, minute=0)
+                        night_ctx = await asyncio.to_thread(
+                            variety.build_live_context,
+                            start=night_start,
+                            end=night_start + datetime.timedelta(hours=3),
+                            home=home_name,
+                            weather_of=weather_fn,
+                            tone=tone_today,
+                            world=life.world,
+                            store=getattr(life, "things", None),
+                            companion=companion,
+                            money=money,
+                            labels=labels,
+                        )
+                    else:
+                        night_ctx = ctx
+                    outlook = await asyncio.to_thread(
+                        variety.pool_outlook,
+                        pools,
+                        history,
+                        today,
+                        labels,
+                        _POOL_SIMS,
+                        home_name,
+                        ctx,
+                        life.world,
+                        night_ctx,
+                    )
+                    groups = variety.group_map(pools)
+                    data = {
+                        "today": today,
+                        "next": outlook["date"],
+                        "sims": outlook["sims"],
+                        "custom": life.pool_store.custom(),
+                        "people": list(variety.TWIST_PEOPLE),
+                        "bots": bots,
+                        "kinds": [
+                            {"kind": k, "label": variety.POOL_LABELS[k], "pick": variety.POOL_PICKS[k]}
+                            for k in variety.POOL_KINDS
+                        ],
+                        "wx_labels": dict(variety.WX_LABELS),
+                        "link_labels": dict(variety.LINK_LABELS),
+                        "pools": pools,
+                        "view": outlook["bots"],
+                        "groups": sorted({g for g in groups.values() if g}),
+                        "cool_max": variety.COOL_MAX,
+                    }
+                    self._pool_cache = (key, data)
             cached = getattr(self, "_pool_cache", None)
             return _ok(cached[1] if cached is not None else {})
         except Exception as exc:
@@ -1690,6 +1762,7 @@ class ContextPageApi:
             else:
                 raise ValueError("不支持的操作：%s" % action)
             store.save(pools)
+            self._invalidate_view_caches("pools", "side")
             logger.info("[super_enhance/ctx] 插曲与消遣池（%s）%s：%s", variety.POOL_LABELS[kind], note, item["text"])
             return _ok({"text": item["text"], "item": item})
         except ValueError as exc:
@@ -1831,7 +1904,7 @@ class ContextPageApi:
         return "|".join(parts)
 
     async def boot(self):
-        """首屏一次取回会话、机器人和第一页历史（严禁修改模块全局 request）。"""
+        """首屏一次取回会话、机器人、第一页历史和轻量侧栏小字（严禁修改模块全局 request）。"""
         try:
             conv_resp = await self.list_conversations()
             if conv_resp.get("status") != "ok":
@@ -1846,76 +1919,117 @@ class ContextPageApi:
             life = self.plugin.life
             bots = [{"id": b, "label": life.bots.label_for(b)} for b in life.enabled_bots()]
             master_mood = self._master_mood_summary(life, life._now())
+            side_data = None
+            try:
+                side_resp = await self.side_view()
+                if side_resp.get("status") == "ok":
+                    side_data = side_resp.get("data")
+            except Exception:
+                side_data = None
             return _ok({
                 "conversations": conversations,
                 "conv_sig": conv_data.get("conv_sig", ""),
                 "history": history,
                 "bots": bots,
                 "master_mood": master_mood,
+                "side": side_data,
             })
         except Exception as exc:
             logger.error("[super_enhance/ctx] 首屏读取失败", exc_info=True)
             return _err(exc)
 
     async def side_view(self):
-        """侧栏那几项的小字：世界线、家里的吃的和东西（件数）、能力与约定、插曲与消遣（总条数），不打开那一页也显示。
-        首屏画完以后再取，不挡首屏；吃的那份走 things_view 自己的后台线程与单飞缓存，严禁修改模块全局 request。"""
+        """侧栏那几项的小字：世界线、家里的吃的和东西（极速轻量计数，绝不重算食物新鲜度模拟）、能力与约定、插曲与消遣（总条数）。"""
         life = getattr(self.plugin, "life", None)
         if life is None:
             return _err("动态生活状态未加载")
-        out: dict[str, Any] = {}
         try:
-            try:
-                out["world"] = {"mode": "live", "last_step": life.world.last_step()}
-            except Exception:
-                logger.warning("[super_enhance/ctx] 侧栏：世界线状态没取到", exc_info=True)
-            res = await self.things_view()
-            if res.get("status") == "ok":
-                data = res.get("data") or {}
-                # 侧栏只写件数：算此刻住的这一处 + 带在身上的（跟网页列表默认列的、她们眼下看得到的一样）；没分过两处就全算
-                home, homes = str(data.get("home") or ""), data.get("homes") or []
+            now = life._now()
+            now_flat = now.replace(tzinfo=None, second=0, microsecond=0)
+            store = getattr(life, "things", None)
+            money = getattr(life, "money", None)
+            companion = getattr(life, "companionship", None)
+            world_rev = life.world.revision() if hasattr(life.world, "revision") else 0
+            skey = (
+                now_flat.strftime("%Y-%m-%d %H:%M"),
+                world_rev,
+                _mtime_ns(store.path) if (store is not None and hasattr(store, "path")) else 0,
+                _mtime_ns(life.pool_store.path) if hasattr(life, "pool_store") else 0,
+                _mtime_ns(money.path) if (money is not None and hasattr(money, "path")) else 0,
+                _mtime_ns(life.data_dir / "abilities.json"),
+                _mtime_ns(life.data_dir / "promises.json"),
+                _mtime_ns(life.data_dir / "trainings.json"),
+                _mtime_ns(life.data_dir / "daily_seeds.json"),
+                _mtime_ns(Path(companion.path)) if (companion is not None and getattr(companion, "path", None)) else 0,
+            )
+            cached = getattr(self, "_side_cache", None)
+            if cached is not None and cached[0] == skey:
+                return _ok(cached[1])
 
-                def here(x: dict) -> bool:
-                    return not x.get("ended") and (not homes or str(x.get("where") or "") in ("带在身上", home))
-
-                out["food"] = {"n": sum(1 for x in data.get("items") or [] if here(x))}
-                out["items"] = {"n": sum(1 for x in data.get("objects") or [] if here(x))}
-            res = await self.get_ledger()
-            if res.get("status") == "ok":
-                data = res.get("data") or {}
-                today = str(data.get("today") or "")
-                out["ledger"] = {
-                    "abilities": sum(len(b.get("abilities") or []) for b in data.get("bots") or []),
-                    "promises": sum(1 for x in data.get("promises") or []
-                                    if x.get("status") == "open" and str(x.get("date") or "") >= today),
-                    "trainings": sum(1 for x in data.get("trainings") or [] if x.get("status") == "open"),
-                }
-
-            def _sync_tail() -> dict[str, Any]:
-                tail: dict[str, Any] = {}
-                pools = life.pool_store.load()
-                tail["pools"] = {"n": sum(len(pools.get(k) or []) for k in
-                                          ("twists", "night_twists", "together", "pastimes", "idles", "night_idles"))}
-                if getattr(life, "money", None) is not None:
-                    from .features.life_state.money import round_yuan
-                    msnap = life.money.snapshot(life._now(), life.world)
-                    tail["money"] = {
-                        "accounts": {k: round_yuan(v.get("balance")) for k, v in msnap["accounts"].items()},
-                        "open_debts": sum(1 for d in msnap["debts"] if d.get("status") == "open"),
+            def _build_side() -> dict[str, Any]:
+                out: dict[str, Any] = {}
+                try:
+                    out["world"] = {"mode": "live", "last_step": life.world.last_step()}
+                except Exception:
+                    logger.warning("[super_enhance/ctx] 侧栏：世界线状态没取到", exc_info=True)
+                if store is not None:
+                    try:
+                        if hasattr(store, "count_active"):
+                            fn, on = store.count_active(now_flat)
+                        else:
+                            shelf = store.view(now_flat)
+                            fn = sum(1 for x in shelf.values() if not x.get("ended"))
+                            on = 0
+                        out["food"] = {"n": fn}
+                        out["items"] = {"n": on}
+                    except Exception:
+                        logger.warning("[super_enhance/ctx] 侧栏：存货件数没取到", exc_info=True)
+                try:
+                    today = life._today()
+                    bots_list = list(life.enabled_bots() or [])
+                    out["ledger"] = {
+                        "abilities": sum(len(life.abilities.entries(b) or []) for b in bots_list),
+                        "promises": sum(
+                            1 for x in (life.promises.items() or [])
+                            if x.get("status") == "open" and str(x.get("date") or "") >= today
+                        ),
+                        "trainings": sum(
+                            1 for x in (life.trainings.items() or [])
+                            if x.get("status") == "open"
+                        ),
                     }
+                except Exception:
+                    logger.warning("[super_enhance/ctx] 侧栏：能力与约定计数没取到", exc_info=True)
+                try:
+                    pools = life.pool_store.load()
+                    out["pools"] = {"n": sum(len(pools.get(k) or []) for k in
+                                             ("twists", "night_twists", "together", "pastimes", "idles", "night_idles"))}
+                except Exception:
+                    logger.warning("[super_enhance/ctx] 侧栏：插曲条数没取到", exc_info=True)
+                if money is not None:
+                    try:
+                        from .features.life_state.money import round_yuan
+                        msnap = money.snapshot(now, life.world)
+                        out["money"] = {
+                            "accounts": {k: round_yuan(v.get("balance")) for k, v in msnap["accounts"].items()},
+                            "open_debts": sum(1 for d in msnap["debts"] if d.get("status") == "open"),
+                        }
+                    except Exception:
+                        logger.warning("[super_enhance/ctx] 侧栏：钱匣状态没取到", exc_info=True)
                 try:
                     from .features.life_state.heat import heat_side_summary
-                    tail["heat"] = heat_side_summary(life, life._now())
+                    out["heat"] = heat_side_summary(life, now)
                 except Exception:
                     logger.warning("[super_enhance/ctx] 侧栏：家里热源状态没取到", exc_info=True)
                 try:
-                    tail["master_mood"] = self._master_mood_summary(life, life._now())
+                    out["master_mood"] = self._master_mood_summary(life, now)
                 except Exception:
                     logger.warning("[super_enhance/ctx] 侧栏：主人情绪状态没取到", exc_info=True)
-                return tail
+                return out
 
-            out.update(await asyncio.to_thread(_sync_tail))
-            return _ok(out)
+            data = await asyncio.to_thread(_build_side)
+            self._side_cache = (skey, data)
+            return _ok(data)
         except Exception as exc:
             logger.error("[super_enhance/ctx] 侧栏读取失败", exc_info=True)
             return _err(exc)
@@ -2759,6 +2873,20 @@ class ContextPageApi:
                 if not items:
                     return _ok({"id": "", "tools": [], "disabled": False})
                 rid = str((items[0] or {}).get("id") or "")
+            tcache = getattr(self, "_req_tools_cache", None)
+            if not isinstance(tcache, OrderedDict):
+                tcache = OrderedDict()
+                self._req_tools_cache = tcache
+            if rid in tcache:
+                tcache.move_to_end(rid)
+                return _ok({"id": rid, "tools": tcache[rid], "disabled": False})
+            rcache = getattr(self, "_req_cache", None)
+            if isinstance(rcache, OrderedDict) and rid in rcache:
+                tools = rcache[rid].get("tools")
+                tools_list = tools if isinstance(tools, list) else []
+                tcache[rid] = tools_list
+                tcache.move_to_end(rid)
+                return _ok({"id": rid, "tools": tools_list, "disabled": False})
             data = await asyncio.to_thread(store.load, rid)
         except Exception as exc:
             logger.error("[super_enhance/ctx] 读取工具列表失败", exc_info=True)
@@ -2766,7 +2894,12 @@ class ContextPageApi:
         if data is None:
             return _ok({"id": rid, "tools": [], "disabled": False})
         tools = data.get("tools") if isinstance(data, dict) else []
-        return _ok({"id": rid, "tools": tools if isinstance(tools, list) else [], "disabled": False})
+        tools_list = tools if isinstance(tools, list) else []
+        tcache[rid] = tools_list
+        tcache.move_to_end(rid)
+        while len(tcache) > 32:
+            tcache.popitem(last=False)
+        return _ok({"id": rid, "tools": tools_list, "disabled": False})
 
     async def get_request(self):
         args = request.args if request is not None else {}
@@ -2776,6 +2909,13 @@ class ContextPageApi:
         store = self._snapshot_store()
         if store is None:
             return _err("真实请求快照未启用")
+        rcache = getattr(self, "_req_cache", None)
+        if not isinstance(rcache, OrderedDict):
+            rcache = OrderedDict()
+            self._req_cache = rcache
+        if rid in rcache:
+            rcache.move_to_end(rid)
+            return _ok(rcache[rid])
         try:
             data = await asyncio.to_thread(store.load, rid)
         except Exception as exc:
@@ -2785,6 +2925,10 @@ class ContextPageApi:
             return _err("快照不存在或已被清理（只保留最近 200 份）")
         out = dict(data)
         out.pop("contexts", None)
+        rcache[rid] = out
+        rcache.move_to_end(rid)
+        while len(rcache) > 32:
+            rcache.popitem(last=False)
         return _ok(out)
 
     # ------------------------------------------------------------ 能力与约定
@@ -2893,6 +3037,7 @@ class ContextPageApi:
                 raise ValueError("kind 只能是 ability / promise / training")
         except Exception as exc:
             return _err(exc)
+        self._invalidate_view_caches("side")
         logger.info(
             "[super_enhance/ctx] web 编辑%s：%s",
             {"ability": "能力清单", "promise": "约定", "training": "在练的事"}.get(kind, kind),
@@ -2984,6 +3129,19 @@ class ContextPageApi:
         try:
             from .features.life_state.money import ACCOUNT_ORDER, KIND_LABELS, fmt_yuan
             now = life._now()
+            today = life._today()
+            world_rev = life.world.revision() if hasattr(life.world, "revision") else 0
+            mpath = getattr(life.money, "path", None)
+            mkey = (
+                today,
+                now.strftime("%Y-%m-%d %H:%M"),
+                world_rev,
+                _mtime_ns(Path(mpath)) if mpath else 0,
+                str(life.cfg.get("world_home") or ""),
+            )
+            cached = getattr(self, "_money_cache", None)
+            if cached is not None and cached[0] == mkey:
+                return _ok(cached[1])
             # archive_settled 内部持 MoneyBook._lock 且仅当确有归档变更时才落盘并由 jsonio.save 触发 live 通知，绝不无锁覆写 _data
             life.money.archive_settled(now, life.world)
             snap = life.money.snapshot(now, life.world)
@@ -3013,15 +3171,24 @@ class ContextPageApi:
                 if r.get("to_after") is not None:
                     item["to_after_text"] = fmt_yuan(r.get("to_after"))
                 records.append(item)
-            return _ok({
-                "today": life._today(),
+            data = {
+                "today": today,
                 "home": str(life.cfg.get("world_home") or ""),
                 "total_cash": snap["total_cash"],
                 "home_and_girls_cash": snap["home_and_girls_cash"],
                 "accounts": account_rows,
                 "debts": snap["debts"],
                 "records": records,
-            })
+            }
+            mkey2 = (
+                today,
+                now.strftime("%Y-%m-%d %H:%M"),
+                world_rev,
+                _mtime_ns(Path(mpath)) if mpath else 0,
+                str(life.cfg.get("world_home") or ""),
+            )
+            self._money_cache = (mkey2, data)
+            return _ok(data)
         except Exception as exc:
             logger.error("[super_enhance/ctx] 读取钱匣与账本失败", exc_info=True)
             return _err(exc)
@@ -3120,6 +3287,7 @@ class ContextPageApi:
                 raise ValueError("不支持的操作：%s" % action)
         except Exception as exc:
             return _err(exc)
+        self._invalidate_view_caches("money", "side")
         logger.info("[super_enhance/ctx] web 编辑钱匣账本：%s", action)
         return _ok(res)
 
@@ -3130,8 +3298,31 @@ class ContextPageApi:
             return _err("动态生活状态未加载")
         try:
             from .features.life_state.heat import heat_snapshot
-            data = await asyncio.to_thread(heat_snapshot, life, life._now())
-            return _ok(data)
+            now = life._now()
+            store = getattr(life, "things", None)
+
+            def _hkey() -> tuple:
+                world_rev = life.world.revision() if hasattr(life.world, "revision") else 0
+                return (
+                    now.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M"),
+                    world_rev,
+                    _mtime_ns(store.path) if (store is not None and hasattr(store, "path")) else 0,
+                    _mtime_ns(life.data_dir / "daily_seeds.json"),
+                    str(life.cfg.get("world_home") or ""),
+                )
+
+            hkey = _hkey()
+            cached = getattr(self, "_heat_cache", None)
+            if cached is not None and cached[0] == hkey:
+                return _ok(cached[1])
+            async with self._ensure_lock("_heat_lock"):
+                hkey = _hkey()
+                cached = getattr(self, "_heat_cache", None)
+                if cached is not None and cached[0] == hkey:
+                    return _ok(cached[1])
+                data = await asyncio.to_thread(heat_snapshot, life, now)
+                self._heat_cache = (hkey, data)
+                return _ok(data)
         except Exception as exc:
             logger.error("[super_enhance/ctx] 读取家里热源分布失败", exc_info=True)
             return _err(exc)
@@ -3148,7 +3339,7 @@ class ContextPageApi:
             from .features.life_state.heat import heat_action as run_heat_action, heat_snapshot
             now = life._now()
             res = await asyncio.to_thread(run_heat_action, life, payload, now)
-            self._things_cache = None
+            self._invalidate_view_caches("things", "heat", "side", "world")
             if isinstance(res, dict):
                 res["snapshot"] = await asyncio.to_thread(heat_snapshot, life, now)
             return _ok(res)
@@ -3387,6 +3578,7 @@ class ContextPageApi:
                     except Exception:
                         logger.warning("[super_enhance/ctx] 手调主人情绪触发重排回调失败", exc_info=True)
 
+            self._invalidate_view_caches("world", "side", "pools")
             live.notify("world")
             live.notify("master_mood")
             summary = self._master_mood_summary(life, now)

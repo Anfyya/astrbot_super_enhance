@@ -3034,6 +3034,7 @@ def draw_window(
     home: str = "",
     night: bool | None = None,
     allow_foil: bool = True,
+    _precomputed: dict | None = None,
 ) -> dict:
     """每次补写当下窗口 [start, end] 时即时现抽：结合实时天气、库存、补给船、双人避让、真实世界线冷却与受阻转折。"""
     from .world import real_stop as _real_stop
@@ -3041,16 +3042,26 @@ def draw_window(
     rng = rng or random.Random()
     history = history or {}
     labels = labels or {}
-    pools = normalize_pools(pools) if pools is not None else default_pools()
-    groups = group_map(pools)
-    buckets = bucket_map(pools)
+    pre = _precomputed if isinstance(_precomputed, dict) else None
+    if pre is not None:
+        pools = pre["pools"]
+        groups = pre["groups"]
+        buckets = pre["buckets"]
+    else:
+        pools = normalize_pools(pools) if pools is not None else default_pools()
+        groups = group_map(pools)
+        buckets = bucket_map(pools)
     base_seed = dict(seed) if isinstance(seed, dict) else {}
     flat_start = start.replace(tzinfo=None)
     if night is None:
         night = flat_start.hour >= 18 or flat_start.hour < 6
 
-    seen = {bot: last_drawn(history, date_text, bot, groups, world=world) for bot in labels}
-    ago_today = {bot: drawn_days(history, date_text, bot, groups, world=world) for bot in labels}
+    if pre is not None:
+        seen = {bot: dict(d) for bot, d in pre["seen"].items()}
+        ago_today = pre["ago_today"]
+    else:
+        seen = {bot: last_drawn(history, date_text, bot, groups, world=world) for bot in labels}
+        ago_today = {bot: drawn_days(history, date_text, bot, groups, world=world) for bot in labels}
 
     foiled_today = [x for x in (base_seed.get("foiled") or []) if isinstance(x, dict)]
     foiled_groups_today: set[str] = {
@@ -3061,20 +3072,34 @@ def draw_window(
     foil_window_enabled = bool(allow_foil and len(foiled_today) < MAX_FOILED_PER_DAY and rng.random() < FOIL_WINDOW_CHANCE)
 
     # 检查今天是否已经发生过两人一起的插曲或意外
-    had_together_today = False
-    had_accident_today = False
-    if world is not None:
-        for e in world.entries(date_text):
-            if _real_stop(e):
-                continue
-            orig = e.get("origin")
-            if isinstance(orig, dict):
-                if orig.get("kind") == "together":
-                    had_together_today = True
-                elif orig.get("kind") == "accident":
-                    had_accident_today = True
-    if base_seed.get("together"):
-        had_together_today = True
+    if pre is not None:
+        had_together_today = bool(pre["had_together_today"])
+        had_accident_today = bool(pre["had_accident_today"])
+    else:
+        had_together_today = False
+        had_accident_today = False
+        if world is not None:
+            for e in world.entries(date_text):
+                if _real_stop(e):
+                    continue
+                orig = e.get("origin")
+                if isinstance(orig, dict):
+                    if orig.get("kind") == "together":
+                        had_together_today = True
+                    elif orig.get("kind") == "accident":
+                        had_accident_today = True
+        if base_seed.get("together"):
+            had_together_today = True
+
+    pre_rows = pre.get("rows_cache") if pre is not None else None
+
+    def _rows(cache_key, pool_items, who_name: str, use_work: bool):
+        if pre_rows is not None and cache_key in pre_rows:
+            return pre_rows[cache_key]
+        res = rows_for(pool_items, who_name, home, work=use_work, ctx=ctx)
+        if pre_rows is not None:
+            pre_rows[cache_key] = res
+        return res
 
     together: list[str] = []
     all_mvs = _mood_views_for_eval("", ctx)
@@ -3085,7 +3110,7 @@ def draw_window(
             for bot in labels:
                 for k, d in seen[bot].items():
                     both[k] = min(d, both.get(k, d))
-            cand_tog = rows_for(pools["together"], "", home, work=True, ctx=ctx)
+            cand_tog = _rows(("together_day", id(ctx)), pools["together"], "", True)
             together = _pick_cooled(
                 cand_tog, both, TOGETHER_PICK, rng, groups,
                 offered=(offered or {}).get("together"), buckets=buckets,
@@ -3101,8 +3126,10 @@ def draw_window(
                 for bot in labels:
                     for k, d in seen[bot].items():
                         both[k] = min(d, both.get(k, d))
-                indoor_tog_pool = [r for r in pools["together"] if isinstance(r, dict) and not r.get("outdoor")]
-                cand_tog = rows_for(indoor_tog_pool, "", home, work=True, ctx=ctx)
+                indoor_tog_pool = pre["indoor_tog_pool"] if pre is not None else [
+                    r for r in pools["together"] if isinstance(r, dict) and not r.get("outdoor")
+                ]
+                cand_tog = _rows(("together_night", id(ctx)), indoor_tog_pool, "", True)
                 together = _pick_cooled(
                     cand_tog, both, TOGETHER_PICK, rng, groups,
                     offered=(offered or {}).get("together"), buckets=buckets,
@@ -3122,8 +3149,9 @@ def draw_window(
         shared_keys: set,
         table: dict | None = None,
         can_foil: bool = False,
+        cache_tag: str = "",
     ) -> list[str]:
-        avail = rows_for(pool_items, name, home, work=use_work, ctx=ctx)
+        avail = _rows((cache_tag, bot, name, use_work, id(ctx)), pool_items, name, use_work) if cache_tag else rows_for(pool_items, name, home, work=use_work, ctx=ctx)
         picked = _pick_cooled(
             avail, local_seen, count, rng, groups, table,
             offered=off_bot, exclude_keys=shared_keys, buckets=buckets,
@@ -3172,8 +3200,9 @@ def draw_window(
         ban_pastime_idle = any(bool(mv.get("block_playful_pool")) for mv in bot_mvs)
         if night:
             twists[bot] = []
+            has_mood_code = any(str(mv.get("code") or "").strip() for mv in bot_mvs)
             night_pool = pools["night_twists"]
-            if any(str(mv.get("code") or "").strip() for mv in bot_mvs):
+            if has_mood_code:
                 night_texts = {x.get("text") for x in night_pool if isinstance(x, dict)}
                 extra_mood_rows = [
                     x for x in (pools.get("twists") or [])
@@ -3182,7 +3211,8 @@ def draw_window(
                 if extra_mood_rows:
                     night_pool = list(night_pool) + extra_mood_rows
             night_twists[bot] = _draw_slot(
-                night_pool, bot, name, NIGHT_PICK, False, local_seen, off_bot, shared_window_keys, can_foil=True,
+                night_pool, bot, name, NIGHT_PICK, False, local_seen, off_bot, shared_window_keys,
+                can_foil=True, cache_tag=("night_twists_m" if has_mood_code else "night_twists"),
             )
             idles[bot] = []
             night_idle_pool = (
@@ -3190,7 +3220,7 @@ def draw_window(
                 if ban_pastime_idle else pools["night_idles"]
             )
             night_idles[bot] = _pick_cooled(
-                rows_for(night_idle_pool, name, home, work=True, ctx=ctx),
+                _rows(("night_idles_b" if ban_pastime_idle else "night_idles", bot, name, True, id(ctx)), night_idle_pool, name, True),
                 local_seen, NIGHT_IDLE_PICK, rng, groups, PASTIME_COOLDOWN,
                 offered=off_bot, exclude_keys=shared_window_keys, buckets=buckets,
             )
@@ -3198,7 +3228,8 @@ def draw_window(
                 night_idles[bot] = ["在船舱里安安静静坐着歇神，听船外风声"]
         else:
             twists[bot] = _draw_slot(
-                pools["twists"], bot, name, DAY_PICK, True, local_seen, off_bot, shared_window_keys, can_foil=True,
+                pools["twists"], bot, name, DAY_PICK, True, local_seen, off_bot, shared_window_keys,
+                can_foil=True, cache_tag="twists",
             )
             night_twists[bot] = []
             day_idle_pool = (
@@ -3206,7 +3237,7 @@ def draw_window(
                 if ban_pastime_idle else pools["idles"]
             )
             idles[bot] = _pick_cooled(
-                rows_for(day_idle_pool, name, home, work=True, ctx=ctx),
+                _rows(("idles_b" if ban_pastime_idle else "idles", bot, name, True, id(ctx)), day_idle_pool, name, True),
                 local_seen, IDLE_PICK, rng, groups, PASTIME_COOLDOWN,
                 offered=off_bot, exclude_keys=shared_window_keys, buckets=buckets,
             )
@@ -3215,7 +3246,7 @@ def draw_window(
             night_idles[bot] = []
         pastimes[bot] = [] if ban_pastime_idle else _draw_slot(
             pools["pastimes"], bot, name, PASTIME_PICK, False, local_seen, off_bot, shared_window_keys,
-            table=PASTIME_COOLDOWN, can_foil=False,
+            table=PASTIME_COOLDOWN, can_foil=False, cache_tag="pastimes",
         )
         # 同窗双人避让：前一人刚抽到的条目/同组，后一人同窗不再撞车
         for picked_list in (twists[bot], night_twists[bot], pastimes[bot], idles[bot], night_idles[bot]):
@@ -3228,24 +3259,40 @@ def draw_window(
         if existing_acc and _accident_allowed(existing_acc, home, ctx):
             accident = existing_acc
         elif rng.random() < WINDOW_ACCIDENT_CHANCE:
-            here_acc = [a for a in ACCIDENTS if _accident_allowed(a, home, ctx)]
-            used_acc = _used_history_values(history, date_text, "accident", ACCIDENT_LOOKBACK, world=world)
+            if pre is not None and "here_acc" in pre:
+                here_acc = pre["here_acc"]
+                used_acc = pre["used_acc"]
+            else:
+                here_acc = [a for a in ACCIDENTS if _accident_allowed(a, home, ctx)]
+                used_acc = _used_history_values(history, date_text, "accident", ACCIDENT_LOOKBACK, world=world)
+                if pre is not None:
+                    pre["here_acc"] = here_acc
+                    pre["used_acc"] = used_acc
             picked_acc = _pick(here_acc, used_acc, 1, rng)
             accident = picked_acc[0] if picked_acc else ""
 
-    all_when = when_map(pools)
+    all_when = pre["all_when"] if pre is not None else when_map(pools)
     picked_texts: set[str] = set()
     for items in (*twists.values(), *night_twists.values(), *pastimes.values(), *idles.values(), *night_idles.values(), together):
         picked_texts.update(items)
     wx_hints: dict[str, str] = {}
     if isinstance(ctx, dict) and ctx.get("win_hour_ctxs"):
-        for kind in POOL_KINDS:
-            for item in pools.get(kind) or []:
-                t = item.get("text") or ""
-                if t in picked_texts and t not in wx_hints:
+        if pre is not None and "item_by_text" in pre:
+            item_by_text = pre["item_by_text"]
+            for t in picked_texts:
+                item = item_by_text.get(t)
+                if item is not None:
                     hint = format_wx_window_hint(item, ctx)
                     if hint:
                         wx_hints[t] = hint
+        else:
+            for kind in POOL_KINDS:
+                for item in pools.get(kind) or []:
+                    t = item.get("text") or ""
+                    if t in picked_texts and t not in wx_hints:
+                        hint = format_wx_window_hint(item, ctx)
+                        if hint:
+                            wx_hints[t] = hint
     return {
         "weather": base_seed.get("weather") or "",
         "tone": base_seed.get("tone") or (ctx or {}).get("tone") or "",
@@ -3262,7 +3309,7 @@ def draw_window(
         "wx_hints": wx_hints,
         "when": {
             t: w for t, w in all_when.items()
-            if any(t in items for items in (*twists.values(), *night_twists.values(), together))
+            if t in picked_texts and any(t in items for items in (*twists.values(), *night_twists.values(), together))
         },
     }
 
@@ -3337,6 +3384,8 @@ def pool_outlook(
     """给网页看的实时权重与下一轮抽中概率：结合此刻真实天气、库存、补给船与真实世界线冷却。"""
     pools = normalize_pools(pools)
     groups = group_map(pools)
+    buckets = bucket_map(pools)
+    all_when = when_map(pools)
     day = datetime.date.fromisoformat(str(date_text))
     nxt = (day + datetime.timedelta(days=1)).isoformat()
     history = history or {}
@@ -3348,16 +3397,55 @@ def pool_outlook(
     counts = {bot: {kind: collections.Counter() for kind in POOL_KINDS} for bot in labels}
     rng = random.Random("pool_outlook:" + str(date_text) + ":" + now_dt.strftime("%H"))
     seed_today = history.get(str(date_text)) if isinstance(history.get(str(date_text)), dict) else {}
+
+    from .world import real_stop as _real_stop
+
+    seen = {bot: last_drawn(history, str(date_text), bot, groups, world=world) for bot in labels}
+    ago = {bot: drawn_days(history, str(date_text), bot, groups, world=world) for bot in labels}
+    had_together_today = bool(seed_today.get("together"))
+    had_accident_today = False
+    if world is not None:
+        for e in world.entries(str(date_text)):
+            if _real_stop(e):
+                continue
+            orig = e.get("origin")
+            if isinstance(orig, dict):
+                if orig.get("kind") == "together":
+                    had_together_today = True
+                elif orig.get("kind") == "accident":
+                    had_accident_today = True
+    item_by_text: dict[str, dict] = {}
+    for kind in POOL_KINDS:
+        for item in pools.get(kind) or []:
+            t = item.get("text") or ""
+            if t and t not in item_by_text:
+                item_by_text[t] = item
+    pre = {
+        "pools": pools,
+        "groups": groups,
+        "buckets": buckets,
+        "all_when": all_when,
+        "seen": seen,
+        "ago_today": ago,
+        "had_together_today": had_together_today,
+        "had_accident_today": had_accident_today,
+        "indoor_tog_pool": [r for r in pools["together"] if isinstance(r, dict) and not r.get("outdoor")],
+        "item_by_text": item_by_text,
+        "rows_cache": {},
+    }
+
+    day_start_dt = now_dt.replace(hour=12 if now_dt.hour >= 18 else now_dt.hour)
+    night_start_dt = now_dt.replace(hour=20)
     for _ in range(max(1, int(sims))):
         w_day = draw_window(
-            str(date_text), start=now_dt.replace(hour=12 if now_dt.hour >= 18 else now_dt.hour),
+            str(date_text), start=day_start_dt,
             labels=labels, pools=pools, seed=seed_today, history=history, world=world, ctx=day_ctx, rng=rng, home=home,
-            night=False, allow_foil=False,
+            night=False, allow_foil=False, _precomputed=pre,
         )
         w_night = draw_window(
-            str(date_text), start=now_dt.replace(hour=20),
+            str(date_text), start=night_start_dt,
             labels=labels, pools=pools, seed=seed_today, history=history, world=world, ctx=night_ctx, rng=rng, home=home,
-            night=True, allow_foil=False,
+            night=True, allow_foil=False, _precomputed=pre,
         )
         for bot in labels:
             counts[bot]["twists"].update(w_day["twists"].get(bot) or [])
@@ -3367,12 +3455,10 @@ def pool_outlook(
             counts[bot]["night_idles"].update(w_night["night_idles"].get(bot) or [])
             counts[bot]["together"].update(w_day["together"])
 
-    seen = {bot: last_drawn(history, str(date_text), bot, groups, world=world) for bot in labels}
     both: dict = {}
     for bot in labels:
         for key, days in seen[bot].items():
             both[key] = min(days, both.get(key, days))
-    ago = {bot: drawn_days(history, date_text, bot, groups, world=world) for bot in labels}
     own = {bot: drawn_days(history, date_text, bot, exact=True, world=world) for bot in labels}
     record = seed_today
     out = {}

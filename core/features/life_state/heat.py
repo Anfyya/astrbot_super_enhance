@@ -493,11 +493,21 @@ def _temp_curve(life, now: datetime.datetime, text_of, home: str) -> list[dict]:
         eval_mid_w = eval_mid_c = eval_far_w = eval_far_c = eval_kang = None
 
     points = []
+    day_hours_cache: dict[str, list[dict]] = {}
+    day_text_cache: dict[datetime.date, str] = {}
     cur = day_start
     while cur <= end_t:
-        hr = weather_mod.day_hours(cur.date().isoformat(), text_of(cur.date()), home)[cur.hour]
+        d_obj = cur.date()
+        d_txt = day_text_cache.get(d_obj)
+        if d_txt is None:
+            d_txt = day_text_cache[d_obj] = text_of(d_obj)
+        d_iso = d_obj.isoformat()
+        hrs = day_hours_cache.get(d_iso)
+        if hrs is None:
+            hrs = day_hours_cache[d_iso] = weather_mod.day_hours(d_iso, d_txt, home)
+        hr = hrs[cur.hour]
         out_t = float(hr.get("temp", 15.0))
-        w_txt = "%s::%s" % (home, text_of(cur.date())) if home else text_of(cur.date())
+        w_txt = "%s::%s" % (home, d_txt) if home else d_txt
         base_c = float(room_temp(cur, w_txt))
         if home == "海边小镇" and eval_near_wood is not None:
             d_nw, _ = eval_near_wood(cur)

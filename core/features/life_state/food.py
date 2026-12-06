@@ -268,12 +268,24 @@ HOT_TEMP = 65.0
 LUKEWARM_TEMP = 38.0
 
 
+_TRANSITION_RE = re.compile(r"昨天是「([^」]+)」，今天慢慢转成「([^」]+)」")
+_EXPOSURE_FN = None
+
+
+def _get_exposure_of():
+    global _EXPOSURE_FN
+    if _EXPOSURE_FN is None:
+        from .weathering import exposure_of as _fn
+        _EXPOSURE_FN = _fn
+    return _EXPOSURE_FN
+
+
 def weather_kind(text) -> str:
     """天气原文 → 当天实际的天气：「昨天是「X」，今天慢慢转成「Y」」取 Y，「和昨天差不多（昨天是「X」）」取 X。"""
     return _weather_kind(str(text or ""))
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=1024)
 def _weather_kind(text: str) -> str:
     text = split_home(text)[1]
     # 存货模拟按钟点给的天气：「当天原文|这个钟头的一句」（weather.hourly_text），认这个钟头的
@@ -294,20 +306,35 @@ def _shift_for_kind(kind: str) -> tuple:
     return DEFAULT_SHIFT
 
 
-def weather_shift(text) -> tuple:
+@functools.lru_cache(maxsize=1024)
+def _weather_shift_str(text: str) -> tuple:
     # 冷热按当天那句天气算（「晴热」「大风降温」），钟头那句不管冷热
-    kind = weather_kind(str(text or "").split("|", 1)[0])
+    kind = _weather_kind(text.split("|", 1)[0])
     return _shift_for_kind(kind)
+
+
+def weather_shift(text) -> tuple:
+    return _weather_shift_str(str(text or ""))
+
+
+@functools.lru_cache(maxsize=512)
+def _transition_pair(raw: str) -> tuple | None:
+    m = _TRANSITION_RE.search(raw)
+    if not m:
+        return None
+    s0, a0 = _shift_for_kind(m.group(1))
+    s1, a1 = _shift_for_kind(m.group(2))
+    return (s0, a0, s1, a1)
 
 
 def weather_shift_at(moment: datetime.datetime, text) -> tuple:
     """按时刻平滑过渡跨日转天气的温度偏移：00:00 承接昨天，00:00~12:00 按余弦曲线平滑转到今天。"""
-    raw = split_home(str(text or ""))[1].split("|", 1)[0]
-    m = re.search(r"昨天是「([^」]+)」，今天慢慢转成「([^」]+)」", raw)
-    if not m:
-        return weather_shift(text)
-    s0, a0 = _shift_for_kind(m.group(1))
-    s1, a1 = _shift_for_kind(m.group(2))
+    s = str(text or "")
+    raw = split_home(s)[1].split("|", 1)[0]
+    pair = _transition_pair(raw)
+    if pair is None:
+        return _weather_shift_str(s)
+    s0, a0, s1, a1 = pair
     if s0 == s1 and a0 == a1:
         return s1, a1
     h = moment.hour + moment.minute / 60.0
@@ -320,15 +347,25 @@ def weather_shift_at(moment: datetime.datetime, text) -> tuple:
     return s0 + (s1 - s0) * frac, a0 + (a1 - a0) * frac
 
 
+@functools.lru_cache(maxsize=1024)
+def _wet_weather_str(text: str) -> bool:
+    kind = _weather_kind(text)
+    return "雨" in kind or "雪" in kind
+
+
 def wet_weather(text) -> bool:
-    kind = weather_kind(text)
-    return any(w in kind for w in ("雨", "雪"))
+    return _wet_weather_str(str(text or ""))
+
+
+@functools.lru_cache(maxsize=1024)
+def _sunny_str(text: str) -> bool:
+    kind = _weather_kind(text)
+    return not ("雨" in kind or "雪" in kind or "阴" in kind or "雾" in kind)
 
 
 def sunny(text) -> bool:
     """有太阳：没下雨下雪、不是阴天起雾。"""
-    kind = weather_kind(text)
-    return not any(w in kind for w in ("雨", "雪", "阴", "雾"))
+    return _sunny_str(str(text or ""))
 
 
 def month_temp(moment: datetime.datetime, table: tuple | None = None) -> float:
@@ -407,12 +444,12 @@ def outdoor_temp(moment: datetime.datetime, weather_text) -> float:
 
 
 # 模拟往后推的那段从「此刻」起每半小时一片，所有吃的走的是同一套时刻：同一时刻、同一天气的气温记住（纯函数）
-@functools.lru_cache(maxsize=8192)
+@functools.lru_cache(maxsize=32768)
 def _room_temp(moment: datetime.datetime, weather_text: str) -> float:
     return _compute_room_temp(moment, weather_text)
 
 
-@functools.lru_cache(maxsize=8192)
+@functools.lru_cache(maxsize=32768)
 def _outdoor_temp(moment: datetime.datetime, weather_text: str) -> float:
     return _compute_outdoor_temp(moment, weather_text)
 
@@ -1393,27 +1430,37 @@ class Sim:
             rate *= 1.3
         return rate
 
+    def _exposure(self) -> str:
+        key = (self.place, self.spot, self.cover)
+        cached = getattr(self, "_exp_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        val = _get_exposure_of()(self.place, self.spot, self.cover, food=True)
+        self._exp_cache = (key, val)
+        return val
+
     def rain_ruins(self, weather) -> bool:
         """露天没盖着，这个钟头下着小雨以上（1 毫米/小时以上）。"""
         if not isinstance(weather, str) or self.cover in ("收着放", "泡在水里", "活养着"):
             return False
-        kind = weather_kind(weather)
-        if not any(w in kind for w in ("小雨", "中雨", "大雨", "暴雨")):
+        if self._exposure() != "open":
             return False
-        from .weathering import exposure_of
-        return exposure_of(self.place, self.spot, self.cover, food=True) == "open"
+        kind = _weather_kind(weather)
+        return "小雨" in kind or "中雨" in kind or "大雨" in kind or "暴雨" in kind
 
     def weather_factor(self, moment: datetime.datetime, weather) -> float:
         """天气让它坏得更快：露天没盖着淋了雨（熟菜淋了雨就不能吃了）；海边敞放的干货炒货点心返潮（密封或收着放免除）。"""
         factor = 1.0
-        if isinstance(weather, str) and wet_weather(weather) and self.cover not in ("收着放", "泡在水里", "活养着"):
-            from .weathering import exposure_of
-            where = exposure_of(self.place, self.spot, self.cover, food=True)
-            if where in ("open", "semi"):
-                factor *= (6.0 if self.kind in COOKED else 2.0) * (1.0 if where == "open" else 0.5)
-        if (isinstance(weather, str) and split_home(weather)[0] in HUMID_HOMES and self.kind in HUMID_KINDS
-                and self.spot not in ("冰箱", "冻着") and not self._is_sealed_container()):
-            factor *= HUMID_SUMMER if moment.month in (6, 7, 8, 9) else HUMID_FACTOR
+        if isinstance(weather, str):
+            if self.cover not in ("收着放", "泡在水里", "活养着") and _wet_weather_str(weather):
+                where = self._exposure()
+                if where == "open":
+                    factor *= 6.0 if self.kind in COOKED else 2.0
+                elif where == "semi":
+                    factor *= 3.0 if self.kind in COOKED else 1.0
+            if (self.kind in HUMID_KINDS and self.spot not in ("冰箱", "冻着")
+                    and split_home(weather)[0] in HUMID_HOMES and not self._is_sealed_container()):
+                factor *= HUMID_SUMMER if moment.month in (6, 7, 8, 9) else HUMID_FACTOR
         return factor
 
     def run(self, until: datetime.datetime, quality_until: datetime.datetime | None = None, stop_bad: bool = False) -> None:
@@ -1917,6 +1964,41 @@ def simulate(item: dict, life, now=None, weather_of=None, index: SpaceIndex | No
         return out
     hurry = 0.8
     sim.quality = False
+    # 数学精确剪枝（0 误差）：非加工进行中、非活养着、非露天淋雨风险时，
+    # 1) 冰箱/冻着恒温环境按严格线性闭式解 O(1) 推算 hurry_at 与 bad_at；
+    # 2) 极耐放食材（如盐/干货/调料/罐头等）按物理最高温 40℃ × 最大湿度因子计算未来 lookahead_days 的绝对上界，
+    #    若连 0.8（快不行了）都不可能触及，则 hurry_at 与 bad_at 必为 None，跳过 2160 步空转。
+    can_fast = (
+        not (sim.salted and not sim.salt_done and not sim.light_salt)
+        and not (sim.drying and not sim.dry_done)
+        and not (sim.smoking and not sim.smoke_done)
+        and not sim._is_live_kept()
+        and sim.spot != "灶上温着"
+    )
+    if can_fast:
+        exp_val = sim._exposure()
+        no_rain_risk = (sim.cover in ("收着放", "泡在水里", "活养着")) or (exp_val == "inside")
+        if no_rain_risk and sim.spot in ("冰箱", "冻着"):
+            const_t = 4.0 if sim.spot == "冰箱" else -18.0
+            step_delta = sim.spoil_rate(const_t) * (SLICE_MINUTES / 60.0) / sim.life
+            max_steps = (lookahead_days * 24 * 60) // SLICE_MINUTES
+            if step_delta > 0:
+                if sim.frac < hurry:
+                    h_steps = math.ceil((hurry - sim.frac) / step_delta - 1e-12)
+                    if 1 <= h_steps <= max_steps:
+                        out["hurry_at"] = flat + datetime.timedelta(minutes=h_steps * SLICE_MINUTES)
+                else:
+                    out["hurry_at"] = flat + datetime.timedelta(minutes=SLICE_MINUTES)
+                b_steps = math.ceil((1.0 - sim.frac) / step_delta - 1e-12)
+                if 1 <= b_steps <= max_steps:
+                    out["bad_at"] = flat + datetime.timedelta(minutes=b_steps * SLICE_MINUTES)
+            return out
+        if no_rain_risk and sim.frac < hurry and sim.spot not in ("屋外", "太阳底下"):
+            # 保守物理上界：取 40℃（远高于室内/舱底/地窖/海水温度上限）与最大潮湿倍率 HUMID_SUMMER
+            max_wf = HUMID_SUMMER if (sim.kind in HUMID_KINDS and not sim._is_sealed_container()) else 1.0
+            upper_delta = sim.spoil_rate(40.0) * max_wf * (lookahead_days * 24.0) / sim.life
+            if sim.frac + upper_delta < hurry - 1e-4:
+                return out
     limit = flat + datetime.timedelta(days=lookahead_days)
     step = datetime.timedelta(minutes=SLICE_MINUTES)
     cur = flat
