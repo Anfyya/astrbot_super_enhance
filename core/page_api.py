@@ -1196,8 +1196,10 @@ class ContextPageApi:
                 world_stamp = tuple(
                     sorted((path.name, _mtime_ns(path)) for path in life.world.dir.glob("*.json"))
                 ) if life.world.dir.exists() else ()
+                # 物理切片步长 30 分钟，缓存按 15 分钟分桶（任何数据文件变动 mtime 变化都会立即失效），避免每 60 秒无意义重算 90 天老干货
+                bucket = "%s:%02d" % (now.strftime("%Y-%m-%d %H"), (now.minute // 15) * 15)
                 return (
-                    now.strftime("%Y-%m-%d %H:%M"),
+                    bucket,
                     _mtime_ns(store.path),
                     _mtime_ns(life.data_dir / "daily_seeds.json"),
                     _mtime_ns(life.world.root / "world_state.json"),
