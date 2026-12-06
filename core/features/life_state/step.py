@@ -123,7 +123,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 7. **不许生成主人的条目，也不许替主人编他做了什么、说了什么、吃了什么、听了什么或怎么回应。** 不仅禁止替主人编台词，也**严禁在 `doing`/`steps`/`result`/`mood` 里把主人的任何动作、在场反应或互动结果写成既定事实**（比如「主人热乎乎吃上了三只汉堡」「新发现说给主人了」「跟主人一起摊开海图圈完位置」「挨着主人聊天搭话」——哪怕没写主人说话也不行！）。主人在哪只看「主人最近的动向」：他最后说在哪、之后没说离开，她们可以在同屋安静做自己的事；他说了出门、去上课、睡了这类，就照那个写，别写他在场。**凡是想找主人互动的事（叫主人开饭、把刚发现的旧铺面或趣事讲给主人听、拿海图或物件找主人商量），补写里只写到她这边做好准备这一步**（例如做好饭菜摆上桌给主人留出热份、自己吃自己的；或回船屋摊开旧海图先把发现的位置圈好记牢），并把真正开口讲给主人听、叫主人吃饭或问主人拿主意交给对应段的 `send_msg: true` 或 `ask_master`（到点触发实际对话），**严禁把「讲给主人听、一起商量完、主人吃上了」直接静音演进段里跳过实际对话**。**主人眼下在船屋里且没到你们明确约好钟点的出发时刻前，严禁补写擅自写 `at_home=false` 且 `with` 里带上 `"master"` 强行把主人带出门**（想约主人出门请先在家标 `send_msg: true` 开口喊他，或用 `ask_master` 问准点，或自己单独去办不写 `master`）。只有两种例外：① 约好了具体钟点的约定/打算（如明确写着 14:00 一起出海），到点才写成和主人一起出门；② 主人已经自己出门在外头了，之后同一趟里接着往下的段才写 `"master"`。**只要带主人一起出了门（`at_home=false` 且 `with` 含 `"master"`），回家的路途段也必须把 `"master"` 写进 `with` 一起带回来，严禁中途把主人丢在外面自己回家；带回到家就为止，到家之后（`at_home=true` 的段）她们各做各的事，不再把 `"master"` 写进 with。** 在家吃饭时，若主人清醒在家，她俩做好摆桌并给主人盛好或留好温着，标 `send_msg: true` 叫主人开饭（同屋一起开饭可在 `with` 里记上 `"master"`，但严禁替主人编吃没吃、吃多少、怎么聊——这些全留给实际对话）；主人睡着或外出不在家时 `with` 里一律不写 `"master"`；主人明确约好钟点一起办的事才在外出段 `with` 里写 `"master"`，除此之外不擅自把 `"master"` 写进 `with`。
    做给主人的、拿主人买回来的东西做的，那份是主人的：做好了端给主人或者给他留着，她们别再吃它、分它；主人吃没吃、剩下的给谁，后面聊天里定。
    「主人说过他要做的事」分两种：只是他自己去做的（上课、出门办事），那段时间他人不在，别把她们写成和他在一起；写着要她们做、或者和她们一起做的（比如晚上和亚托莉一起吃帝王蟹），就是交给她们的事，照着排进去，到时候写成和主人一起，with 写上 "master"——这是照主人说过的写，不算替他编。
-8. 约束优先级最高：写着不许出门的，这段时间就得在屋里。照主人的意思守，别钻字眼上的空子：「不许捞她上来」就别改成给她送饭、递东西，「不许出门」就别叫人把东西送进来。主人罚她的事（扔下水、关在外头、罚站这类），别人也别背着主人替她松；想替她求情的，填 ask_master 问主人一句，主人点头才做。**凡是「生效中的约束」里写着的状态（如发高烧、生病、受伤等），在约束被解除之前，补写严禁擅自写“睡一觉就好了/烧退了大半/没事了”自愈翻篇；没有满足对应解除条件或真实处理措施前，症状必须持续甚至反复加重。**
+8. 约束优先级最高：写着不许出门的，这段时间就得在屋里。照主人的意思守，别钻字眼上的空子：「不许捞她上来」就别改成给她送饭、递东西，「不许出门」就别叫人把东西送进来。主人罚她的事（扔下水、关在外头、罚站这类），别人也别背着主人替她松；想替她求情的，填 ask_master 问主人一句，主人点头才做。**严禁把主人明确下达的严令、防备或冲突指令（例如怀疑对方是冒牌货、命她制住/打晕/绑起/看管/驱逐对方）擅自脑补成「开玩笑/小打小闹」去和稀泥**：必须按主人原话彻底执行并维持警戒/看管/等待主人后续处置的状态，**严禁擅自松手、端热水赔不是、替对方掖被子，也严禁过十几二十分钟就当无事发生切回日常玩乐或互教本事**；被打晕/被制住/被绑起的一方同样严禁自己十几分钟就轻松醒来「不愿计较」恢复日常，必须持续晕迷/受制直到主人发话或真正解除。**严禁给角色编造超出自身设定的超自然能力**（例如亚托莉是仿生人，绝不具备探查灵力等能力，别写「探了探她的灵力」）。**凡是「生效中的约束」里写着的状态（如发高烧、生病、受伤等），在约束被解除之前，补写严禁擅自写“睡一觉就好了/烧退了大半/没事了”自愈翻篇；没有满足对应解除条件或真实处理措施前，症状必须持续甚至反复加重。**
 9. public 是住在一起的人自然会知道的粗粒度信息（人在哪、大概在干哪类事），可以为空。doing 是细节。
    两人在一起的时段，两边的 start/end 和共同的事要一致，with 互相写上对方的 key；对方手上的事还没做完的，别写成和她在一起。对方不在「这次要你写的」里时，她那段时间做什么以「她们此刻手上的事」和「已经排好、这次不改的」为准，你改不了：只有她那边写的也是这件事、也在这个地方，才能写成和她一起；不然就别把她写进来。
    丛雨一般人看不见：她一个人在外面时，店家、摊主、路人都看不见她，不会跟她说话、招呼她、夸她、把东西递给她；买东西照常把钱搁在柜台上、自己拿。
@@ -633,8 +633,52 @@ class LifeStep:
             self._run_lock_loop = cur_loop
         return self._run_lock
 
+    _CRISIS_STATE_RE = re.compile(
+        r"打晕|击晕|敲晕|昏迷|晕着|晕了过去|晕过去|人事不省|制住|按住|按倒|绑起来|绑好|绑住|捆住|捆起来|捆好|"
+        r"看守|看管|盯紧|防备|戒备|冒牌货|偷袭|叉出去|赶出去|驱逐|关出去|扔下水|违抗|审问|对质|下狠手|不再手软"
+    )
+    _CRISIS_WINDOW_MINUTES = 150
+
+    def _crisis_context(self, flat: datetime.datetime) -> list[str]:
+        """判断船屋此刻是否处于未解严令/人身控制/重大冲突局势（用于免除日常和睦前提与强制插曲校验）。"""
+        hits: list[str] = []
+        today = flat.date().isoformat()
+        try:
+            for item in (self.world.intentions() or []):
+                if not isinstance(item, dict):
+                    continue
+                i_date = str(item.get("date") or "")[:10]
+                if i_date and i_date != today and not item.get("now_at"):
+                    continue
+                blob = f"{item.get('text') or ''} {item.get('why') or ''}"
+                if self._CRISIS_STATE_RE.search(blob):
+                    hits.append(clean_text(item.get("text") or item.get("why"), 40))
+        except Exception:
+            pass
+        lo = flat - datetime.timedelta(minutes=self._CRISIS_WINDOW_MINUTES)
+        hi = flat + datetime.timedelta(minutes=15)
+        days = sorted({lo.date().isoformat(), flat.date().isoformat(), hi.date().isoformat()})
+        try:
+            for d_txt in days:
+                for item in (self.world.entries(d_txt, "") or []):
+                    if not isinstance(item, dict):
+                        continue
+                    st = parse_time(item.get("start"))
+                    en = parse_time(item.get("end")) if item.get("end") else None
+                    if st is None:
+                        continue
+                    ref_t = en if (en is not None and en > st) else st
+                    if ref_t < lo or st > hi:
+                        continue
+                    blob = f"{item.get('doing') or ''} {item.get('result') or ''} {item.get('stop_why') or ''}"
+                    if self._CRISIS_STATE_RE.search(blob):
+                        hits.append(clean_text(item.get("doing") or item.get("stop_why"), 40))
+        except Exception:
+            pass
+        return hits
+
     def _tasks_world_fingerprint(self, tasks: dict, flat: datetime.datetime) -> dict:
-        """对本次待排程各 bot 的当前段与后续活动段、以及主人的睡眠/外出大状态拍轻量指纹，防挂起期间被改写后覆盖脏盘。"""
+        """对本次待排程各 bot 的当前段与后续活动段、有效打算、生效约束以及主人的睡眠/外出大状态拍轻量指纹，防挂起期间被改写后覆盖脏盘。"""
         from . import view as view_mod
 
         fp: dict = {}
@@ -668,6 +712,41 @@ class LifeStep:
                         str(item.get("source") or ""),
                     ))
             fp[bot] = tuple(sig)
+        # 纳入目标角色与主人的有效打算、生效约束签名：记录员在补写挂起/校验重试期间若改口换了打算（如 i483->i484）或加了新约束，必须立刻作废重排
+        watch_who = set(tasks.keys()) | {"master", ""}
+        intent_sig = []
+        for it in (self.world.intentions() or []):
+            if not isinstance(it, dict):
+                continue
+            w = str(it.get("who") or "")
+            if w not in watch_who:
+                continue
+            intent_sig.append((
+                str(it.get("id") or ""),
+                w,
+                str(it.get("now_at") or ""),
+                str(it.get("text") or ""),
+                str(it.get("date") or ""),
+                str(it.get("window") or ""),
+                tuple(str(x) for x in (it.get("with") or [])),
+            ))
+        intent_sig.sort()
+        fp["__intentions__"] = tuple(intent_sig)
+        cons_sig = []
+        for c in (self.world.constraints(active_only=True, scene=self.home) or []):
+            if not isinstance(c, dict):
+                continue
+            w = str(c.get("who") or "")
+            if w not in watch_who:
+                continue
+            cons_sig.append((
+                str(c.get("id") or ""),
+                w,
+                str(c.get("text") or ""),
+                str(c.get("until_time") or ""),
+            ))
+        cons_sig.sort()
+        fp["__constraints__"] = tuple(cons_sig)
         # 纳入主人睡眠与外出大状态（仅比对睡眠/外出布尔态，不因普通室内聊天 event 误杀 ask_master 回话）
         companion = getattr(self, "companionship", None)
         master_cur = self.world.current("master", flat)
@@ -1132,6 +1211,7 @@ class LifeStep:
         night: bool = False,
         cand_map: dict | None = None,
         pools_data: dict | None = None,
+        crisis_active: bool = False,
     ) -> str:
         """当天的随机起点，每条候选带唯一短编号（如 [T1]、[P1]、[I1]），供模型在 from 字段里精确填写。"""
         if cand_map is None:
@@ -1173,7 +1253,11 @@ class LifeStep:
                 % "；".join("%s：%s" % (labels.get(bot) or bot, mood) for bot, mood in moods.items())
             )
         names = [name for name in labels.values() if name]
-        if len(names) >= 2:
+        if crisis_active:
+            lines.append(
+                "- **【当前正处于严令/冲突/看管局势】**：本轮**豁免强制采纳日常插曲**，严禁把主人下达的防备/制住/打晕/捆绑/看管命令脑补成开玩笑而擅自松手、倒热水赔不是或替对方掖被子，更严禁过二十分钟就切回画海图/铺被窝/互教本事等岁月静好日常；请忠实延续当前局势（如执行命令、看守警戒、晕迷/受制、等待主人后续发话），直到主人明确收场。"
+            )
+        elif len(names) >= 2:
             lines.append(
                 "- %s感情很好：不写她们之间吵架、闹别扭、冷战或互相误会。" % "和".join(names)
             )
@@ -1191,7 +1275,7 @@ class LifeStep:
         if rows:
             lines.append(
                 "- %s这阵子必须优先采纳的插曲候选（已按接下来几小时的天色、海温与家里真实库存筛过，采用时 from 填短编号如 \"T1\" / \"G1\"）：\n%s\n"
-                "  **硬要求**：除正在睡觉、赶饭点、执行既有打算（intent）、处理紧急生火/缺粮缺水，或**主人情绪不佳/正在对症反思补救期间**外，凡本轮有空闲做事段的成员，**必须从上方插曲/双人候选中至少挑 1 件自然写进 segments（严禁跳过全部插曲去填 \"self\" 硬凑数柴火、擦玻璃、盘柜子这类空转家务水段，程序会直接打回重写！）**。\n"
+                "  **硬要求**：除正在睡觉、赶饭点、执行既有打算（intent）、处理紧急生火/缺粮缺水、**主人情绪不佳/正在对症反思补救期间，或船屋正处于未解严令/冲突/看管/有人被打晕或被制住等待主人处置期间**外，凡本轮有空闲做事段的成员，**必须从上方插曲/双人候选中至少挑 1 件自然写进 segments（严禁跳过全部插曲去填 \"self\" 硬凑数柴火、擦玻璃、盘柜子这类空转家务水段，程序会直接打回重写！）**。\n"
                 "  **时长规则**：每步按真实常识几分钟就写几分钟（严禁把 1~3 分钟小动作硬凑成 15~30 分钟）；标了「短事」的 1~2 步、总计 3~12 分钟；标了「大活」的单段至少 ≥45 分钟（可写 1.5~3.5 小时，并允许跨多段中间吃饭歇息后用 `continue:前段事` 干完大半天或一整天直到堆满/完工）；其余未标短事的插曲候选按常理写足 ≥15 分钟；闲着一段最长可写 3 小时（180 分钟），养病或没事时直接用闲着写到截止时刻，期间顺手小动作可写成闲着里的 1~5 分钟小步。\n"
                 "  **天气时段规则**：若某候选标了「仅 HH:MM–HH:MM …时可用」，采用时**必须排在标明的时间段内**（不能把浓雾/雨雪插曲排到雾已散或未下雪的钟点，程序会按该段真实钟点天气复核并打回重写）。\n"
                 "  注：采纳候选时若某处细节与真实库存略有出入，只按真实家底微调说法或改选本轮另一条候选，绝不凭空编造「之前攒的/柜底翻出的」物件。" % (
@@ -2447,7 +2531,11 @@ class LifeStep:
         labels = {bot: (self.label(bot) or bot) for bot in bots}
         win_seed, night = self._draw_window_for(tasks, now, labels)
         self._last_cand_map = self._build_candidate_catalog(win_seed, labels, night) if win_seed else {}
-        seed_text = self._seed_text(win_seed, labels, night, cand_map=self._last_cand_map, pools_data=self._pools()) if win_seed else ""
+        crisis_now = bool(self._crisis_context(flat))
+        seed_text = self._seed_text(
+            win_seed, labels, night, cand_map=self._last_cand_map, pools_data=self._pools(),
+            crisis_active=crisis_now,
+        ) if win_seed else ""
         weather_text = ""
         try:
             weather_text = self._weather_block(
@@ -2605,14 +2693,24 @@ class LifeStep:
         *,
         master_replied: bool = False,
         system_prompt: str = SYSTEM_PROMPT,
+        world_fp: dict | None = None,
     ) -> tuple[dict | None, str, str, list[str]]:
-        """对模型返回的 JSON 执行纯结构化字段校验；不兜底瞎猜，有缺失或违规字段时把报错逐条发回模型重试（最多 MAX_VALIDATE_RETRIES 次）。"""
+        """对模型返回的 JSON 执行纯结构化字段校验；不兜底瞎猜，有缺失或违规字段时把报错逐条发回模型重试（最多 MAX_VALIDATE_RETRIES 次）。
+        若挂起/重试期间世界线、打算或约束已变动（world_fp 不一致），立即熔断中止，绝不拿旧 prompt 硬修落库。"""
         cur_text, cur_thought = raw_text, thought
+        if world_fp is not None and self._tasks_world_fingerprint(tasks, moment) != world_fp:
+            logger.info("[super_enhance/world] %s首次返回前世界线/打算已变动，立即作废过期稿等待重排", log_prefix)
+            self._last_apply_aborted_by_world = True
+            return None, cur_text, cur_thought, ["在途世界线或打算已变动"]
         data = llm.extract_json(cur_text)
         errors = ["返回内容不是合法的 JSON 对象"] if not isinstance(data, dict) else self.validate_payload(data, tasks, moment, master_replied=master_replied)
         for retry_idx in range(1, MAX_VALIDATE_RETRIES + 1):
             if not errors:
                 return data, cur_text, cur_thought, []
+            if world_fp is not None and self._tasks_world_fingerprint(tasks, moment) != world_fp:
+                logger.info("[super_enhance/world] %s校验重试前世界线/打算已变动，立即作废过期稿等待重排", log_prefix)
+                self._last_apply_aborted_by_world = True
+                return None, cur_text, cur_thought, ["在途世界线或打算已变动"]
             err_block = "\n".join(f"- {err}" for err in errors[:16])
             logger.warning(
                 "[super_enhance/world] %s结构化校验未通过（第 %d/%d 次打回重写）：%s",
@@ -2636,6 +2734,10 @@ class LifeStep:
                 log_label=f"{log_prefix}校验重试{retry_idx}",
             )
             self._run_cache = {}
+            if world_fp is not None and self._tasks_world_fingerprint(tasks, moment) != world_fp:
+                logger.info("[super_enhance/world] %s校验重试%d返回后世界线/打算已变动，立即作废过期稿等待重排", log_prefix, retry_idx)
+                self._last_apply_aborted_by_world = True
+                return None, cur_text, cur_thought, ["在途世界线或打算已变动"]
             data = llm.extract_json(cur_text)
             errors = ["返回内容不是合法的 JSON 对象"] if not isinstance(data, dict) else self.validate_payload(data, tasks, moment, master_replied=master_replied)
         return (data if not errors else None), cur_text, cur_thought, errors
@@ -2818,9 +2920,14 @@ class LifeStep:
                 attempts=2,
                 log_label="补写",
             )
-            # 等模型的这几分钟里网页可能改过种子、存货：落库前重新读并做纯结构化强校验（最多重试 3 次，放弃瞎猜兜底）
+            # 等模型的这几分钟里网页可能改过种子、存货，或记录员改了打算/世界线：落库前做指纹防脏盘与纯结构化强校验
             self._run_cache = {}
-            data, text, thought, val_errors = await self._validate_with_retries(prompt, text, thought, tasks, moment, "补写", system_prompt=system_prompt)
+            data, text, thought, val_errors = await self._validate_with_retries(
+                prompt, text, thought, tasks, moment, "补写",
+                system_prompt=system_prompt, world_fp=world_fp_start,
+            )
+            if self._last_apply_aborted_by_world:
+                return False
             if data is None:
                 err_msg = "连续 %d 次重试仍未通过结构化校验：%s" % (MAX_VALIDATE_RETRIES, "；".join(val_errors[:3]))
                 self._save_thought(moment, thought, False, err_msg)
@@ -4323,7 +4430,14 @@ class LifeStep:
                 and _is_active_rest_or_banish_rule(str(c.get("text") or ""))
                 for c in (self.world.constraints(active_only=True, scene=self.home) or [])
             )
-            if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not bot_has_sleep and not bot_mood_exempt and not bot_health_exempt:
+            bot_crisis_exempt = bool(self._crisis_context(flat)) or any(
+                self._CRISIS_STATE_RE.search(
+                    f"{_raw.get('doing') or ''} {_raw.get('result') or ''} {_raw.get('mood') or ''}"
+                )
+                for _idx, _raw, _s, _e, _st_code in bot_kept
+                if isinstance(_raw, dict)
+            )
+            if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not bot_has_sleep and not bot_mood_exempt and not bot_health_exempt and not bot_crisis_exempt:
                 avail_twist_codes = [
                     code for code, meta in cand_map.items()
                     if isinstance(meta, dict)

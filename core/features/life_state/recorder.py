@@ -108,7 +108,7 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
     - 放下：随时能停的事（看书、坐着、闲聊），或者还没开始的，直接放下。
     - 没做：其实压根没做（她只是嘴上答应了，后面一直在聊别的、改了主意），整段撤掉；她那段时间实际在干什么，照第 5 条另记一条（时间写实际的）。
     - 接着做：清单里标着「和她一起」的另一个人那段，她走了以后对方一个人接着做；doing 写对方一个人接着做什么，result 写对方一个人做完是什么样（只写对方这一个人，走了的那个不写进去）。
-    她接下去的那段（往那边去的路上，或者她说已经做上了的新的那件），从收尾、做完、交接完的时候才开始（start 照常写那条消息的时间，程序会往后挪）。和她一起做这件事的另一个人那段（清单里标着「和她一起」），也写进 stale，按上面挑一样（多半是接着做、放下，或者被交给的那个人接手）。只写对不上的；照样做得了、不受影响的不写。还没开始的段不用写进 stale：谁的现在被你改了，程序会把她后面补写排的段全撤掉，由补写按新的情况从头排。
+    她接下去的那段（往那边去的路上，或者她说已经做上了的新的那件），从收尾、做完、交接完的时候才开始（start 照常写那条消息的时间，程序会往后挪）。和她一起做这件事的另一个人那段（清单里标着「和她一起」），也写进 stale，按上面挑一样（多半是接着做、放下，或者被交给的那个人接手）。**此外，若她此刻动身去做的事（`now: true` 打算）或刚发生的变故直接作用于同处的另一名角色（如动手制住、打晕、捆绑、拉走、叫醒、赶走、当面对峙/冲突），也必须把另一名角色此刻正在做的受影响段一起写进 stale（how 填「放下」），让程序同步撤掉对方后续旧排程与穿帮的主动消息。**只写对不上的；照样做得了、不受影响的不写。还没开始的段不用写进 stale：谁的现在被你改了，程序会把她后面补写排的段全撤掉，由补写按新的情况从头排。
 17. 对话原文里标着「（主动发的）」的，是她自己主动发给主人的消息，不是在回主人的话；里面说她做了什么，沿用已经成立的世界线，勿因复述重复入账。
 18. 吃的（家里的存货）：买回来的、收到的、做好的吃的，每件一个编号，从有了那一刻起每一步都记进 things。只记聊天里说已经发生了的：「待会去买」「明天做」不记；说的是能这么做、要是这么做会怎样的假设（「挂在旧货铺能换好几个齿轮」「拿去卖能换不少钱」「这个能做成汤」），也不记，那件东西还在原处，别记成已经换了、卖了、做了；主人接着这句话说的（「铜管换齿轮？」「你要拿它去换？」）也只是在说这个假设，不是她真去换了；世界线里写着、聊天里没说的不记（那些程序会按世界线自己算进清单）。标「（主动发的）」的消息里说已经买了、做了、吃了的，也照记（这一条和第 17 条不一样）。
    - 新的一件（上面「家里的吃的」里没有的）：写 new（这一批里的临时代号 n1、n2……；不要写编号，编号由程序发）、name、kind、origin、from，再加上它的第一步。第一步只能是「买回来」「收到」「换回来」「捡到」「做好了」「原来就有」：买回来、收到、换回来、捡到的，必须是聊天里说了真的买了、收到、换回或赶海捡/捞到了；家里一直备着、清单里还没记的（盐、糖、醋、米面油这类），头一回说到用了它，先记一件「原来就有」（amount 写估计还有多少），再记用掉；别的清单里没有的东西被吃了、用了，不记（不知道它是哪来的）。清单里已经有的同一件（同一次买的、同一锅做的）不要再建。旧的还没吃完又买了一份，是新的一件。买了当场就吃完的零嘴不用记。
@@ -1610,6 +1610,82 @@ class Recorder:
                         self.label(who) or who, clean_text(intention.get("text"), 30), entry_id,
                         clean_text(cur.get("doing"), 20), fmt_time(at)[11:])
         self._touch(who, at)
+        self._interrupt_affected_peers(who, intention, at, flat)
+
+    _PEER_INTERVENE_RE = re.compile(
+        r"打晕|击晕|敲晕|制住|按住|按倒|绑起来|绑好|绑住|捆住|捆起来|捆好|"
+        r"偷袭|动手|下手|打过去|叉出去|拖走|拉走|拽走|扛走|赶出去|赶走|关出去|"
+        r"扔下水|扔出去|叫醒|摇醒|推醒|喊醒|拦住|堵住|搜身"
+    )
+    _PEER_WAKE_OR_FORCE_RE = re.compile(
+        r"打晕|击晕|敲晕|制住|按住|按倒|绑|捆|拖走|拉走|拽走|扛走|赶出去|叉出去|扔下水|叫醒|摇醒|推醒|喊醒"
+    )
+
+    def _interrupt_affected_peers(self, who: str, intention: dict, at: datetime.datetime, flat: datetime.datetime) -> None:
+        """程序层安全网：当一方新增立刻执行（now=True）且直接作用于同处另一名角色的强干预打算（如打晕、制住、捆绑、拉走、叫醒）时，
+        即使记录员忘了给对方写 stale，也自动截断对方当前进行中的补写段、通知撤掉已穿帮的待发节点消息，并撤排对方后续预排段，
+        让两人在下一轮补写里从同一时刻对齐重排。"""
+        text = str(intention.get("text") or "").strip()
+        why = str(intention.get("why") or "").strip()
+        if not text or not self._PEER_INTERVENE_RE.search(text):
+            return
+        bots = [b for b in self.raw_log.enabled_bots() if b and b != who]
+        if not bots:
+            return
+        with_list = {str(x) for x in (intention.get("with") or [])}
+        blob = f"{text} {why}"
+        who_ref = self.world.current(who, at) or self.world.current(who, at - datetime.timedelta(minutes=1))
+        who_at_home = bool(who_ref.get("at_home")) if isinstance(who_ref, dict) else True
+        who_place = str(who_ref.get("place") or "") if isinstance(who_ref, dict) else ""
+        force_wake = bool(self._PEER_WAKE_OR_FORCE_RE.search(text))
+        who_name = self.label(who) or who
+        for other in bots:
+            other_name = self.label(other) or ""
+            targeted = (other in with_list) or (other in blob) or (bool(other_name) and other_name in blob)
+            if not targeted:
+                continue
+            other_cur = self.world.current(other, at)
+            if isinstance(other_cur, dict):
+                o_home = bool(other_cur.get("at_home"))
+                o_place = str(other_cur.get("place") or "")
+                co_located = (who_at_home and o_home) or (bool(who_place and o_place) and same_place(who_place, o_place))
+                if not co_located:
+                    continue
+                if (
+                    not is_event(other_cur)
+                    and str(other_cur.get("source") or "") == "step"
+                    and str(other_cur.get("id") or "") not in self.batch.mentioned
+                ):
+                    if is_sleep(other_cur) and not force_wake:
+                        continue
+                    eid = str(other_cur.get("id") or "")
+                    if is_sleep(other_cur):
+                        # 明确强干预/唤醒睡着中的对方：绕过 interrupt 的睡觉保护，截断并标 stopped 同步发 drop
+                        o_start = parse_time(other_cur.get("start"))
+                        if o_start is not None and o_start < at:
+                            day_txt = o_start.date().isoformat()
+                            self.world.update(
+                                day_txt, eid, mode="normal",
+                                end=fmt_time(at), stopped=True, intent="",
+                                stop_why=f"{who_name}过来{clean_text(text, 28)}",
+                            )
+                            self.world._fire_drop({other: {f"{day_txt}/{eid}"}})
+                    else:
+                        self.world.interrupt(other_cur, at, why=f"{who_name}过来{clean_text(text, 28)}")
+                    logger.info(
+                        "[super_enhance/world] %s 的突发干预「%s」联动截断%s当前段 %s（%s）到 %s 并撤排后续",
+                        who_name, clean_text(text, 24), other_name or other, eid,
+                        clean_text(other_cur.get("doing"), 20), fmt_time(at)[11:],
+                    )
+            else:
+                # 对方此刻暂无进行中段，仅在其最近一段与自己同处时联动撤排后续预排
+                o_prev = self.world.current(other, at - datetime.timedelta(minutes=1))
+                if isinstance(o_prev, dict):
+                    o_home = bool(o_prev.get("at_home"))
+                    o_place = str(o_prev.get("place") or "")
+                    if not ((who_at_home and o_home) or (bool(who_place and o_place) and same_place(who_place, o_place))):
+                        continue
+            self._touch(other, at)
 
     def _joint_entry(self, other: str, who: str, start, end, steps: bool = False, near: bool = False, place: str = ""):
         """对方那边和她同一时候、写着和她一起的段；没有返回 None。steps=False 时补写排的不算（那些会撤掉重排）；
