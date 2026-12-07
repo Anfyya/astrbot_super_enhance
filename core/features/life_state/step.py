@@ -39,7 +39,22 @@ from . import tide as tide_mod
 from . import supply as supply_mod
 from .homewords import localize
 from .menu import meal_slots, meals_text
-from .variety import PoolStore, big_set, build_live_context, check_accident_wx_at, check_item_wx_at, cool_key, default_pools, draw_window, group_map, init_day_seed, short_set, twists_of, when_map, with_when
+from .variety import (
+    DRAWN_ORIGIN_KINDS,
+    FrameArchive,
+    FrameStore,
+    V2_ACTION_ORIGIN_KINDS,
+    V2_IDLE_ORIGIN_KINDS,
+    build_live_context,
+    check_accident_wx_at,
+    check_item_wx_at,
+    default_frames,
+    draw_window,
+    format_wx_window_hint,
+    index_frames,
+    init_day_seed,
+    text_to_item_map,
+)
 from .world import (MAX_MSG_PURPOSE, WorldStore, clean_flag, clean_text, doing_text, event_text_at, fmt_time, is_event, is_sleep, mood_text,
                     parse_steps, parse_time, progress_of, real_stop, result_text, steps_text, why_text)
 
@@ -144,7 +159,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 12. 段里做的是「各自的打算」里她的某一条，intent 填那条的编号（例如 "i2"）；不是就留空。标着「现在就去」的，是她刚答应马上去做的：这次就从给你的时刻起先排它，别排在别的事后面；标着「就在今天」的（主人拍板定在今天办、或原定今天要做的事）：只要非狂风暴雨或深夜，**当天紧接着就排进 segments 推进（例如主人 10 点答应，11 点就能出发）**并填对应 intent 编号，严禁习惯性拖到明天！若主人明确说了几点干就严格按那个钟点排；若主人只答应了但没说具体几点，**严禁她俩自作主张定出发时间或拖到明天**，应在 `ask_master` 里直接顺嘴问主人一句具体时间（例如「主人，那 1 个小时之后出发可以嘛？」或「那吃完午饭两点出发成不成？」），等主人定准点后再按点出发。她人还不在做这件事的地方、世界线上也还没在往那边去的，先写一段走过去；可以分成几段（比如先去买、再回来做），每段 intent 都填这个编号。
    标着「挂了几天了」的打算，一直搁着没动：这次给她排一件事把它往前推或了结，照她的性子和眼下的实际情况挑，别每回都是同一种办法。比如：要等主人定日子的，去问主人一句什么时候方便；自己能做的，自己去做了；换个人一起、换个做法；想了想觉得算了，放下了。去问主人只写她去问了，主人怎么答不许替他编。再在 intent_moves 里用编号写这条后来怎样：做完了、放下了的写 "done": true，排它的那几段 intent 填这个编号；还没了结、往前推了一步的写 "done": false，text 写推进以后的打算（照原来的写法：做什么、跟谁、怎么说起的，再加一句这次推进了什么，例如「11-01 问过主人什么时候去，等他回话」），有了新的哪天、几点就写 date、window，排它的那几段 intent 留空。没标的打算不写。
 13. **每段必填结构化溯源 `from`**（严禁留空，也严禁偷懒填「可能碰上的小事」「手边的消遣」「闲着的样子」这类栏目标题！只允许填以下值之一）：
-   - 采用了上面「今天的情况」里的某条候选：直接填它前面的**短编号**（如 `"T1"`、`"G1"`、`"P1"`、`"I1"`、`"A1"`，或一字不差照抄那条完整原句）；
+   - 采用了上面「今天的情况」里的某条候选：直接填它前面的**短编号**（如 `"T1"`、`"G1"`、`"I1"`、`"A1"`、`"F1"`，或一字不差照抄那条完整原句）；
    - 做「各自的打算」：填 `"intent"`（且该段 `intent` 字段必填对应编号如 `"i282"`；若与同伴同行执行同伴名下的打算，也可填同伴那条 `i` 编号）；
    - 做「还没做的约定」：填 `"promise"`；
    - 守「生效中的约束」：填 `"rule"`；
@@ -163,7 +178,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
    - 每一步都写 step：这件事发生在这段分步里的第几步（从 1 数，例如第 2 步「下锅炒」用掉鸡蛋、做好蛋炒饭就写 2，第 3 步吃完就写 3）。这段要是中途被打断，只有做到了的那几步才算数。
    - 这一次里先做好、后面又吃掉的菜，以及平时在家里吃饭（`meal: true`）吃掉的桌上/锅里已有熟食，**吃饭那段必须在 `things` 里写一步**（两人同吃写在其中一人那段即可）：id 填对应编号或临时代号，what 写 `吃完了` 或 `吃了一部分`，left 写还剩多少（吃完填 `""`），严禁吃完却把 `things` 留空导致剩菜锅一直挂在清单上发馊。
    - **新菜写了 `from` 必须同步消耗原料**：凡新做的菜在 `from` 里填了用到的已有食材/剩菜编号（例如 `from: ["w480", "w433"]`），同段（或前序备菜段）`things` 里必须给 `from` 中每个编号写一条消耗动作（`用掉一部分` 或 `用完了`），严禁只填 `from` 却不扣减原料导致生鱼/剩菜继续留在清单上发臭。
-   - 端给主人的（送到主人跟前、递到他手上的那一份）：那一步的 place 写 {{"area": "主人", "at": "跟前", "detail": ""}}（at 一律写「跟前」，递到手上、搁在手边也写跟前；新做好直接端上去的，做好那步就这么写；已有的写一步「挪地方」）。程序见到放在主人跟前的，一个小时后当主人吃完了，所以只端了一部分上去、剩下的还在原处的，端上去的那份别写在原来那件上；摆在桌上大家一起吃的、留给主人温着还没端过去的，area 照常写屋子。
+   - 端给主人的（送到主人跟前、递到他手上的那一份）：那一步的 place 写 {{"area": "主人", "at": "跟前", "detail": ""}}（at 一律写「跟前」，递到手上、搁在手边也写跟前；新做好直接端上去的，做好那步就这么写；已有的写一步「挪地方」）。程序见到放在主人跟前的，一个小时后当主人吃完了，所以只端了一部分上去、剩下的还在原处的，端上去的那份别写在原来那件上；摆在桌上大家一起吃的、留给主人温着还没端过去的，area 照常写屋子。做给主人的饭端过去或温在灶上就算交代了，凉了就盖好留着，等主人开口再热（不要反复端回来重热）。
    - 做饭用料先用家里有的，先用快不行了的；新鲜的料（豆腐、菜、鱼肉、蛋、水果）家里没有，就在做饭之前排一段去买回来。米面油盐、调料干货、腌菜这些按量记的（清单里写着「还剩多少克 / 毫升」），用到的也要写：写进那盘菜的 from，再各写一步「用掉一部分」，used 必须填阿拉伯数字+单位（如 `"250克"`、`"3克"`、`"15毫升"`，严禁写 `"少许"`、`"约五分之一"`、`"小半"` 等模糊词）；标着「快用完了」的，排一段去买（买回来的 amount 与 left 也必须填数字+单位，如 `"5斤"`、`"500毫升"`）。海边船屋的食材和常备调料已在清单里列明，严禁填「原来就有」；家里没有的调料食材须先排一段去集市或杂货铺买回来入库（非海边住处若头一回用到常备调料才可记「原来就有」）。两人一起做的饭、一起吃的饭，things 写在其中一个人那段里。
    - 清单里写了口感和保鲜的：凡落在「按时间算已经坏了、还没说扔的」里的（馊掉/长毛/发臭），以及已经反复回锅两三回、标着「熬咸了/又咸又浓/没什么味了/菜都黄烂了」的剩菜，**不要再回锅热去给人吃，更绝不可端到主人跟前，发现坏了或难吃到没法吃就该写「坏了扔了」扔掉，给主人吃就现做一碗新的（清理坏菜不必单开水段，早起、做饭或饭后收尾 `routine` 里顺手一并写 `what: "坏了扔了"` 倒掉洗锅即可）**；还没坏、只是凉了的剩菜才热一热（写一步「热了一下」），发硬的饭炒成炒饭，蔫了的菜泡会儿冷水，熟过头的香蕉做成饼，串了味的拿去做红烧、麻辣这种重口的菜；标着有毒的（土豆发芽发绿）扔掉。放东西也照常理：剩菜盖好收着，挪到矮桌/跟前就别再挂着「灶上温着」；气味冲的（葱蒜、卤味、鱼）跟豆腐、米饭、点心分开放或者都盖好；生肉包好，跟熟食分开放；炸的晾凉了再盖。
    - 段内是否开火（stove，三选一）：每段填 `"stove": ""`（没点火：备菜、洗碗、吃饭、聊天、外出、睡觉填 `""`；仅站在灶边商量菜单也没点火）、`"charcoal"`（船屋灶台小炭炉真点着开火做饭、烧水、热菜、煎蛋）或 `"wood"`（船屋柴炉真点着烧柴取暖、烘烤衣物/鱼干或烟熏；穗织住处统一填 `""`）。小炭炉烧闷炭/木炭由程序按顿自动从家里闷炭库存扣减，不用在 items 里手写扣炭；若闷炭已用光为 0，在弄回新炭之前小炭炉点不着火（`stove` 不能填 `"charcoal"`）。**闷炭金贵稀缺，取得全看运气与时机、绝不会烧柴炉就自动产炭**：光烧普通细枯枝（`kindling`）只会化成白灰；煮盐棚并非天天生火开锅，就算开锅那点锅底余炭也多半自留或早被镇上别人家挑水换光，跑一趟可能吃闭门羹/扑空，真碰巧赶上缺人手挑海水添柴累半天也至多换回一小捧到半小罐（约 `300~500 克`）；澡堂隔几天才烧一回且多杂枝，去搭把手未必有余炭、偶有剩也只换一小把（约 `150~250 克`）；柴料场买炭也可能遇上紧俏卖空；**自家柴炉只有专门烧粗硬木劈柴（清单标着「硬木粗柴·可夹闷炭」、`weather.fuel_size="split"`）、在火旺未化灰时动手拿火钳把红炭夹进陶罐闷灭才能产出零星闷炭（约 `100~200 克`，须同段 `stove="wood"`、steps 写明夹炭闷灭、items 写 `what="做好了"`、`new` 闷炭并在 `from` 填所烧硬柴编号；拿细枯枝或未标硬木柴填进 `from` 一律打回）**。因炭来之不易，留给灶台做饭烧水用，非万不得已不拿小炭炉干烧取暖。点柴炉（`stove="wood"`）时记得消耗干柴（items 记用了哪批柴及公斤数，硬木压小火暖舱约 `1.5 公斤/小时`，细枝引火约 `0.5~1 公斤/把`），冷柴炉烘不干鱼也熏不熟东西。给还在睡或不在家的主人留饭时，必须盖好保温（熬粥、饭团盖在锅里温着，汤面只留汤头等主人醒了现下面条，绝不把煮好的汤面敞口摆在矮桌上泡几个钟头）。
@@ -284,10 +299,11 @@ def origin_of(
     seed,
     intent: str = "",
     training: str = "",
-    pools_data: dict | None = None,
+    frames: list[dict] | None = None,
+    pools_data=None,
     cand_map: dict | None = None,
 ) -> dict:
-    """纯结构化溯源核对：认候选短编号（T1/G1/P1/I1/A1）、精确候选原句、或固定来源枚举；绝不扫正文猜词。"""
+    """纯结构化溯源核对：优先认候选短编号（T1/G1/I1/A1/F1），其次固定来源枚举，最后精确原句匹配（绝不模糊扫子串）。"""
     text = clean_text(value, 80)
     if intent:
         return {"kind": "intent", "text": intent}
@@ -300,7 +316,12 @@ def origin_of(
     code = text.strip().strip("[]【】()（）").upper()
     if isinstance(cand_map, dict) and code in cand_map:
         hit = cand_map[code]
-        return {"kind": hit["kind"], "text": hit["text"]}
+        out = {"kind": str(hit.get("kind") or "frame"), "text": str(hit.get("text") or "")}
+        if hit.get("frame_id"):
+            out["frame"] = str(hit["frame_id"])
+        if hit.get("item_id"):
+            out["item"] = str(hit["item_id"])
+        return out
 
     # 2. 认固定来源枚举与顺承前缀
     low = text.strip().lower()
@@ -315,29 +336,40 @@ def origin_of(
     if text.startswith("接着"):
         return {"kind": "continue", "text": text[2:].lstrip("：:").strip() or text}
 
-    # 3. 认候选池精确原句（兼容老调用或直接照抄整句的情况）
+    # 3. 精确原句回退（先查本轮 cand_map，再查意外与框架全表；取消 ≥6 字模糊子串匹配）
+    if isinstance(cand_map, dict) and probe:
+        for meta in cand_map.values():
+            if not isinstance(meta, dict):
+                continue
+            m_txt = str(meta.get("text") or "")
+            if m_txt and _squash(m_txt) == probe:
+                out = {"kind": str(meta.get("kind") or "frame"), "text": m_txt}
+                if meta.get("frame_id"):
+                    out["frame"] = str(meta["frame_id"])
+                if meta.get("item_id"):
+                    out["item"] = str(meta["item_id"])
+                return out
+
     seed = seed if isinstance(seed, dict) else {}
-    pools = []
-    for key, kind in (("twists", "twist"), ("night_twists", "night_twist"), ("pastimes", "pastime"),
-                      ("idles", "idle"), ("night_idles", "night_idle")):
-        val = seed.get(key)
-        items = (val.get(bot) or []) if isinstance(val, dict) else (val or [])
-        if isinstance(items, list):
-            pools.extend((kind, str(x)) for x in items if x)
-    pools.extend(("together", str(x)) for x in (seed.get("together") or []) if x)
-    if seed.get("accident"):
-        pools.append(("accident", str(seed["accident"])))
-    for kind, item in pools:
-        squashed = _squash(item)
-        if squashed and probe and (probe == squashed or (len(probe) >= 6 and (probe in squashed or squashed in probe))):
-            return {"kind": kind, "text": item}
-    if isinstance(pools_data, dict) and probe:
-        for key, kind in (("twists", "twist"), ("night_twists", "night_twist"), ("together", "together"),
-                          ("pastimes", "pastime"), ("idles", "idle"), ("night_idles", "night_idle")):
-            for row in pools_data.get(key) or []:
-                item_txt = str(row.get("text") or "") if isinstance(row, dict) else str(row or "")
-                if item_txt and _squash(item_txt) == probe:
-                    return {"kind": kind, "text": item_txt}
+    acc_txt = str(seed.get("accident") or "").strip()
+    if acc_txt and probe and _squash(acc_txt) == probe:
+        return {"kind": "accident", "text": acc_txt}
+
+    f_list = frames if isinstance(frames, list) else (pools_data if isinstance(pools_data, list) else default_frames())
+    if probe and isinstance(f_list, list):
+        for fr in f_list:
+            if not isinstance(fr, dict):
+                continue
+            fid = str(fr.get("id") or "")
+            cat = str(fr.get("category") or "")
+            for it in fr.get("items") or ():
+                if not isinstance(it, dict):
+                    continue
+                it_txt = str(it.get("text") or "")
+                if it_txt and _squash(it_txt) == probe:
+                    kind = "idle" if cat == "idle" else ("together" if it.get("mode") == "together" else "frame")
+                    return {"kind": kind, "text": it_txt, "frame": fid, "item": str(it.get("id") or "")}
+
     return {"kind": "unmatched", "text": text}
 
 
@@ -901,20 +933,39 @@ class LifeStep:
                 self._mood_abort_streak, RETRY_SECONDS,
             )
 
-    def _pools(self) -> dict:
-        pstore = getattr(self, "pool_store", None)
-        if pstore is not None:
+    def _frames(self) -> list[dict]:
+        fstore = getattr(self, "frame_store", None) or getattr(self, "pool_store", None)
+        if fstore is not None:
             try:
-                return pstore.load()
+                res = fstore.load()
+                if isinstance(res, list):
+                    return res
             except Exception:
                 pass
         w = getattr(self, "world", None)
         if w is not None and getattr(w, "root", None) is not None:
             try:
-                return PoolStore(w.root / "pools.json").load()
+                return FrameStore(w.root / "frames.json").load()
             except Exception:
                 pass
-        return default_pools()
+        return default_frames()
+
+    def _pools(self) -> list[dict]:
+        return self._frames()
+
+    def _archive(self) -> FrameArchive | None:
+        arc = getattr(self, "frame_archive", None)
+        if arc is not None:
+            return arc
+        w = getattr(self, "world", None)
+        if w is not None and getattr(w, "root", None) is not None:
+            try:
+                arc = FrameArchive(w.root / "frame_archive.json")
+                self.frame_archive = arc
+                return arc
+            except Exception:
+                return None
+        return None
 
     def _offered_for(self, date_text: str) -> dict:
         cur = getattr(self, "_offered_by_day", None)
@@ -925,19 +976,23 @@ class LifeStep:
 
     def _note_offered(self, date_text: str, win_seed: dict) -> None:
         counts = self._offered_for(date_text)
-        for key in ("twists", "night_twists", "pastimes", "idles", "night_idles"):
+        for key in ("frames", "idles"):
             val = win_seed.get(key)
             if not isinstance(val, dict):
                 continue
             for bot, items in val.items():
                 bucket = counts.setdefault(bot, {})
-                for t in items or []:
-                    bucket[t] = int(bucket.get(t) or 0) + 1
+                for row in items or []:
+                    iid = str(row.get("item_id") or "") if isinstance(row, dict) else str(row or "")
+                    if iid:
+                        bucket[iid] = int(bucket.get(iid) or 0) + 1
         tog = win_seed.get("together") or []
         if tog:
-            tb = counts.setdefault("together", {})
-            for t in tog:
-                tb[t] = int(tb.get(t) or 0) + 1
+            tb = counts.setdefault("__together__", {})
+            for row in tog:
+                iid = str(row.get("item_id") or "") if isinstance(row, dict) else str(row or "")
+                if iid:
+                    tb[iid] = int(tb.get(iid) or 0) + 1
 
     def _draw_window_for(self, tasks: dict, now: datetime.datetime, labels: dict) -> tuple[dict | None, bool]:
         flat = now.replace(tzinfo=None)
@@ -959,7 +1014,8 @@ class LifeStep:
         win_start = min((x["start"] for x in tasks.values() if x.get("start")), default=None) or flat
         win_end = max(win_start, flat) + datetime.timedelta(hours=HORIZON_HOURS)
         night = win_start.hour >= NIGHT_FROM or win_start.hour < NIGHT_UNTIL
-        pools = self._pools()
+        frames_data = self._frames()
+        arc = self._archive()
         store = getattr(self, "things", None)
         shelf = None
         if store is not None:
@@ -979,16 +1035,18 @@ class LifeStep:
             money=getattr(self, "money", None),
             companion=getattr(self, "companionship", None),
             labels=labels,
+            frames=frames_data,
+            archive=arc,
         )
         win_seed = draw_window(
             date_text,
             start=win_start,
-            end=win_end,
             labels=labels,
-            pools=pools,
+            frames=frames_data,
             seed=seed,
             history=seeds_all,
             world=self.world,
+            archive=arc,
             ctx=ctx,
             offered=self._offered_for(date_text),
             home=self.home,
@@ -1155,53 +1213,90 @@ class LifeStep:
 
     @staticmethod
     def _build_candidate_catalog(seed: dict, labels: dict, night: bool = False) -> dict[str, dict]:
-        """为本轮给模型的每条插曲/消遣/闲置/意外分配唯一短编号（T1/G1/P1/I1/A1），供 from 精确引用与结构化校验。"""
+        """为本轮 V2 框架/双人/闲着/意外/转折候选分配唯一短编号（T1/G1/I1/A1/F1），供 from 精确引用与结构化校验。"""
         if not isinstance(seed, dict):
             return {}
         catalog: dict[str, dict] = {}
-        per_bot, together = twists_of(seed, night)
         t_idx = 0
-        t_kind = "night_twist" if night else "twist"
+        per_bot = seed.get("frames") if isinstance(seed.get("frames"), dict) else {}
         for bot, items in per_bot.items():
             if bot and bot not in labels:
                 continue
-            for raw_txt in items or []:
-                if not raw_txt:
+            for c in items or ():
+                if not isinstance(c, dict) or not c.get("text"):
                     continue
                 t_idx += 1
-                catalog[f"T{t_idx}"] = {"kind": t_kind, "text": str(raw_txt), "bot": str(bot or "")}
+                catalog[f"T{t_idx}"] = {
+                    "kind": str(c.get("kind") or "frame"),
+                    "text": str(c["text"]),
+                    "bot": str(bot or ""),
+                    "frame_id": str(c.get("frame_id") or ""),
+                    "frame_name": str(c.get("frame_name") or ""),
+                    "item_id": str(c.get("item_id") or ""),
+                    "category": str(c.get("category") or ""),
+                    "short": bool(c.get("short")),
+                    "big": bool(c.get("big")),
+                    "wx_hint": str(c.get("wx_hint") or ""),
+                    "when": str(c.get("when") or ""),
+                    "link": str(c.get("link") or ""),
+                    "tags": list(c.get("tags") or ()),
+                    "mood_states": list(c.get("mood_states") or ()),
+                    "progress_notes": list(c.get("progress_notes") or ()),
+                }
         g_idx = 0
-        for raw_txt in together or []:
-            if not raw_txt:
+        for c in (seed.get("together") or ()):
+            if not isinstance(c, dict) or not c.get("text"):
                 continue
             g_idx += 1
-            catalog[f"G{g_idx}"] = {"kind": "together", "text": str(raw_txt), "bot": ""}
-        pastimes = seed.get("pastimes") if isinstance(seed.get("pastimes"), dict) else {}
-        p_idx = 0
-        for bot, items in pastimes.items():
-            if bot not in labels:
-                continue
-            for raw_txt in items or []:
-                if not raw_txt:
-                    continue
-                p_idx += 1
-                catalog[f"P{p_idx}"] = {"kind": "pastime", "text": str(raw_txt), "bot": str(bot)}
-        idles = seed.get("night_idles") if night and isinstance(seed.get("night_idles"), dict) else seed.get("idles")
-        idles = idles if isinstance(idles, dict) else {}
+            catalog[f"G{g_idx}"] = {
+                "kind": "together",
+                "text": str(c["text"]),
+                "bot": "",
+                "frame_id": str(c.get("frame_id") or ""),
+                "frame_name": str(c.get("frame_name") or ""),
+                "item_id": str(c.get("item_id") or ""),
+                "category": str(c.get("category") or ""),
+                "short": bool(c.get("short")),
+                "big": bool(c.get("big")),
+                "wx_hint": str(c.get("wx_hint") or ""),
+                "when": str(c.get("when") or ""),
+                "link": str(c.get("link") or ""),
+                "tags": list(c.get("tags") or ()),
+                "mood_states": list(c.get("mood_states") or ()),
+                "progress_notes": list(c.get("progress_notes") or ()),
+            }
         i_idx = 0
+        idles = seed.get("idles") if isinstance(seed.get("idles"), dict) else {}
         i_kind = "night_idle" if night else "idle"
         for bot, items in idles.items():
             if bot not in labels:
                 continue
-            for raw_txt in items or []:
-                if not raw_txt:
+            for c in items or ():
+                if not isinstance(c, dict) or not c.get("text"):
                     continue
                 i_idx += 1
-                catalog[f"I{i_idx}"] = {"kind": i_kind, "text": str(raw_txt), "bot": str(bot)}
+                catalog[f"I{i_idx}"] = {
+                    "kind": str(c.get("kind") or i_kind),
+                    "text": str(c["text"]),
+                    "bot": str(bot),
+                    "frame_id": str(c.get("frame_id") or ""),
+                    "frame_name": str(c.get("frame_name") or ""),
+                    "item_id": str(c.get("item_id") or ""),
+                    "category": "idle",
+                    "wx_hint": str(c.get("wx_hint") or ""),
+                    "tags": list(c.get("tags") or ()),
+                }
         if seed.get("accident") and not night:
-            catalog["A1"] = {"kind": "accident", "text": str(seed["accident"]), "bot": ""}
+            catalog["A1"] = {"kind": "accident", "text": str(seed["accident"]), "bot": "", "frame_id": "", "item_id": ""}
         for f_idx, f_item in enumerate([x for x in (seed.get("foiled") or []) if isinstance(x, dict) and x.get("want")], 1):
-            catalog[f"F{f_idx}"] = {"kind": "foiled", "text": str(f_item["want"]), "bot": str(f_item.get("bot") or "")}
+            catalog[f"F{f_idx}"] = {
+                "kind": "foiled",
+                "text": str(f_item["want"]),
+                "bot": str(f_item.get("bot") or ""),
+                "frame_id": str(f_item.get("frame_id") or ""),
+                "frame_name": str(f_item.get("frame_name") or ""),
+                "item_id": str(f_item.get("item_id") or ""),
+            }
         return catalog
 
     @classmethod
@@ -1211,35 +1306,37 @@ class LifeStep:
         labels: dict,
         night: bool = False,
         cand_map: dict | None = None,
-        pools_data: dict | None = None,
+        frames_data: list[dict] | None = None,
+        pools_data=None,
         crisis_active: bool = False,
     ) -> str:
-        """当天的随机起点，每条候选带唯一短编号（如 [T1]、[P1]、[I1]），供模型在 from 字段里精确填写。"""
+        """当天的随机起点与 V2 框架候选（含短编号 [T1]/[G1]/[I1]/[A1]/[F1] 及对应地点/手艺历史进度）。"""
         if cand_map is None:
             cand_map = cls._build_candidate_catalog(seed, labels, night)
-        code_of: dict[tuple[str, str], str] = {}
-        for code, meta in (cand_map or {}).items():
-            code_of[(str(meta.get("bot") or ""), str(meta.get("text") or ""))] = code
-        shorts = short_set(pools_data)
-        bigs = big_set(pools_data)
-        wx_hints = seed.get("wx_hints") if isinstance(seed.get("wx_hints"), dict) else {}
 
-        def _fmt_cand(bot_key: str, raw_txt: str, body_txt: str) -> str:
-            code = code_of.get((bot_key, raw_txt), "")
+        def _fmt_meta_cand(code: str, meta: dict) -> list[str]:
             tags: list[str] = []
-            if raw_txt in bigs:
+            if meta.get("big"):
                 tags.append("大活·可干半天~一整天：单段≥45分钟可至3~4小时，中间可吃饭歇息后用 continue 接着干透")
-            elif raw_txt in shorts:
+            elif meta.get("short"):
                 tags.append("短事·5~10分钟、1~2步写完，勿凑半小时")
-            wx_h = str(wx_hints.get(raw_txt) or "").strip()
+            when_s = str(meta.get("when") or "").strip()
+            if when_s:
+                tags.append(when_s)
+            wx_h = str(meta.get("wx_hint") or "").strip()
             if wx_h:
                 tags.append(wx_h)
+            fname = str(meta.get("frame_name") or "").strip()
+            ftag = f"【{fname}】" if fname else ""
             size_tag = f"（{'；'.join(tags)}）" if tags else ""
-            if code:
-                return f"[{code}]{size_tag} {body_txt}"
-            return f"{size_tag}{body_txt}"
+            head = f"[{code}]{ftag}{size_tag} {meta.get('text') or ''}"
+            out_lines = [head]
+            pnotes = meta.get("progress_notes") or []
+            if pnotes:
+                out_lines.append("    ↳ 此前进度：" + " ｜ ".join(pnotes) + "（接着往前推进，别重复已做过的事）")
+            return out_lines
 
-        lines = ["今天的情况（系统随机给的，采用某条候选时段内 from 直接填它前面的短编号如 \"T1\"、\"P1\"、\"I1\"）："]
+        lines = ["今天的情况（系统按地点框架与当下天气/家底抽出的候选；采用时 from 直接填短编号如 \"T1\"、\"G1\"、\"I1\"）："]
         if seed.get("weather"):
             lines.append("- 天气：%s" % seed["weather"])
         if seed.get("tone"):
@@ -1262,68 +1359,72 @@ class LifeStep:
             lines.append(
                 "- %s感情很好：不写她们之间吵架、闹别扭、冷战或互相误会。" % "和".join(names)
             )
-        per_bot, together = twists_of(seed, night)
-        when = seed.get("when") if isinstance(seed.get("when"), dict) else when_map(default_pools())
-        rows = []
-        for bot, items in per_bot.items():
-            if not items or (bot and bot not in labels):
+
+        action_lines: list[str] = []
+        for bot, lbl in labels.items():
+            bot_codes = [
+                (code, meta) for code, meta in (cand_map or {}).items()
+                if code.startswith("T") and meta.get("bot") == bot
+            ]
+            if not bot_codes:
                 continue
-            tagged = [_fmt_cand(str(bot or ""), str(x), with_when(x, when)) for x in items]
-            rows.append("%s：%s" % (labels.get(bot) or bot, "；".join(tagged)) if bot else "；".join(tagged))
-        if together:
-            tagged_tog = [_fmt_cand("", str(x), with_when(x, when)) for x in together]
-            rows.append("两人一起：%s" % "；".join(tagged_tog))
-        if rows:
+            action_lines.append(f"  - {lbl}：")
+            for code, meta in bot_codes:
+                for sub in _fmt_meta_cand(code, meta):
+                    action_lines.append("    " + sub)
+        tog_codes = [(code, meta) for code, meta in (cand_map or {}).items() if code.startswith("G")]
+        if tog_codes:
+            action_lines.append("  - 两人一起：")
+            for code, meta in tog_codes:
+                for sub in _fmt_meta_cand(code, meta):
+                    action_lines.append("    " + sub)
+
+        if action_lines:
             lines.append(
-                "- %s这阵子必须优先采纳的插曲候选（已按接下来几小时的天色、海温与家里真实库存筛过，采用时 from 填短编号如 \"T1\" / \"G1\"）：\n%s\n"
-                "  **硬要求**：除正在睡觉、赶饭点、执行既有打算（intent）、处理紧急生火/缺粮缺水、**主人情绪不佳/正在对症反思补救期间，或船屋正处于未解严令/冲突/看管/有人被打晕或被制住等待主人处置期间**外，凡本轮有空闲做事段的成员，**必须从上方插曲/双人候选中至少挑 1 件自然写进 segments（严禁跳过全部插曲去填 \"self\" 硬凑数柴火、擦玻璃、盘柜子这类空转家务水段，程序会直接打回重写！）**。\n"
-                "  **时长规则**：每步按真实常识几分钟就写几分钟（严禁把 1~3 分钟小动作硬凑成 15~30 分钟）；标了「短事」的 1~2 步、总计 3~12 分钟；标了「大活」的单段至少 ≥45 分钟（可写 1.5~3.5 小时，并允许跨多段中间吃饭歇息后用 `continue:前段事` 干完大半天或一整天直到堆满/完工）；其余未标短事的插曲候选按常理写足 ≥15 分钟；闲着一段最长可写 3 小时（180 分钟），养病或没事时直接用闲着写到截止时刻，期间顺手小动作可写成闲着里的 1~5 分钟小步。\n"
-                "  **天气时段规则**：若某候选标了「仅 HH:MM–HH:MM …时可用」，采用时**必须排在标明的时间段内**（不能把浓雾/雨雪插曲排到雾已散或未下雪的钟点，程序会按该段真实钟点天气复核并打回重写）。\n"
+                "- %s这阵子优先采纳的活动候选（已按天气、海温、冷却与真实因果筛过，采用时 from 填短编号如 \"T1\" / \"G1\"）：\n%s\n"
+                "  **硬要求**：除正在睡觉、赶饭点、本轮已有 ≥60 分钟既定正事（做饭吃饭/执行 intent/练 training/接续 continue）、处理紧急生火/缺粮缺水、**主人情绪不佳/正在对症反思补救期间，或船屋正处于未解严令/冲突/看管期间**外，凡本轮有空闲做事段的成员，**必须从上方候选中至少挑 1 件自然写进 segments（严禁跳过全部候选去填 \"self\" 硬凑数柴火、擦玻璃、盘柜子这类空转家务水段！）**。\n"
+                "  **时长规则**：每步按真实常识几分钟就写几分钟（严禁把 1~3 分钟小动作硬凑成 15~30 分钟）；标了「短事」的 1~2 步、总计 3~12 分钟；标了「大活」的单段至少 ≥45 分钟（可写 1.5~3.5 小时，并允许跨多段中间吃饭歇息后用 `continue:前段事` 干透）；其余未标短事的候选按常理写足 ≥15 分钟；闲着一段最长可写 3 小时（180 分钟）。\n"
+                "  **天气时段规则**：若某候选标了「仅 HH:MM–HH:MM …时可用」，采用时**必须排在标明的时间段内**（程序会按该段真实钟点天气复核）。\n"
                 "  注：采纳候选时若某处细节与真实库存略有出入，只按真实家底微调说法或改选本轮另一条候选，绝不凭空编造「之前攒的/柜底翻出的」物件。" % (
-                    "今晚" if night else "眼下", "\n".join("  - " + row for row in rows))
+                    "今晚" if night else "眼下", "\n".join(action_lines))
             )
-        pastimes = seed.get("pastimes") if isinstance(seed.get("pastimes"), dict) else {}
-        rows = []
-        for bot, items in pastimes.items():
-            if not items or bot not in labels:
-                continue
-            tagged = [_fmt_cand(str(bot), str(x), str(x)) for x in items]
-            rows.append("%s：%s" % (labels.get(bot) or bot, "；".join(tagged)))
-        if rows:
-            lines.append("- 手边的消遣（今天在家闲下来时会拿起来做的，采用时 from 填短编号如 \"P1\"）：\n%s" % "\n".join("  - " + row for row in rows))
-        idles = seed.get("night_idles") if night and isinstance(seed.get("night_idles"), dict) else seed.get("idles")
-        idles = idles if isinstance(idles, dict) else {}
-        rows = []
-        for bot, items in idles.items():
-            if not items or bot not in labels:
+        else:
+            lines.append(
+                "- %s暂无额外随机活动候选（均在冷却或受当下天气/家底门禁限制）：无需硬编水段，顺着当下日常作息、推进既有打算/在练的事，或自然写安静闲着即可。"
+                % ("今晚" if night else "眼下")
+            )
+
+        idle_rows = []
+        for bot, lbl in labels.items():
+            i_codes = [
+                (code, meta) for code, meta in (cand_map or {}).items()
+                if code.startswith("I") and meta.get("bot") == bot
+            ]
+            if not i_codes:
                 continue
             tagged = []
-            for x in items:
-                raw_x = str(x)
-                c = code_of.get((str(bot), raw_x), "")
-                wh = str(wx_hints.get(raw_x) or "").strip()
+            for code, meta in i_codes:
+                wh = str(meta.get("wx_hint") or "").strip()
                 wh_tag = f"（{wh}）" if wh else ""
-                tagged.append(f"[{c}]{wh_tag} {raw_x}" if c else f"{wh_tag}{raw_x}")
-            rows.append("%s：%s" % (labels.get(bot) or bot, "；".join(tagged)))
-        if rows:
+                tagged.append(f"[{code}]{wh_tag} {meta.get('text') or ''}")
+            idle_rows.append("%s：%s" % (lbl, "；".join(tagged)))
+        if idle_rows:
             lines.append("- %s闲着的样子（state=\"闲着\" 时按这里写，from 填短编号如 \"I1\"）：\n%s" % (
-                "今晚" if night else "今天", "\n".join("  - " + row for row in rows)))
+                "今晚" if night else "今天", "\n".join("  - " + row for row in idle_rows)))
+
         if seed.get("accident") and not night:
-            acc_tag = f"[{code_of.get(('', str(seed['accident'])), 'A1')}] "
             lines.append(
-                "- 今天会碰上一件意外：%s%s。上面今天的条目里还没有的话，挑个合适的时段写进去（from 填 \"A1\"），当天能收场；"
-                "已经写过就别再写。" % (acc_tag, seed["accident"])
+                "- 今天会碰上一件意外：[A1] %s。上面今天的条目里还没有的话，挑个合适的时段写进去（from 填 \"A1\"），当天能收场；"
+                "已经写过就别再写。" % seed["accident"]
             )
         foiled = [x for x in (seed.get("foiled") or []) if isinstance(x, dict) and x.get("want") and x.get("why")]
         if foiled:
             f_rows = []
-            for item in foiled:
+            for f_idx, item in enumerate(foiled, 1):
                 f_bot = str(item.get("bot") or "")
                 who_lbl = labels.get(f_bot) or f_bot or "她们"
-                f_code = code_of.get((f_bot, str(item["want"])), "")
-                tag_hint = f"[{f_code}] " if f_code else ""
-                f_rows.append("  - %s%s：原本起念想「%s」，结果%s便打消念头改干别的。" % (
-                    tag_hint, who_lbl, item["want"], item["why"],
+                f_rows.append("  - [F%d] %s：原本起念想「%s」，结果%s便打消念头改干别的。" % (
+                    f_idx, who_lbl, item["want"], item["why"],
                 ))
             lines.append(
                 "- 本轮可顺手写的临时小转折（若与眼下紧要安排冲突可不用；采用时 from 填短编号如 \"F1\"，"
@@ -1909,6 +2010,19 @@ class LifeStep:
                     is_old = date_offset >= 1 or (ended is not None and ended <= cutoff)
                     if is_old and item.get("idle") and not item.get("asked"):
                         continue
+                    # 昨日瘦身：跳过纯琐碎的已抽随机小事/夜生活/消遣段（保留动了物品/食物/钱/打算/在练/睡觉的段），
+                    # 避免小模型把昨晚的纸条、烤鱼干、夜游当成范本照搬；有价值的地点/手艺进展已按框架精准附在候选下方。
+                    if date_offset >= 1 and not is_sleep(item) and not item.get("asked"):
+                        _orig_k = str(((item.get("origin") or {}) if isinstance(item.get("origin"), dict) else {}).get("kind") or "")
+                        _has_state_chg = bool(
+                            (item.get("things") or [])
+                            or (item.get("items") or [])
+                            or (item.get("money") or [])
+                            or item.get("intent")
+                            or item.get("training")
+                        )
+                        if _orig_k in DRAWN_ORIGIN_KINDS and not _has_state_chg:
+                            continue
                     # event_text_at 内部 detail_of 已包含 place，不再重复前置拼接 place
                     body = event_text_at(item, flat)
                     if is_old:
@@ -2344,14 +2458,14 @@ class LifeStep:
                 else:
                     sealed_cnt = 0
 
-                cand_groups = set()
+                cand_tags: set[str] = set()
                 cur_cands = getattr(self, "_last_cand_map", None)
                 if isinstance(cur_cands, dict):
-                    gmap = group_map(self._pools())
                     for c_meta in cur_cands.values():
-                        c_txt = str((c_meta or {}).get("text") or "")
-                        if c_txt:
-                            cand_groups.add(cool_key(c_txt, gmap))
+                        if isinstance(c_meta, dict):
+                            for tg in (c_meta.get("tags") or ()):
+                                if tg:
+                                    cand_tags.add(str(tg))
 
                 days_salv = live_ctx.get("days_since_salvage")
                 dive_wx_ok = bool(
@@ -2366,10 +2480,10 @@ class LifeStep:
                 topic_hints: list[str] = []
                 if not live_ctx.get("has_winter_gear") and "winter_gear" not in pend_topics and asked_by_topic["winter_gear"] < topic_ask_limit("winter_gear"):
                     topic_hints.append("`winter_gear`「置办过冬大件打听到了行情」")
-                if "打捞所" in cand_groups and "salvage_order" not in pend_topics and asked_by_topic["salvage_order"] < topic_ask_limit("salvage_order"):
+                if "captain_salvage_order" in cand_tags and "salvage_order" not in pend_topics and asked_by_topic["salvage_order"] < topic_ask_limit("salvage_order"):
                     topic_hints.append("`salvage_order`「有人来打捞船找船长接单/大宗超限卖货或寄卖」")
                 if (
-                    ("小潜艇" in cand_groups or (days_salv is not None and float(days_salv) >= 3 and dive_wx_ok))
+                    ("captain_dive_outing" in cand_tags or (days_salv is not None and float(days_salv) >= 3 and dive_wx_ok))
                     and "dive_outing" not in pend_topics
                     and asked_by_topic["dive_outing"] < topic_ask_limit("dive_outing")
                 ):
@@ -2534,7 +2648,7 @@ class LifeStep:
         self._last_cand_map = self._build_candidate_catalog(win_seed, labels, night) if win_seed else {}
         crisis_now = bool(self._crisis_context(now.replace(tzinfo=None)))
         seed_text = self._seed_text(
-            win_seed, labels, night, cand_map=self._last_cand_map, pools_data=self._pools(),
+            win_seed, labels, night, cand_map=self._last_cand_map, frames_data=self._frames(),
             crisis_active=crisis_now,
         ) if win_seed else ""
         weather_text = ""
@@ -2704,7 +2818,11 @@ class LifeStep:
             self._last_apply_aborted_by_world = True
             return None, cur_text, cur_thought, ["在途世界线或打算已变动"]
         data = llm.extract_json(cur_text)
-        errors = ["返回内容不是合法的 JSON 对象"] if not isinstance(data, dict) else self.validate_payload(data, tasks, moment, master_replied=master_replied)
+        if not isinstance(data, dict):
+            hard_errs, soft_warns = ["返回内容不是合法的 JSON 对象"], []
+        else:
+            hard_errs, soft_warns = self.validate_payload_split(data, tasks, moment, master_replied=master_replied)
+        errors = hard_errs + soft_warns
         for retry_idx in range(1, MAX_VALIDATE_RETRIES + 1):
             if not errors:
                 return data, cur_text, cur_thought, []
@@ -2740,7 +2858,18 @@ class LifeStep:
                 self._last_apply_aborted_by_world = True
                 return None, cur_text, cur_thought, ["在途世界线或打算已变动"]
             data = llm.extract_json(cur_text)
-            errors = ["返回内容不是合法的 JSON 对象"] if not isinstance(data, dict) else self.validate_payload(data, tasks, moment, master_replied=master_replied)
+            if not isinstance(data, dict):
+                hard_errs, soft_warns = ["返回内容不是合法的 JSON 对象"], []
+            else:
+                hard_errs, soft_warns = self.validate_payload_split(data, tasks, moment, master_replied=master_replied)
+            # 从第 1 次重试返回起（retry_idx >= 1），剥离软风格告警仅保留硬错误，避免循环打回整包报废
+            if not hard_errs and soft_warns:
+                logger.info(
+                    "[super_enhance/world] %s第 %d 次重试硬校验已全部通过，放行 %d 条软告警：%s",
+                    log_prefix, retry_idx, len(soft_warns), "；".join(soft_warns[:3]),
+                )
+                return data, cur_text, cur_thought, []
+            errors = hard_errs
         return (data if not errors else None), cur_text, cur_thought, errors
 
     def _get_idea_flush_lock(self) -> asyncio.Lock:
@@ -3300,26 +3429,41 @@ class LifeStep:
         _dedup_joint_proactive(written_by_bot, now=now, world=self.world)
 
     def validate_payload(self, data: dict, tasks: dict, now: datetime.datetime, *, master_replied: bool = False) -> list[str]:
-        """纯结构化字段与库存一致性校验（不扫正文关键词、不做静默兜底修补）。返回报错列表，为空即合法。"""
+        """纯结构化字段与库存一致性校验（兼容入口：合并返回硬错误 + 软告警）。"""
+        hard, soft = self.validate_payload_split(data, tasks, now, master_replied=master_replied)
+        return hard + soft
+
+    def validate_payload_split(self, data: dict, tasks: dict, now: datetime.datetime, *, master_replied: bool = False) -> tuple[list[str], list[str]]:
+        """纯结构化字段与库存一致性校验，按 (hard_errors, soft_warnings) 分级返回，防止软告警引发死循环打回。"""
         if not isinstance(data, dict):
-            return ["顶层必须是 JSON 对象"]
+            return ["顶层必须是 JSON 对象"], []
         segments = data.get("segments")
         if not isinstance(segments, dict):
-            return ["缺少顶层 segments 对象"]
+            return ["缺少顶层 segments 对象"], []
 
         flat = now.replace(tzinfo=None)
         date_text = flat.date().isoformat()
         end_current = data.get("end_current") if isinstance(data.get("end_current"), dict) else {}
-        day_seed = self._seed_for(date_text) if self.seed_log is not None else None
         win_seed = getattr(self, "_last_window_seed", None)
-        seed = self._merge_origin_seeds(win_seed, day_seed)
+        day_seed = self._seed_for(date_text) if self.seed_log is not None else None
+        seed = win_seed if isinstance(win_seed, dict) else (day_seed if isinstance(day_seed, dict) else {})
         cand_map = getattr(self, "_last_cand_map", None)
-        pools_data = self._pools()
-        pool_meta: dict[str, dict] = {}
-        for p_kind in ("twists", "night_twists", "together", "pastimes", "idles", "night_idles"):
-            for p_row in pools_data.get(p_kind) or []:
-                if isinstance(p_row, dict) and p_row.get("text"):
-                    pool_meta[str(p_row["text"])] = p_row
+        frames_data = self._frames()
+        _f_map, item_by_id, _ = index_frames(frames_data)
+        t2i = text_to_item_map(frames_data)
+
+        def _item_meta(orig_dict: dict) -> dict | None:
+            if not isinstance(orig_dict, dict):
+                return None
+            iid = str(orig_dict.get("item") or "")
+            if iid and iid in item_by_id:
+                return item_by_id[iid]
+            txt = str(orig_dict.get("text") or "").strip()
+            if txt and txt in t2i:
+                return item_by_id.get(t2i[txt][1])
+            return None
+
+        soft_warnings: list[str] = []
 
         store = getattr(self, "things", None)
         try:
@@ -3755,6 +3899,7 @@ class LifeStep:
             bot_has_partner = False
             bot_resolved_origins: list[dict] = []
             bot_self_filler_cnt = 0
+            bot_busy_minutes = 0.0
 
             for idx, raw, seg_start, seg_end, st_code in bot_kept:
                 tag = f"{who_lbl}第{idx}段（{fmt_time(seg_start)[11:16]}）"
@@ -4041,12 +4186,12 @@ class LifeStep:
                     errors.append(f"{tag}：training={raw_training!r} 不是当前有效的在练编号")
 
                 raw_from = str(raw.get("from") or "").strip()
-                orig = origin_of(raw_from, bot, seed, intent=intent_id, training=training_id, pools_data=pools_data, cand_map=cand_map)
+                orig = origin_of(raw_from, bot, seed, intent=intent_id, training=training_id, frames=frames_data, cand_map=cand_map)
                 cand_key = raw_from.strip("[]【】()（）").upper()
                 cand_entry = cand_map.get(cand_key) if isinstance(cand_map, dict) else None
                 if orig["kind"] in ("", "unmatched"):
                     errors.append(
-                        f"{tag}：from={raw_from!r} 无效（严禁留空或填栏目标题；必须填上方候选编号如 \"T1\"/\"G1\"/\"P1\"/\"I1\"/\"F1\"/\"A1\"，"
+                        f"{tag}：from={raw_from!r} 无效（严禁留空或填栏目标题；必须填上方候选编号如 \"T1\"/\"G1\"/\"I1\"/\"F1\"/\"A1\"，"
                         f"或枚举 \"routine\" / \"intent\" / \"promise\" / \"rule\" / \"training\" / \"continue:前段事\" / \"self\"）"
                     )
                 elif cand_entry is not None and cand_entry.get("bot") not in ("", bot) and cand_entry.get("bot") not in [str(x) for x in (raw.get("with") or [])]:
@@ -4055,36 +4200,39 @@ class LifeStep:
                     errors.append(f"{tag}：from 填了 intent，但 intent 字段未填有效的打算编号")
                 elif orig["kind"] == "training" and not training_id:
                     errors.append(f"{tag}：from 填了 training，但 training 字段未填有效的在练编号")
-                elif cand_entry is not None and cand_key in bot_used_cands and orig["kind"] not in ("idle", "night_idle"):
+                elif cand_entry is not None and cand_key in bot_used_cands and orig["kind"] not in V2_IDLE_ORIGIN_KINDS:
                     errors.append(f"{tag}：同一人在本轮补写里不能重复使用候选编号 {raw_from!r}（第二段请填 \"continue:前段事\"）")
                 else:
                     if cand_entry is not None:
                         bot_used_cands.add(cand_key)
                     bot_resolved_origins.append(orig)
-                    if st_code == "do" and orig["kind"] in ("twist", "night_twist", "together", "pastime"):
-                        p_info = pool_meta.get(orig["text"])
+                    seg_dur_min = max(0.0, (seg_end - seg_start).total_seconds() / 60.0)
+                    if st_code == "do" and orig["kind"] in ("routine", "intent", "training", "continue", "promise", "rule"):
+                        bot_busy_minutes += seg_dur_min
+                    if st_code == "do" and orig["kind"] in V2_ACTION_ORIGIN_KINDS:
+                        p_info = _item_meta(orig)
                         if isinstance(p_info, dict):
-                            seg_mins = round((seg_end - seg_start).total_seconds() / 60.0)
+                            seg_mins = round(seg_dur_min)
                             if p_info.get("short"):
                                 if seg_mins > 15:
-                                    errors.append(
+                                    soft_warnings.append(
                                         f"{tag}：候选「{orig['text'][:18]}…」标为短事（5~10分钟），写了 {seg_mins} 分钟过长，"
                                         f"请压缩为 1~2 步、总计 ≤15 分钟（勿把拿放归位硬凑时间）"
                                     )
                             elif p_info.get("big"):
                                 if until is None and seg_mins < 45:
-                                    errors.append(
+                                    soft_warnings.append(
                                         f"{tag}：候选「{orig['text'][:18]}…」标为大活（可干半天~一整天），只写了 {seg_mins} 分钟过短，"
                                         f"请扎实展开 ≥45 分钟（可写 1.5~3.5 小时或跨多段用 continue 接着干透）"
                                     )
                             elif until is None and seg_mins < 15:
-                                errors.append(
+                                soft_warnings.append(
                                     f"{tag}：候选「{orig['text'][:18]}…」不是短事，只写了 {seg_mins} 分钟过于敷衍，"
                                     f"请按常理写足 ≥15 分钟"
                                 )
                     # 落盘前按该段实际排出的 [seg_start, seg_end] 二次复核气象门禁，杜绝变天期把大雾/雨雪插曲错排到已散雾/晴朗钟点
-                    if orig["kind"] in ("twist", "night_twist", "together", "pastime", "idle", "night_idle"):
-                        p_wx = pool_meta.get(orig["text"])
+                    if orig["kind"] in DRAWN_ORIGIN_KINDS:
+                        p_wx = _item_meta(orig)
                         if isinstance(p_wx, dict):
                             wx_err = check_item_wx_at(
                                 p_wx,
@@ -4094,7 +4242,7 @@ class LifeStep:
                                 weather_of=self._weather_text_of(),
                             )
                             if wx_err:
-                                wx_h = str(((seed or {}).get("wx_hints") or {}).get(orig["text"]) or "").strip()
+                                wx_h = str((cand_entry or {}).get("wx_hint") or format_wx_window_hint(p_wx, getattr(self, "_last_live_ctx", None)) or "").strip()
                                 tip = f"（该候选{wx_h}）" if wx_h else ""
                                 errors.append(
                                     f"{tag}：候选「{orig['text'][:18]}…」{wx_err}{tip}，请改排到对应天气时段或换选当前时段可用的候选"
@@ -4125,14 +4273,14 @@ class LifeStep:
                     ):
                         if orig["kind"] == "self":
                             bot_self_filler_cnt += 1
-                        seg_mins_empty = round((seg_end - seg_start).total_seconds() / 60.0)
+                        seg_mins_empty = round(seg_dur_min)
                         if (
                             not (raw.get("items") or [])
                             and not (raw.get("with") or [])
                             and raw.get("send_msg") is not True
                             and seg_mins_empty > 30
                         ):
-                            errors.append(
+                            soft_warnings.append(
                                 f"{tag}「{clean_text(raw.get('doing'), 24)}」（{seg_mins_empty}分钟）：这段没有开火、没有动食物/物品/钱、也没有同行人，"
                                 f"什么都没改变却超过 30 分钟；请改写成「闲着」（可带顺手小步），或按真实耗时缩到 ≤30 分钟"
                             )
@@ -4392,7 +4540,7 @@ class LifeStep:
                         and str(ra.get("place") or "").strip() == str(rb.get("place") or "").strip()
                         and [str(x) for x in (ra.get("with") or [])] == [str(x) for x in (rb.get("with") or [])]
                     ):
-                        errors.append(
+                        soft_warnings.append(
                             f"{who_lbl}第{ia}~{ib}段：连续两段同地「闲着」合计仅 {round(tot_idle_min)} 分钟（≤{MAX_IDLE_MINUTES} 分钟），"
                             f"请直接合并成一整段闲着（中间顺手小动作可写成 steps 里的 1~5 分钟小步），不要拆开"
                         )
@@ -4438,37 +4586,35 @@ class LifeStep:
                 for _idx, _raw, _s, _e, _st_code in bot_kept
                 if isinstance(_raw, dict)
             )
-            if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not bot_has_sleep and not bot_mood_exempt and not bot_health_exempt and not bot_crisis_exempt:
+            bot_busy_exempt = bot_busy_minutes >= 60.0
+            if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not bot_has_sleep and not bot_mood_exempt and not bot_health_exempt and not bot_crisis_exempt and not bot_busy_exempt:
+                action_kinds = V2_ACTION_ORIGIN_KINDS | {"accident", "foiled"}
                 avail_twist_codes = [
                     code for code, meta in cand_map.items()
                     if isinstance(meta, dict)
-                    and meta.get("kind") in ("twist", "night_twist", "together", "accident", "foiled")
+                    and meta.get("kind") in action_kinds
                     and meta.get("bot") in ("", bot)
                 ]
-                has_twist_pick = any(
-                    o["kind"] in ("twist", "night_twist", "together", "accident", "foiled")
-                    for o in bot_resolved_origins
-                )
-                has_pastime_pick = any(o["kind"] == "pastime" for o in bot_resolved_origins)
-                if avail_twist_codes and not has_twist_pick and (not has_pastime_pick or bot_self_filler_cnt >= 2):
+                has_twist_pick = any(o["kind"] in action_kinds for o in bot_resolved_origins)
+                if avail_twist_codes and not has_twist_pick:
                     codes_str = " / ".join(avail_twist_codes[:6])
-                    errors.append(
+                    soft_warnings.append(
                         f"{who_lbl}本轮有空闲时段且写了 {bot_self_filler_cnt} 段纯自拟水段（from=\"self\"），"
-                        f"却一条上方插曲/双人候选（{codes_str}）都没采纳；严禁跳过插曲池去编数柴/擦灰/擦玻璃类空转家务，"
+                        f"却一条上方活动/双人候选（{codes_str}）都没采纳；严禁跳过候选池去编数柴/擦灰/擦玻璃类空转家务，"
                         f"请把其中至少 1 段改为采纳上方候选并填入对应短编号"
                     )
 
-            # 按池子条目的结构化 link 核对是否漏写对应的段属性
+            # 按框架子项的结构化 link 核对是否漏写对应的段属性
             for orig in bot_resolved_origins:
-                if orig["kind"] not in ("twist", "night_twist", "together", "pastime"):
+                if orig["kind"] not in V2_ACTION_ORIGIN_KINDS:
                     continue
                 shared_ok = orig["kind"] == "together" or bot_has_partner
                 eff_wood_stove = bot_has_wood_stove or (shared_ok and batch_any["wood_stove"])
 
-                p_row = pool_meta.get(orig["text"]) or {}
+                p_row = _item_meta(orig) or {}
                 p_link = str(p_row.get("link") or "")
                 if p_link == "wood_stove" and seaside and not eff_wood_stove:
-                    errors.append(f"{who_lbl}采用了烧柴炉插曲/消遣「{orig['text']}」，对应段必须填 \"stove\": \"wood\"")
+                    errors.append(f"{who_lbl}采用了烧柴炉活动「{orig['text']}」，对应段必须填 \"stove\": \"wood\"")
 
         errors.extend(self._validate_with_symmetry(kept_by_bot))
 
@@ -4569,7 +4715,7 @@ class LifeStep:
                 master_replied=master_replied,
             ))
 
-        return errors
+        return errors, soft_warnings
 
     def apply(
         self,
@@ -4607,8 +4753,10 @@ class LifeStep:
         day_seed = self._seed_for(date_text) if self.seed_log is not None else None
         win_seed = getattr(self, "_last_window_seed", None)
         cand_map = getattr(self, "_last_cand_map", None)
-        seed = self._merge_origin_seeds(win_seed, day_seed)
-        pools_data = self._pools()
+        seed = win_seed if isinstance(win_seed, dict) else (day_seed if isinstance(day_seed, dict) else {})
+        frames_data = self._frames()
+        _f_map_apply, item_by_id_apply, _ = index_frames(frames_data)
+        t2i_apply = text_to_item_map(frames_data)
         store = getattr(self, "things", None)
         try:
             shelf = self._shelf_at(self._things_moment(tasks, flat)) if store is not None else None
@@ -4778,7 +4926,7 @@ class LifeStep:
                 prev_out_with_master = bool(prev_with_master and prev.get("at_home") is False)
                 origin_val = origin_of(
                     raw.get("from"), bot, seed, intent=intent, training=training,
-                    pools_data=pools_data, cand_map=cand_map,
+                    frames=frames_data, cand_map=cand_map,
                 )
                 is_meal_with_master = bool(raw.get("meal") is True and raw.get("at_home") is True and not master_outside_apply)
                 is_promise_with_master = origin_val.get("kind") == "promise"
@@ -4824,15 +4972,15 @@ class LifeStep:
                     if keep_master:
                         with_list.append("master")
                 origin_mood_states = None
-                if isinstance(origin_val, dict) and origin_val.get("text"):
-                    o_txt = str(origin_val["text"])
-                    for p_kind in ("twists", "night_twists", "together", "pastimes", "idles", "night_idles"):
-                        for p_row in (pools_data.get(p_kind) or []):
-                            if isinstance(p_row, dict) and str(p_row.get("text") or "") == o_txt:
-                                origin_mood_states = p_row.get("mood_states") or None
-                                break
-                        if origin_mood_states:
-                            break
+                if isinstance(origin_val, dict):
+                    _iid = str(origin_val.get("item") or "")
+                    _it_row = item_by_id_apply.get(_iid) if _iid else None
+                    if _it_row is None and origin_val.get("text"):
+                        _hit = t2i_apply.get(str(origin_val["text"]).strip())
+                        if _hit:
+                            _it_row = item_by_id_apply.get(_hit[1])
+                    if isinstance(_it_row, dict) and _it_row.get("mood_states"):
+                        origin_mood_states = _it_row.get("mood_states")
                 msg_copy = {
                     "send_msg": raw.get("send_msg"),
                     "msg_at": raw.get("msg_at"),
@@ -5046,7 +5194,7 @@ class LifeStep:
                 missed.append(self.label(bot) or bot)
         _dedup_joint_proactive(written, now=flat, world=self.world)
         self._apply_intent_moves(moves, written, flat)
-        self._record_used_origins(date_text, written, pools_data, foiled=(win_seed or {}).get("foiled"))
+        self._record_used_origins(date_text, written, frames_data, foiled=(win_seed or {}).get("foiled"))
         return written, missed
 
     def _live_inventory_state(self, tasks: dict | None, flat: datetime.datetime, shelf) -> dict:
@@ -5069,6 +5217,8 @@ class LifeStep:
                 money=getattr(self, "money", None),
                 companion=getattr(self, "companionship", None),
                 labels=lbl_map,
+                frames=self._frames(),
+                archive=self._archive(),
             )
         lamp_ok = True
         if self.home == "海边小镇":
@@ -5119,7 +5269,7 @@ class LifeStep:
         win_end = max(win_start, flat) + datetime.timedelta(hours=HORIZON_HOURS)
         inv = self._live_inventory_state(tasks, flat, shelf)
         ctx = inv["ctx"]
-        groups = group_map(self._pools())
+        _fm, _im, _ = index_frames(self._frames())
         nudges: list[str] = []
 
         # 1. 柴炉取暖与炉灰清理（纯读 entry["stove"] == "wood" 与台账草木灰状态）
@@ -5140,8 +5290,15 @@ class LifeStep:
                     continue
                 if en_t >= cutoff_36h:
                     orig = e.get("origin") if isinstance(e.get("origin"), dict) else {}
+                    orig_iid = str(orig.get("item") or "")
+                    orig_tags = ((_im.get(orig_iid) or {}).get("tags") or ()) if orig_iid else ()
                     orig_txt = str(orig.get("text") or "")
-                    if e.get("water") is True or (orig_txt and cool_key(orig_txt, groups) in ("取淡水", "存雨水")):
+                    if (
+                        e.get("water") is True
+                        or orig_iid == "wx_rain_collect"
+                        or "water_collect" in orig_tags
+                        or ("接雨水" in orig_txt or "去打水" in orig_txt or "蓄水塔" in orig_txt)
+                    ):
                         fetched_water_36h = True
                 if en_t >= cutoff_30h and str(e.get("stove") or "") == "wood":
                     wood_count_30h += 1
@@ -5317,30 +5474,11 @@ class LifeStep:
             return ""
         return "船居实况与待办转折（按眼下真实现况触发，挑合时宜的自然融进段落动作与心情里，别写成机械汇报）：\n" + "\n".join(nudges)
 
-    @staticmethod
-    def _merge_origin_seeds(win_seed: dict | None, day_seed: dict | None) -> dict:
-        if not isinstance(win_seed, dict):
-            return day_seed if isinstance(day_seed, dict) else {}
-        if not isinstance(day_seed, dict):
-            return win_seed
-        merged = dict(day_seed)
-        for key in ("twists", "night_twists", "pastimes", "idles", "night_idles"):
-            a = win_seed.get(key) if isinstance(win_seed.get(key), dict) else {}
-            b = day_seed.get(key) if isinstance(day_seed.get(key), dict) else {}
-            merged[key] = {
-                bot: list(dict.fromkeys(list(a.get(bot) or []) + list(b.get(bot) or [])))
-                for bot in set(a) | set(b)
-            }
-        merged["together"] = list(dict.fromkeys(list(win_seed.get("together") or []) + list(day_seed.get("together") or [])))
-        merged["accident"] = win_seed.get("accident") or day_seed.get("accident") or ""
-        merged["wx_hints"] = dict(win_seed.get("wx_hints") or {})
-        return merged
-
     def _record_used_origins(
         self,
         default_date: str,
         written: dict,
-        pools_data: dict | None = None,
+        frames_data: list[dict] | None = None,
         foiled: list | None = None,
     ) -> None:
         if self.seed_log is None or not written:
@@ -5352,9 +5490,12 @@ class LifeStep:
                     continue
                 d_str = str(row.get("start") or "")[:10] or default_date
                 by_day.setdefault(d_str, {}).setdefault(bot, []).append(row)
+        arc = self._archive()
         for d_str, day_written in by_day.items():
             try:
                 day_foiled = foiled if d_str == default_date else None
-                self.seed_log.record_used(d_str, day_written, pools=pools_data, foiled=day_foiled)
+                self.seed_log.record_used(
+                    d_str, day_written, frames=frames_data, foiled=day_foiled, archive=arc,
+                )
             except Exception:
-                logger.warning("[super_enhance/step] 记录当日已采用插曲失败", exc_info=True)
+                logger.warning("[super_enhance/step] 记录当日已采用活动与归档失败", exc_info=True)

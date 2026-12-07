@@ -317,7 +317,7 @@ def _training_text(service, bot: str, now: datetime.datetime) -> str:
         blocks.append(
             (
                 "【在练的事】还没练成的本事。练了多久按%s里真去练了的时段算，够数那一刻就算练成，"
-                "练成后自动记进「后来学会的」；主人改了要求或要练多久、或者说算你练成了，用 training 工具改：\n"
+                "练成后自动记进「后来学会的」：\n"
                 % ("世界线")
             )
             + "\n".join(lines)

@@ -404,6 +404,22 @@ def split_world_text(service, bot: str, now: datetime.datetime) -> tuple[str, st
         logger.warning("[super_enhance/life] 能力清单注入失败", exc_info=True)
 
     # 动态部分严格按「周/天级 → 半天/小时级 → 轮级 → 分钟级实时天气与当前世界线」排列
+    if head and getattr(service, "frame_store", None) is not None:
+        try:
+            from .variety import chat_progress_summary
+            lbl_map = {b: (service.bots.label_for(b) or b) for b in service.enabled_bots()}
+            prog_txt = chat_progress_summary(
+                service.world,
+                service.frame_store.load(),
+                now.date().isoformat(),
+                labels=lbl_map,
+                archive=getattr(service, "frame_archive", None),
+                now_dt=now.replace(tzinfo=None),
+            )
+            if prog_txt:
+                dynamic_blocks.append(prog_txt)
+        except Exception:
+            logger.warning("[super_enhance/life] 地点与手艺近况注入失败", exc_info=True)
     try:
         dynamic_blocks.append(service._training_text(bot, now))
     except Exception:

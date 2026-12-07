@@ -35,7 +35,7 @@ from .sleep_webhook import SleepWebhook
 from ...common.bots import BotRegistry
 from . import view as view_mod
 from . import operations as operations_mod
-from .variety import PoolStore, SeedLog
+from .variety import FrameArchive, FrameStore, SeedLog
 from .world import WorldStore, clean_text, fmt_time, is_event, is_sleep, parse_time
 from .mood_judge import (
     EVENT_JUDGED_ATTR,
@@ -94,7 +94,9 @@ class LifeStateService:
         # 每个人上一次叫开饭的时刻（同一顿饭被截停又重排时别再叫一次）
         self._meal_notified: dict[str, datetime.datetime] = {}
         self.seed_log = SeedLog(self.data_dir / "daily_seeds.json")
-        self.pool_store = PoolStore(self.data_dir / "pools.json")
+        self.frame_store = FrameStore(self.data_dir / "frames.json")
+        self.frame_archive = FrameArchive(self.data_dir / "frame_archive.json")
+        self.pool_store = self.frame_store
         self.recorder = Recorder(
             context, cfg, self.world, self.raw_log,
             label_fn=self.bots.label_for, now_fn=self._now, tz=self.timezone,
@@ -114,7 +116,9 @@ class LifeStateService:
         )
         self.life_step.promises = self.promises
         self.life_step.trainings = self.trainings
-        self.life_step.pool_store = self.pool_store
+        self.life_step.frame_store = self.frame_store
+        self.life_step.frame_archive = self.frame_archive
+        self.life_step.pool_store = self.frame_store
         # 补写的人设后面接「后来的变化」：能力清单关着就不接
         self.life_step.abilities = self.abilities if self.abilities_enabled else None
         self.life_step.recorder = self.recorder

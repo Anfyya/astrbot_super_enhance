@@ -840,6 +840,18 @@
   .pl-zero.open svg.i{transform:rotate(90deg)}
   .pl-off .pl-t{color:var(--t3)}
   .pl-empty{padding:32px 16px;text-align:center;color:var(--t3);font-size:13px}
+  .pl-fr-list{display:flex;flex-direction:column;gap:12px}
+  .pl-fr-h{display:grid;grid-template-columns:minmax(0,1fr) 220px 72px 60px;grid-template-areas:"tx w c a";column-gap:20px;align-items:center;padding:12px var(--card-x);cursor:pointer;background:var(--bg);transition:background-color .12s}
+  .pl-fr-h:hover{background:var(--hover)}
+  .pl-fr-h.on{background:var(--accent-soft)}
+  .pl-fr-title{display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:600;color:var(--t1)}
+  .pl-fr-title svg.i{width:14px;height:14px;color:var(--t3);transition:transform .15s;flex-shrink:0}
+  .pl-fr.open .pl-fr-title svg.i{transform:rotate(90deg)}
+  .pl-fr-notes{padding:8px var(--card-x);background:var(--side);border-top:1px solid var(--line);font-size:12px;line-height:1.65;color:var(--t2);display:flex;flex-direction:column;gap:3px}
+  .pl-fr-b{border-top:1px solid var(--line)}
+  .pl-fr-h .pl-a{opacity:1}
+  .pl-causal-bar{display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed var(--line);font-size:12px;color:var(--t3)}
+  @media (max-width:860px){.pl-fr-h{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"tx a" "w c";row-gap:8px}}
 
   /* ============ 世界线 ============ */
   /* 窄：一列（时间线在前，规矩、打算、作息跟在后面，顶上给跳转）；宽：时间线在左，规矩、打算、作息在右 */
@@ -1957,7 +1969,7 @@
     moneyAccFilter: "all", moneyKindFilter: "all", moneyQ: "", moneyShowAll: false, moneyShowSettled: false, moneyGuideOpen: false,
     ledger: null, ledgerErr: "", ledgerLoading: false, ledEdit: {}, ledShowPast: false, trEdit: {},
     pools: null, poolsErr: "", poolsLoading: false, poolEdit: {}, poolQ: "",
-    poolWho: "", poolKind: "twists", poolSort: store.get("poolSort", "chance"), poolZero: false, poolFlash: "",
+    poolWho: "", poolKind: "all", poolSort: store.get("poolSort", "chance"), poolZero: false, poolFlash: "", poolOpen: {},
     world: null, worldErr: "", worldLoading: false, worldDate: "", worldWho: "", worldBusy: "", worldShowLifted: false, worldShowOldNotes: false, worldShowOldDecs: false, worldShowStatus: false,
     wEdit: {}, cEdit: {}, iEdit: {}, rEdit: {}, nEdit: {}, mEdit: {}, wOpen: {},
     things: null, thingsErr: "", thingsLoading: false, thingsFilter: "now", thingsQ: "", thingsOpen: {}, thingsVoid: {}, tEdit: {}, thingsFocus: "",
@@ -4197,16 +4209,8 @@
     });
   }
 
-  /* ================= 插曲与消遣 ================= */
-  var POOL_NOTES = {
-    twists: "今天发生了一件事：有新鲜感、有结果，重复了扎眼，所以抽过的几天里很难再抽到。",
-    night_twists: "天黑以后在家附近碰上的小事，冷却和白天的插曲一起算。",
-    together: "两个人一起做的事，两人共用一份；谁近来抽到过都算。",
-    pastimes: "闲下来顺手做的习惯：随时能停、停了能接，天天做也不怪，所以冷却轻得多。",
-    idles: "什么也不做、歇着的时候人在哪、怎么待着。补写写白天「闲着」那段就照今天抽到的写，冷却和消遣一样轻。",
-    night_idles: "天黑以后（18 点起）闲着的样子，和白天那份分开抽。冷却和消遣一样轻。"
-  };
-  var POOL_SORTS = [["chance", "按明天抽中"], ["base", "按初始权重"], ["order", "原顺序"]];
+  /* ================= 活动框架与子项（V2 双层引擎） ================= */
+  var POOL_SORTS = [["chance", "按抽中概率"], ["base", "按外层权重"], ["order", "原顺序"]];
 
   // 读不出来时那一块：大字标题、原因、重试按钮
   function errState(title, why, retry) {
@@ -4218,7 +4222,7 @@
     return h("div", { class: wrap }, styles.map(function (s) { return h("div", { class: "sk", style: s }); }));
   }
 
-  // 读一页（插曲与消遣、能力与约定、家里的吃的）：正在读就不重复发；数据没变时跳过无意义重绘
+  // 读一页（活动框架、能力与约定、家里的吃的）：正在读就不重复发；数据没变时跳过无意义重绘
   function loadAuxPage(path, key, view, render, silent, errHead) {
     var loading = key + "Loading", err = key + "Err";
     if (S[loading]) { return Promise.resolve(); }
@@ -4261,10 +4265,11 @@
 
   function poolPost(body, okMsg, done) { return resourcePost("ctx/pools/edit", loadPools, body, okMsg, done); }
 
-  function poolLabel(kind) {
-    var ks = (S.pools && S.pools.kinds) || [];
-    for (var i = 0; i < ks.length; i++) { if (ks[i].kind === kind) { return ks[i].label; } }
-    return kind;
+  function catLabel(cat) {
+    if (cat === "all") { return "全部"; }
+    var cs = (S.pools && S.pools.categories) || [];
+    for (var i = 0; i < cs.length; i++) { if (cs[i].id === cat) { return cs[i].label; } }
+    return cat;
   }
 
   function fmtW(w) {
@@ -4293,28 +4298,47 @@
     return S.poolWho;
   }
 
-  function poolForm(kind, it) {
-    var people = (S.pools && S.pools.people) || [];
-    var w = {};
-    if (kind === "together") { w[""] = it ? fmtW(it.w) : "0.5"; }
-    else { people.forEach(function (n) { w[n] = it ? fmtW((it.w || {})[n]) : "0.5"; }); }
-    return {
-      text: it ? it.text : "",
-      w: w,
-      group: it ? (it.group || "") : "",
-      wx: it ? (it.wx || "") : "",
-      link: it ? (it.link || "") : "",
-      bucket: it ? (it.bucket || "") : "",
-      min_temp: (it && it.min_temp !== null && it.min_temp !== undefined) ? String(it.min_temp) : "",
-      outdoor: !!(it && it.outdoor),
-      size: (it && it.big) ? "big" : ((it && it.short) ? "short" : "normal"),
-      to: kind
-    };
-  }
-
   function poolDay(text) {
     var t = String(text || "");
     return t ? +t.slice(5, 7) + "月" + +t.slice(8, 10) + "日" : "";
+  }
+
+  function frameForm(fr) {
+    var people = (S.pools && S.pools.people) || [];
+    var w = {};
+    people.forEach(function (n) { w[n] = fr ? fmtW((fr.w || {})[n]) : "0.8"; });
+    return {
+      name: fr ? fr.name : "",
+      category: fr ? (fr.category || "place") : (S.poolKind && S.poolKind !== "all" ? S.poolKind : "place"),
+      w: w,
+      hard_cool: fr ? String(fr.hard_cool != null ? fr.hard_cool : 2) : "2",
+      full_cool: fr ? String(fr.full_cool != null ? fr.full_cool : 8) : "8",
+      shared: fr ? (fr.shared !== false) : true,
+      track_progress: fr ? !!fr.track_progress : true,
+      foilable: fr ? !!fr.foilable : false,
+      place_keywords: fr ? (fr.place_keywords || []).join("、") : ""
+    };
+  }
+
+  function itemForm(fr, it) {
+    var people = (S.pools && S.pools.people) || [];
+    var w = {};
+    people.forEach(function (n) { w[n] = it ? fmtW((it.w || {})[n]) : "1"; });
+    return {
+      text: it ? it.text : "",
+      w: w,
+      mode: it ? (it.mode || "solo") : "solo",
+      time_slot: it ? (it.time_slot || "any") : "any",
+      hard_cool: it ? String(it.hard_cool != null ? it.hard_cool : 14) : "14",
+      full_cool: it ? String(it.full_cool != null ? it.full_cool : 28) : "28",
+      once: !!(it && it.once),
+      wx: it ? (it.wx || "") : "",
+      link: it ? (it.link || "") : "",
+      causal: it ? (it.causal || "") : "",
+      min_temp: (it && it.min_temp !== null && it.min_temp !== undefined) ? String(it.min_temp) : "",
+      outdoor: !!(it && it.outdoor),
+      size: (it && it.big) ? "big" : ((it && it.short) ? "short" : "normal")
+    };
   }
 
   function renderPools() {
@@ -4328,7 +4352,7 @@
       }
       return;
     }
-    $("poolSub").textContent = "每轮补写按实时天气与库存现抽 · 修改后下一轮补写即生效";
+    $("poolSub").textContent = "双层「地点/活动框架 + 内部子项」引擎 · 冷却与位置进度实时从世界线现算";
     var who = poolWho(d);
     var wrap = h("div", { class: "plw" });
 
@@ -4337,70 +4361,93 @@
     (d.bots || []).forEach(function (b) {
       seg.appendChild(h("button", { type: "button", class: b.id === who ? "on" : "", onclick: function () {
         if (b.id === S.poolWho) { return; }
-        S.poolWho = b.id; S.poolEdit = {}; S.poolZero = false; renderPools();
+        S.poolWho = b.id; S.poolEdit = {}; renderPools();
       } }, h("span", { class: "av pl-av " + hueOf(b.id), text: firstChar(b.label) }), b.label));
     });
     top.appendChild(seg);
     var right = h("div", { class: "r" });
-    var q = h("input", { class: "inp", type: "search", placeholder: "搜索内容或组…" });
+    var q = h("input", { class: "inp", type: "search", placeholder: "搜索框架名、子项内容或标签…" });
     q.value = S.poolQ;
     q.addEventListener("input", function () { S.poolQ = q.value; renderPoolList(); });
     right.appendChild(q);
     if (d.custom) {
-      var reset = h("button", { class: "btn sm", type: "button", title: "删掉网页上的所有改动，回到代码里的默认池子" }, icon("undo"), "恢复默认");
-      armed(reset, "确认恢复默认", function () { S.poolEdit = {}; poolPost({ action: "reset" }, "已恢复默认"); });
+      var reset = h("button", { class: "btn sm", type: "button", title: "恢复代码里的默认框架配置（不丢失世界线与归档进度）" }, icon("undo"), "恢复默认");
+      armed(reset, "确认恢复默认", function () { S.poolEdit = {}; poolPost({ action: "reset" }, "已恢复默认（进度已保留）"); });
       right.appendChild(reset);
     }
     top.appendChild(right);
     wrap.appendChild(top);
     wrap.appendChild(poolToday(d, who));
 
-    var kinds = d.kinds || [];
-    if (!kinds.some(function (k) { return k.kind === S.poolKind; })) { S.poolKind = kinds.length ? kinds[0].kind : ""; }
+    var cats = [{ id: "all", label: "全部" }].concat(d.categories || []);
+    if (!cats.some(function (c) { return c.id === S.poolKind; })) { S.poolKind = "all"; }
+    var frames = d.frames || [];
     var tabs = h("div", { class: "seg pl-tabs" });
-    kinds.forEach(function (k) {
-      var rows = ((((d.view || {})[who] || {}).rows || {})[k.kind]) || [];
-      var n = rows.filter(function (r) { return r.base > 0; }).length;
-      tabs.appendChild(h("button", { type: "button", class: k.kind === S.poolKind ? "on" : "", onclick: function () {
-        if (k.kind === S.poolKind) { return; }
-        S.poolKind = k.kind; S.poolEdit = {}; S.poolZero = false; renderPools();
-      } }, k.label, h("span", { class: "wcount", text: String(n) })));
+    cats.forEach(function (c) {
+      var n = c.id === "all" ? frames.length : frames.filter(function (f) { return f.category === c.id; }).length;
+      tabs.appendChild(h("button", { type: "button", class: c.id === S.poolKind ? "on" : "", onclick: function () {
+        if (c.id === S.poolKind) { return; }
+        S.poolKind = c.id; S.poolEdit = {}; renderPools();
+      } }, c.label, h("span", { class: "wcount", text: String(n) })));
     });
     wrap.appendChild(tabs);
 
-    var kinfo = kinds.filter(function (k) { return k.kind === S.poolKind; })[0] || {};
     var sortSeg = h("div", { class: "seg" });
     POOL_SORTS.forEach(function (x) {
       sortSeg.appendChild(h("button", { type: "button", class: S.poolSort === x[0] ? "on" : "", text: x[1], onclick: function () {
         S.poolSort = x[0]; store.set("poolSort", x[0]); renderPools();
       } }));
     });
+    var addFrameBtn = h("button", { class: "btn sm", type: "button", onclick: function () {
+      if (S.poolEdit["frame:new"]) { delete S.poolEdit["frame:new"]; }
+      else { S.poolEdit["frame:new"] = frameForm(null); }
+      renderPoolList();
+    } }, icon("plus"), "新增框架");
     wrap.appendChild(h("div", { class: "pl-note" },
-      h("div", { class: "t", text: (POOL_NOTES[S.poolKind] || "") + " 每轮窗口抽 " + (kinfo.pick || 0) + " 件。" }), sortSeg));
+      h("div", { class: "t", text: "先按外层框架抽（不受子项多少影响），再在框架内按子项长冷却/一次性/因果门禁抽具体一件事；点击框架卡片展开全部子项。" }),
+      h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, addFrameBtn, sortSeg)));
     wrap.appendChild(h("div", { id: "poolList" }));
     box.appendChild(wrap);
     renderPoolList();
   }
 
-  // 今天实际已采用的：点一下跳到那一条
+  // 今天世界线实际已发生的框架活动 + 当前因果累计条
   function poolToday(d, who) {
-    var today = (((d.view || {})[who] || {}).today) || {};
+    var todayList = (((d.view || {})[who] || {}).today) || [];
     var label = ((d.bots || []).filter(function (b) { return b.id === who; })[0] || {}).label || who;
-    var card = h("div", { class: "pl-today" }, h("div", { class: "pl-today-h", text: "今天（" + poolDay(d.today) + "）" + label + "已发生的小事与消遣" }));
-    var any = false;
-    (d.kinds || []).forEach(function (k) {
-      var list = today[k.kind] || [];
-      if (!list.length) { return; }
-      any = true;
+    var card = h("div", { class: "pl-today" }, h("div", { class: "pl-today-h", text: "今天（" + poolDay(d.today) + "）" + label + "已发生的框架活动" }));
+    if (todayList.length) {
       var v = h("div", { class: "pl-today-v" });
-      list.forEach(function (t) {
-        v.appendChild(h("button", { class: "pl-chip", type: "button", text: t, title: "在「" + k.label + "」里看这一条", onclick: function () {
-          S.poolKind = k.kind; S.poolQ = ""; S.poolEdit = {}; S.poolZero = true; S.poolFlash = t; renderPools();
+      todayList.forEach(function (row) {
+        var chipTxt = (row.frame_name ? "【" + row.frame_name + "】" : "") + (row.text || "");
+        v.appendChild(h("button", { class: "pl-chip", type: "button", text: chipTxt, title: "展开并定位该条", onclick: function () {
+          S.poolKind = "all";
+          S.poolQ = "";
+          if (row.frame_id) { S.poolOpen[row.frame_id] = true; }
+          S.poolFlash = row.item_id || row.text || "";
+          renderPools();
         } }));
       });
-      card.appendChild(h("div", { class: "pl-today-r" }, h("span", { class: "pl-today-k", text: k.label }), v));
-    });
-    if (!any) { card.appendChild(h("div", { class: "muted", style: "font-size:13px", text: "今天还没触发池子条目。" })); }
+      card.appendChild(v);
+    } else {
+      card.appendChild(h("div", { class: "muted", style: "font-size:13px", text: "今天世界线还没记录框架活动。" }));
+    }
+    var cc = d.causal_counts || {};
+    var parts = [];
+    if (cc.sea_work_trips !== undefined) { parts.push("出海打捞累计：" + cc.sea_work_trips + " 趟（满 4 趟触发补网）"); }
+    if (cc.bad_weather_storms !== undefined) { parts.push("大风大雨累计：" + cc.bad_weather_storms + " 场（满 2 场触发补船篷）"); }
+    if (cc.stove_hours !== undefined) { parts.push("柴炉连烧：" + cc.stove_hours + " 小时（满 18h 触发通烟管）"); }
+    if (cc.rough_outing_by_name && typeof cc.rough_outing_by_name === "object") {
+      var peopleSet = {};
+      ((d.people) || []).forEach(function (n) { peopleSet[n] = 1; });
+      var rPairs = Object.keys(cc.rough_outing_by_name)
+        .filter(function (k) { return !Object.keys(peopleSet).length || peopleSet[k]; })
+        .map(function (k) { return k + " " + cc.rough_outing_by_name[k] + " 次"; });
+      if (rPairs.length) { parts.push("穿冬衣粗活：" + rPairs.join(" / ") + "（满 5 次触发缝补）"); }
+    }
+    if (parts.length) {
+      card.appendChild(h("div", { class: "pl-causal-bar" }, parts.map(function (p) { return h("span", { text: p }); })));
+    }
     return card;
   }
 
@@ -4408,59 +4455,159 @@
     var box = $("poolList");
     if (!box || !S.pools) { return; }
     clear(box);
-    var d = S.pools, who = poolWho(d), kind = S.poolKind;
-    var items = (d.pools || {})[kind] || [];
-    var view = ((((d.view || {})[who] || {}).rows || {})[kind]) || [];
-    var kw = String(S.poolQ || "").trim();
-    var rows = view.map(function (r) { return { r: r, it: items[r.i] }; }).filter(function (x) { return !!x.it; });
-    if (kw) {
-      rows = rows.filter(function (x) {
-        return x.it.text.indexOf(kw) >= 0 || String(x.it.group || "").indexOf(kw) >= 0 || S.poolEdit[kind + ":" + x.r.i];
+    var d = S.pools, who = poolWho(d), cat = S.poolKind;
+    var frames = d.frames || [];
+    var fViews = (((d.view || {})[who] || {}).frames) || [];
+    var fvMap = {};
+    fViews.forEach(function (fv) { fvMap[fv.id] = fv; });
+    var kw = String(S.poolQ || "").trim().toLowerCase();
+
+    var wrap = h("div", { class: "pl-fr-list" });
+    if (S.poolEdit["frame:new"]) {
+      wrap.appendChild(h("div", { class: "pl-card" }, h("div", { class: "pl-ed", style: "padding-top:14px" }, frameEditor(null))));
+    }
+
+    var rows = frames.map(function (fr, idx) {
+      return { idx: idx, fr: fr, fv: fvMap[fr.id] || { base: 0, now: 0, cool: 1, fatigue: 1, chance: 0, cnt14: 0, notes: [], items: [] } };
+    }).filter(function (x) {
+      if (cat !== "all" && x.fr.category !== cat) { return false; }
+      if (!kw) { return true; }
+      if (String(x.fr.name || "").toLowerCase().indexOf(kw) >= 0 || String(x.fr.id || "").toLowerCase().indexOf(kw) >= 0) { return true; }
+      if (S.poolEdit["frame:" + x.fr.id]) { return true; }
+      return (x.fr.items || []).some(function (it) {
+        return String(it.text || "").toLowerCase().indexOf(kw) >= 0 || String(it.id || "").toLowerCase().indexOf(kw) >= 0 || S.poolEdit["item:" + x.fr.id + ":" + it.id];
       });
-    }
-    var on = rows.filter(function (x) { return x.r.base > 0; });
-    var off = rows.filter(function (x) { return !(x.r.base > 0); });
-    if (S.poolSort === "chance") { on.sort(function (a, b) { return b.r.chance - a.r.chance || b.r.now - a.r.now || a.r.i - b.r.i; }); }
-    else if (S.poolSort === "base") { on.sort(function (a, b) { return b.r.base - a.r.base || a.r.i - b.r.i; }); }
-    var scale = 0;
-    on.forEach(function (x) { scale = Math.max(scale, x.r.base, x.r.now); });
+    });
 
-    var card = h("div", { class: "pl-card" });
-    card.appendChild(h("div", { class: "pl-head" }, h("span", { text: "内容" }),
-      h("span", { class: "pl-legend", title: "灰色是初始权重；彩色是乘了冷却的现在权重：抽过被压低的是橙色，很久没抽、比初始多出来的那截是绿色" },
-        h("i", { class: "lg-b" }), "初始", h("i", { class: "lg-n" }), "现在", h("i", { class: "lg-d" }), "压低", h("i", { class: "lg-u" }), "多出"),
-      h("span", { class: "c", title: "按此刻天气、库存与冷却照真实抽法模拟 " + (d.sims || 0) + " 次，下一轮补写抽到它的机会", text: "下轮抽中" }), h("span")));
-    var list = h("div", { class: "pl-rows" });
-    on.forEach(function (x) { poolRowInto(list, kind, x.it, x.r, scale); });
-    if (!on.length) { list.appendChild(h("div", { class: "pl-empty", text: kw ? "没有对得上的。" : "这个池子里还没有给她的。" })); }
-    card.appendChild(list);
+    if (S.poolSort === "chance") { rows.sort(function (a, b) { return (b.fv.chance || 0) - (a.fv.chance || 0) || (b.fv.now || 0) - (a.fv.now || 0) || a.idx - b.idx; }); }
+    else if (S.poolSort === "base") { rows.sort(function (a, b) { return (b.fv.base || 0) - (a.fv.base || 0) || a.idx - b.idx; }); }
 
-    var foot = h("div", { class: "pl-foot" });
-    var nk = kind + ":new";
-    if (S.poolEdit[nk]) {
-      foot.appendChild(poolEditor(kind, -1, null));
-    } else {
-      foot.appendChild(h("button", { class: "addlink", type: "button",
-        onclick: function () { S.poolEdit[nk] = poolForm(kind, null); renderPoolList(); } }, icon("plus"), "加一条"));
+    var fScale = 0;
+    rows.forEach(function (x) { fScale = Math.max(fScale, x.fv.base || 0, x.fv.now || 0); });
+    if (!rows.length) {
+      wrap.appendChild(h("div", { class: "pl-card" }, h("div", { class: "pl-empty", text: kw ? "没有匹配的活动框架或子项。" : "这个分类下还没有框架。" })));
+      box.appendChild(wrap);
+      return;
     }
-    if (off.length) {
-      var open = S.poolZero || !!kw;
-      foot.appendChild(h("button", { class: "pl-zero" + (open ? " open" : ""), type: "button", onclick: function () {
-        S.poolZero = !S.poolZero; renderPoolList();
-      } }, icon("chev"), "她抽不到的 " + off.length + " 条（她的权重是 0；点开可以改）"));
-      if (open) {
-        var zl = h("div", { class: "pl-rows" });
-        off.forEach(function (x) { poolRowInto(zl, kind, x.it, x.r, scale); });
-        foot.appendChild(h("div", { class: "pl-card" }, zl));
+
+    rows.forEach(function (x) {
+      var fr = x.fr, fv = x.fv;
+      var isOpen = !!S.poolOpen[fr.id] || !!kw || !!S.poolEdit["item:" + fr.id + ":new"] || (fr.items || []).some(function (it) { return !!S.poolEdit["item:" + fr.id + ":" + it.id]; });
+      var editingFr = !!S.poolEdit["frame:" + fr.id];
+      var card = h("div", { class: "pl-card pl-fr" + (isOpen ? " open" : "") });
+
+      var head = h("div", { class: "pl-fr-h" + (editingFr ? " on" : "") });
+      var meta = h("div", { class: "pl-m" });
+      meta.appendChild(h("span", { class: "tag grp " + groupHue(fr.category || ""), text: catLabel(fr.category || "") }));
+      meta.appendChild(h("span", { class: "tag", text: (fr.items || []).length + " 项" }));
+      meta.appendChild(h("span", { class: "tag", text: "硬冷 " + (fr.hard_cool || 0) + "天 / 恢复 " + (fr.full_cool || 0) + "天" }));
+      if (fr.shared === false) { meta.appendChild(h("span", { class: "tag", text: "个人独立冷却" })); }
+      if (fv.hard_blocked) {
+        meta.appendChild(h("span", { class: "tag warn", text: "外层硬冷中（" + (fv.days === 0 ? "今天" : fv.days + "天前") + "去过）" }));
+      } else if (fv.days !== null && fv.days !== undefined) {
+        var dTxt = fv.days === 0 ? "今天" : fv.days === 1 ? "昨天" : fv.days + "天前";
+        meta.appendChild(h("span", { class: "tag" + (fv.cool < 0.99 ? " warn" : ""), text: dTxt + " · 14天内 " + (fv.cnt14 || 0) + " 次" }));
       }
-    }
-    card.appendChild(foot);
-    box.appendChild(card);
+      var tx = h("div", { class: "pl-tx" },
+        h("div", { class: "pl-fr-title" }, icon("chev"), fr.name),
+        meta);
+      head.appendChild(tx);
+
+      var wBox = h("div", { class: "pl-w" });
+      if (!(fv.base > 0)) {
+        wBox.appendChild(h("div", { class: "pl-wt", text: "0 · 此角色不抽" }));
+      } else {
+        var st = fv.now < fv.base - 0.001 ? "down" : fv.now > fv.base + 0.001 ? "up" : "";
+        var pct = function (v) { return (fScale ? Math.min(100, v / fScale * 100) : 0) + "%"; };
+        var track = h("div", { class: "pl-track", title: "外层初始 " + fmtW(fv.base) + " → 现在 " + fmtW(fv.now) });
+        track.appendChild(h("span", { class: "b", style: "width:" + pct(fv.base) }));
+        track.appendChild(h("span", { class: "n" + (st === "down" ? " down" : st === "up" ? " cut" : ""), style: "width:" + pct(Math.min(fv.base, fv.now)) }));
+        if (st === "up") { track.appendChild(h("span", { class: "x", style: "left:" + pct(fv.base) + ";width:" + pct(fv.now - fv.base) })); }
+        wBox.appendChild(track);
+        wBox.appendChild(h("div", { class: "pl-wt" }, "外层 " + fmtW(fv.base), st ? [" → ", h("b", { class: st, text: fmtW(fv.now) })] : h("span", { text: " 满血" })));
+      }
+      head.appendChild(wBox);
+
+      var ch = Number(fv.chance || 0);
+      head.appendChild(h("div", { class: "pl-c" + (ch >= 0.1 ? "" : ch >= 0.01 ? " mid" : " lo"), text: fv.base > 0 ? fmtChance(ch) : "—" }));
+
+      var editF = h("button", { class: "btn quiet sm", type: "button", title: "编辑框架参数" }, icon("edit"));
+      var delF = h("button", { class: "btn quiet sm danger", type: "button", title: "删除框架" }, icon("trash"));
+      armed(delF, "确认删除", function () {
+        delete S.poolEdit["frame:" + fr.id];
+        poolPost({ action: "delete_frame", frame_id: fr.id }, "已删除框架「" + fr.name + "」");
+      });
+      var acts = h("div", { class: "pl-a" }, editF, delF);
+      acts.addEventListener("click", function (ev) { ev.stopPropagation(); });
+      editF.addEventListener("click", function () {
+        if (S.poolEdit["frame:" + fr.id]) { delete S.poolEdit["frame:" + fr.id]; }
+        else { S.poolEdit["frame:" + fr.id] = frameForm(fr); }
+        renderPoolList();
+      });
+      head.appendChild(acts);
+      head.addEventListener("click", function (ev) {
+        if (ev.target.closest && ev.target.closest("button,input,select,a")) { return; }
+        S.poolOpen[fr.id] = !isOpen;
+        renderPoolList();
+      });
+      card.appendChild(head);
+
+      if (fv.notes && fv.notes.length) {
+        var nbox = h("div", { class: "pl-fr-notes" });
+        fv.notes.forEach(function (n) {
+          nbox.appendChild(h("div", { text: "进度 · " + String(n.date || "").slice(5) + " " + (n.who || "") + "：" + (n.text || "") }));
+        });
+        card.appendChild(nbox);
+      }
+
+      if (editingFr) {
+        card.appendChild(h("div", { class: "pl-ed" }, frameEditor(fr)));
+      }
+
+      if (isOpen) {
+        var body = h("div", { class: "pl-fr-b" });
+        body.appendChild(h("div", { class: "pl-head" }, h("span", { text: "内部子项（冷却与一次性退休均独立计算）" }),
+          h("span", { class: "pl-legend" }, h("i", { class: "lg-b" }), "初始", h("i", { class: "lg-n" }), "现在", h("i", { class: "lg-d" }), "压低"),
+          h("span", { class: "c", title: "两层综合模拟 " + (d.sims || 0) + " 次的抽中机会", text: "综合概率" }), h("span")));
+        var ivMap = {};
+        (fv.items || []).forEach(function (iv) { ivMap[iv.id] = iv; });
+        var iScale = 0;
+        (fv.items || []).forEach(function (iv) { iScale = Math.max(iScale, iv.base || 0, iv.now || 0); });
+        var list = h("div", { class: "pl-rows" });
+        var itemsToShow = (fr.items || []).filter(function (it) {
+          if (!kw || String(fr.name || "").toLowerCase().indexOf(kw) >= 0) { return true; }
+          return String(it.text || "").toLowerCase().indexOf(kw) >= 0 || String(it.id || "").toLowerCase().indexOf(kw) >= 0 || S.poolEdit["item:" + fr.id + ":" + it.id];
+        });
+        itemsToShow.forEach(function (it) {
+          itemRowInto(list, fr, it, ivMap[it.id] || { base: 0, now: 0, cool: 1, chance: 0 }, iScale);
+        });
+        if (!itemsToShow.length) {
+          list.appendChild(h("div", { class: "pl-empty", text: "这个框架里还没有子项。" }));
+        }
+        body.appendChild(list);
+
+        var foot = h("div", { class: "pl-foot" });
+        var nk = "item:" + fr.id + ":new";
+        if (S.poolEdit[nk]) {
+          foot.appendChild(itemEditor(fr, null));
+        } else {
+          foot.appendChild(h("button", { class: "addlink", type: "button", onclick: function () {
+            S.poolEdit[nk] = itemForm(fr, null); renderPoolList();
+          } }, icon("plus"), "在这个框架里加一条子项"));
+        }
+        body.appendChild(foot);
+        card.appendChild(body);
+      }
+      wrap.appendChild(card);
+    });
+    box.appendChild(wrap);
 
     if (S.poolFlash) {
       var target = S.poolFlash;
       S.poolFlash = "";
-      var hit = Array.prototype.filter.call(box.querySelectorAll(".pl-row"), function (e) { return e.getAttribute("data-text") === target; })[0];
+      var hit = Array.prototype.filter.call(box.querySelectorAll(".pl-row"), function (e) {
+        return e.getAttribute("data-id") === target || e.getAttribute("data-text") === target;
+      })[0];
       if (hit) {
         hit.classList.add("wflash");
         setTimeout(function () { hit.scrollIntoView({ block: "center", behavior: "smooth" }); }, 30);
@@ -4468,78 +4615,78 @@
     }
   }
 
-  function poolRowInto(list, kind, it, r, scale) {
-    var key = kind + ":" + r.i;
+  function itemRowInto(list, fr, it, iv, scale) {
+    var key = "item:" + fr.id + ":" + it.id;
     var editing = !!S.poolEdit[key];
-    var off = !(r.base > 0);
-    var row = h("div", { class: "pl-row" + (editing ? " on" : "") + (off ? " pl-off" : ""), "data-text": it.text });
+    var off = !(iv.base > 0);
+    var row = h("div", { class: "pl-row" + (editing ? " on" : "") + ((off || iv.retired) ? " pl-off" : ""), "data-id": it.id, "data-text": it.text });
     var meta = h("div", { class: "pl-m" });
-    if (it.where) {
-      meta.appendChild(h("span", { class: "tag", title: "只在住在「" + it.where + "」时才抽得到", text: "只在" + it.where }));
+    var d = S.pools || {};
+    if (it.mode && it.mode !== "solo") {
+      meta.appendChild(h("span", { class: "tag acc", text: (d.mode_labels && d.mode_labels[it.mode]) || it.mode }));
     }
-    if (it.big) {
-      meta.appendChild(h("span", { class: "tag up", title: "大活：可干半天~一整天，允许跨多段接着干透", text: "大活 · 半天~整天" }));
-    } else if (it.short) {
-      meta.appendChild(h("span", { class: "tag", title: "短事：5~15分钟一两步利索干完", text: "短事 · 5~15m" }));
+    if (it.time_slot && it.time_slot !== "any") {
+      meta.appendChild(h("span", { class: "tag", text: (d.time_slot_labels && d.time_slot_labels[it.time_slot]) || it.time_slot }));
     }
-    if (it.bucket) {
-      meta.appendChild(h("span", { class: "tag", title: "同一大类桶同窗降权分散", text: "桶：" + it.bucket }));
+    if (it.once) {
+      meta.appendChild(h("span", { class: "tag" + (iv.retired ? " warn" : " up"), text: iv.retired ? "一次性·已完结退休" : "一次性剧情" }));
+    } else {
+      meta.appendChild(h("span", { class: "tag", text: "冷 " + (it.hard_cool || 0) + "/" + (it.full_cool || 0) + "天" }));
     }
-    if (it.min_temp !== null && it.min_temp !== undefined && it.min_temp !== "") {
-      meta.appendChild(h("span", { class: "tag", title: "最低气温低于此阈值时硬拦截", text: "≥" + it.min_temp + "℃" }));
+    if (it.big) { meta.appendChild(h("span", { class: "tag up", text: "大活" })); }
+    else if (it.short) { meta.appendChild(h("span", { class: "tag", text: "短事" })); }
+    if (it.wx && d.wx_labels && d.wx_labels[it.wx]) { meta.appendChild(h("span", { class: "tag", text: d.wx_labels[it.wx] })); }
+    if (it.link && d.link_labels && d.link_labels[it.link]) { meta.appendChild(h("span", { class: "tag", text: d.link_labels[it.link] })); }
+    if (it.causal && d.causal_labels && d.causal_labels[it.causal]) { meta.appendChild(h("span", { class: "tag acc", text: "因果：" + d.causal_labels[it.causal] })); }
+    if (!off && iv.blocked) {
+      meta.appendChild(h("span", { class: "tag warn", text: iv.blocked }));
+    } else if (!off && iv.boost) {
+      meta.appendChild(h("span", { class: "tag up", text: iv.boost }));
     }
-    if (it.wx && S.pools && S.pools.wx_labels && S.pools.wx_labels[it.wx]) {
-      meta.appendChild(h("span", { class: "tag", text: S.pools.wx_labels[it.wx] }));
+    if (!off && !iv.retired && iv.days !== null && iv.days !== undefined) {
+      var when = iv.days === 0 ? "今天" : iv.days === 1 ? "昨天" : iv.days + "天前";
+      meta.appendChild(h("span", { class: "tag" + (iv.cool < 0.99 ? " warn" : ""), text: when + "发生 · ×" + fmtW(iv.cool) }));
     }
-    if (it.link && S.pools && S.pools.link_labels && S.pools.link_labels[it.link]) {
-      meta.appendChild(h("span", { class: "tag", text: S.pools.link_labels[it.link] }));
-    }
-    if (it.group) {
-      meta.appendChild(h("span", { class: "tag grp " + groupHue(it.group),
-        title: r.split > 1 ? "同组的 " + r.split + " 条算同一回事：一起冷却，在这个池子里合起来只算一条的分量" : "同组的算同一回事，一起冷却",
-        text: it.group + (r.split > 1 ? " · " + r.split + " 条分摊" : "") }));
-    }
-    if (!off && r.blocked) {
-      meta.appendChild(h("span", { class: "tag warn", text: "此刻不抽：" + r.blocked }));
-    } else if (!off && r.boost) {
-      meta.appendChild(h("span", { class: "tag up", text: r.boost }));
-    }
-    if (!off && r.days !== null && r.days !== undefined) {
-      var when = r.days === 0 ? "今天" : r.days === 1 ? "昨天" : r.days + " 天前";
-      var cval = r.cool !== undefined ? r.cool : r.factor;
-      meta.appendChild(h("span", { class: "tag" + (cval < 0.999 ? " warn" : cval > 1.001 ? " up" : ""),
-        title: r.own ? "" : "这条没发生，是同组或同屋另一条发生过",
-        text: (r.own ? "" : r.days >= 2 ? "同组 " : "同组") + when + "发生 · ×" + fmtW(cval) }));
+    if (it.once) {
+      var revBtn = h("button", { class: "btn sm", type: "button", style: "height:22px;padding:0 8px;font-size:11px",
+        text: iv.retired ? "取消已完" : "标为已完",
+        onclick: function (ev) {
+          ev.stopPropagation();
+          poolPost({ action: "toggle_retired", item_id: it.id, retired: !iv.retired }, iv.retired ? "已恢复可抽" : "已标为一次性完结");
+        }
+      });
+      meta.appendChild(revBtn);
     }
     row.appendChild(h("div", { class: "pl-tx" }, h("div", { class: "pl-t", text: it.text }), meta));
 
     var w = h("div", { class: "pl-w" });
     if (off) {
-      w.appendChild(h("div", { class: "pl-wt", text: "0 · 不给她" }));
+      w.appendChild(h("div", { class: "pl-wt", text: "0 · 不给此角色" }));
+    } else if (iv.retired) {
+      w.appendChild(h("div", { class: "pl-wt", text: "已退休" }));
     } else {
-      var state = r.factor < 0.999 ? "down" : r.factor > 1.001 ? "up" : "";
-      var pct = function (v) { return (scale ? v / scale * 100 : 0) + "%"; };
-      var track = h("div", { class: "pl-track", title: "初始 " + fmtW(r.base) + " → 现在 " + fmtW(r.now) });
-      track.appendChild(h("span", { class: "b", style: "width:" + pct(r.base) }));
-      track.appendChild(h("span", { class: "n" + (state === "down" ? " down" : state === "up" ? " cut" : ""), style: "width:" + pct(Math.min(r.base, r.now)) }));
-      if (state === "up") { track.appendChild(h("span", { class: "x", style: "left:" + pct(r.base) + ";width:" + pct(r.now - r.base) })); }
+      var st = iv.now < iv.base - 0.001 ? "down" : iv.now > iv.base + 0.001 ? "up" : "";
+      var pct = function (v) { return (scale ? Math.min(100, v / scale * 100) : 0) + "%"; };
+      var track = h("div", { class: "pl-track", title: "初始 " + fmtW(iv.base) + " → 现在 " + fmtW(iv.now) });
+      track.appendChild(h("span", { class: "b", style: "width:" + pct(iv.base) }));
+      track.appendChild(h("span", { class: "n" + (st === "down" ? " down" : st === "up" ? " cut" : ""), style: "width:" + pct(Math.min(iv.base, iv.now)) }));
+      if (st === "up") { track.appendChild(h("span", { class: "x", style: "left:" + pct(iv.base) + ";width:" + pct(iv.now - iv.base) })); }
       w.appendChild(track);
-      w.appendChild(h("div", { class: "pl-wt" }, fmtW(r.base),
-        state ? [" → ", h("b", { class: state, text: fmtW(r.now) })] : h("span", { text: " 没变" })));
+      w.appendChild(h("div", { class: "pl-wt" }, fmtW(iv.base), st ? [" → ", h("b", { class: st, text: fmtW(iv.now) })] : h("span", { text: " 满血" })));
     }
     row.appendChild(w);
-    var c = Number(r.chance || 0);
-    row.appendChild(h("div", { class: "pl-c" + (c >= 0.1 ? "" : c >= 0.01 ? " mid" : " lo"), text: off ? "—" : fmtChance(c) }));
+    var c = Number(iv.chance || 0);
+    row.appendChild(h("div", { class: "pl-c" + (c >= 0.05 ? "" : c >= 0.01 ? " mid" : " lo"), text: (off || iv.retired) ? "—" : fmtChance(c) }));
 
-    var edit = h("button", { class: "btn quiet sm", type: "button", title: "编辑 / 挪到别的池子" }, icon("edit"));
-    var del = h("button", { class: "btn quiet sm danger", type: "button", title: "删除" }, icon("trash"));
-    armed(del, "确认删除", function () { delete S.poolEdit[key]; poolPost({ action: "delete", kind: kind, index: r.i, text: it.text }, "已删除"); });
+    var edit = h("button", { class: "btn quiet sm", type: "button", title: "编辑子项" }, icon("edit"));
+    var del = h("button", { class: "btn quiet sm danger", type: "button", title: "删除子项" }, icon("trash"));
+    armed(del, "确认删除", function () { delete S.poolEdit[key]; poolPost({ action: "delete_item", frame_id: fr.id, item_id: it.id }, "已删除子项"); });
     var acts = h("div", { class: "pl-a" }, edit, del);
     acts.addEventListener("click", function (ev) { ev.stopPropagation(); });
     edit.addEventListener("click", function () { toggle(); });
     row.appendChild(acts);
     function toggle() {
-      if (S.poolEdit[key]) { delete S.poolEdit[key]; } else { S.poolEdit[key] = poolForm(kind, it); }
+      if (S.poolEdit[key]) { delete S.poolEdit[key]; } else { S.poolEdit[key] = itemForm(fr, it); }
       renderPoolList();
     }
     row.addEventListener("click", function (ev) {
@@ -4547,95 +4694,191 @@
       toggle();
     });
     list.appendChild(row);
-    if (editing) { list.appendChild(h("div", { class: "pl-ed" }, poolEditor(kind, r.i, it))); }
+    if (editing) { list.appendChild(h("div", { class: "pl-ed" }, itemEditor(fr, it))); }
   }
 
-  function poolEditor(kind, i, it) {
-    var key = kind + ":" + (i < 0 ? "new" : i);
+  function frameEditor(fr) {
+    var key = fr ? ("frame:" + fr.id) : "frame:new";
     var f = S.poolEdit[key];
+    var d = S.pools || {};
+    var form = h("div", { class: "wform" });
+    form.appendChild(h("div", { class: "wform-h" }, h("span", { class: "t", text: fr ? "编辑框架：" + fr.name : "新增活动框架" })));
+    var cols1 = h("div", { class: "wcols" });
+    var nameInp = h("input", { class: "inp", type: "text", maxlength: "24", placeholder: "例如：山丘旧灯塔" });
+    nameInp.value = f.name;
+    nameInp.addEventListener("input", function () { f.name = nameInp.value; });
+    cols1.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "框架名" }), nameInp));
+
+    var catSel = h("select", { class: "inp" });
+    (d.categories || []).forEach(function (c) {
+      catSel.appendChild(h("option", { value: c.id, text: c.label, selected: c.id === f.category }));
+    });
+    catSel.addEventListener("change", function () { f.category = catSel.value; });
+    cols1.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "分类" }), catSel));
+
+    var kwInp = h("input", { class: "inp", type: "text", placeholder: "顿号分隔，如：灯塔、山丘灯塔" });
+    kwInp.value = f.place_keywords;
+    kwInp.addEventListener("input", function () { f.place_keywords = kwInp.value; });
+    cols1.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, "地点关键词", h("span", { class: "n", text: "用于自动归拢该地世界线进度" })), kwInp));
+    form.appendChild(cols1);
+
+    var cols2 = h("div", { class: "wcols" });
+    Object.keys(f.w).forEach(function (nm) {
+      var inp = h("input", { class: "inp", type: "number", min: "0", max: "5", step: "0.1" });
+      inp.value = f.w[nm];
+      inp.addEventListener("input", function () { f.w[nm] = inp.value; });
+      cols2.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: nm + " 外层权重" }), inp));
+    });
+    var hc = h("input", { class: "inp", type: "number", min: "0", max: "90", step: "1" });
+    hc.value = f.hard_cool;
+    hc.addEventListener("input", function () { f.hard_cool = hc.value; });
+    cols2.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "外层硬冷(天)" }), hc));
+
+    var fc = h("input", { class: "inp", type: "number", min: "0", max: "120", step: "1" });
+    fc.value = f.full_cool;
+    fc.addEventListener("input", function () { f.full_cool = fc.value; });
+    cols2.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "外层满恢复(天)" }), fc));
+    form.appendChild(cols2);
+
+    var cols3 = h("div", { class: "wcols" });
+    var shSel = h("select", { class: "inp" });
+    [["true", "全家共享冷却"], ["false", "按人独立冷却"]].forEach(function (p) {
+      shSel.appendChild(h("option", { value: p[0], text: p[1], selected: String(!!f.shared) === p[0] }));
+    });
+    shSel.addEventListener("change", function () { f.shared = shSel.value === "true"; });
+    cols3.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "冷却共享" }), shSel));
+
+    var tpSel = h("select", { class: "inp" });
+    [["true", "自动记录进度笔记"], ["false", "不记进度"]].forEach(function (p) {
+      tpSel.appendChild(h("option", { value: p[0], text: p[1], selected: String(!!f.track_progress) === p[0] }));
+    });
+    tpSel.addEventListener("change", function () { f.track_progress = tpSel.value === "true"; });
+    cols3.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "位置进度追踪" }), tpSel));
+    form.appendChild(cols3);
+
+    var stop = function () { delete S.poolEdit[key]; };
+    var cancel = h("button", { class: "btn sm", type: "button", text: "取消", onclick: function () { stop(); renderPoolList(); } });
+    var save = h("button", { class: "btn pri sm", type: "button", text: "保存" });
+    save.addEventListener("click", function () {
+      var nm = String(f.name || "").trim();
+      if (!nm) { toast("框架名不能空", { err: true }); return; }
+      var kws = String(f.place_keywords || "").split(/[、,，\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+      var payload = {
+        name: nm,
+        category: f.category,
+        w: f.w,
+        hard_cool: Number(f.hard_cool || 0),
+        full_cool: Number(f.full_cool || 0),
+        shared: !!f.shared,
+        track_progress: !!f.track_progress,
+        foilable: !!f.foilable,
+        place_keywords: kws
+      };
+      save.disabled = true;
+      var body = fr ? { action: "update_frame", frame_id: fr.id, frame: payload } : { action: "add_frame", frame: payload };
+      poolPost(body, fr ? "已保存框架" : "已新增框架", stop).then(function () { save.disabled = false; });
+    });
+    form.appendChild(h("div", { class: "wform-f" }, h("span"), cancel, save));
+    return form;
+  }
+
+  function itemEditor(fr, it) {
+    var key = "item:" + fr.id + ":" + (it ? it.id : "new");
+    var f = S.poolEdit[key];
+    var d = S.pools || {};
     var form = h("div", { class: "wform" });
     if (!it) {
-      form.appendChild(h("div", { class: "wform-h" }, h("span", { class: "t", text: "加一条" }), h("span", { class: "m", text: "加到「" + poolLabel(kind) + "」" })));
+      form.appendChild(h("div", { class: "wform-h" }, h("span", { class: "t", text: "新增子项" }), h("span", { class: "m", text: "归属框架「" + fr.name + "」" })));
     }
-    var text = h("input", { class: "inp", type: "text", maxlength: "80", placeholder: kind === "pastimes" ? "例如：看书，看到哪算哪" : kind === "idles" || kind === "night_idles" ? "例如：在廊下坐着，看院子" : "例如：有熟人来串门，站着聊了一会儿" });
+    var text = h("input", { class: "inp", type: "text", maxlength: "100", placeholder: "写一件独立具体的小事、探索节点或课程…" });
     text.value = f.text;
     text.addEventListener("input", function () { f.text = text.value; });
-    form.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "内容" }), text));
+    form.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "子项内容" }), text));
+
     var cols = h("div", { class: "wcols" });
-    Object.keys(f.w).forEach(function (name) {
+    Object.keys(f.w).forEach(function (nm) {
       var inp = h("input", { class: "inp", type: "number", min: "0", max: "5", step: "0.1" });
-      inp.value = f.w[name];
-      inp.addEventListener("input", function () { f.w[name] = inp.value; });
-      cols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, name ? name + " 的权重" : "权重", h("span", { class: "n", text: "1 一般 · 0 不给" })), inp));
+      inp.value = f.w[nm];
+      inp.addEventListener("input", function () { f.w[nm] = inp.value; });
+      cols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, nm + " 权重", h("span", { class: "n", text: "0 表示不给此角色" })), inp));
     });
-    var gid = "pgl-" + Math.random().toString(36).slice(2);
-    var grp = h("input", { class: "inp", type: "text", maxlength: "12", placeholder: "可空，例如：旧物" });
-    grp.setAttribute("list", gid);
-    grp.value = f.group;
-    grp.addEventListener("input", function () { f.group = grp.value; });
-    var dl = h("datalist", { id: gid });
-    ((S.pools && S.pools.groups) || []).forEach(function (g) { dl.appendChild(h("option", { value: g })); });
-    cols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, "组", h("span", { class: "n", text: "同一回事的几条填同一个" })), grp, dl));
+    var modeSel = h("select", { class: "inp" });
+    var modeMap = d.mode_labels || { solo: "单人", together: "双人", either: "单双皆可" };
+    Object.keys(modeMap).forEach(function (k) { modeSel.appendChild(h("option", { value: k, text: modeMap[k], selected: k === f.mode })); });
+    modeSel.addEventListener("change", function () { f.mode = modeSel.value; });
+    cols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "参与模式" }), modeSel));
+
+    var tsSel = h("select", { class: "inp" });
+    var tsMap = d.time_slot_labels || { any: "全天", day: "白天", night: "夜间", late: "深夜" };
+    Object.keys(tsMap).forEach(function (k) { tsSel.appendChild(h("option", { value: k, text: tsMap[k], selected: k === f.time_slot })); });
+    tsSel.addEventListener("change", function () { f.time_slot = tsSel.value; });
+    cols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "时段限制" }), tsSel));
     form.appendChild(cols);
+
+    var coolCols = h("div", { class: "wcols" });
+    var hc = h("input", { class: "inp", type: "number", min: "0", max: "999", step: "1" });
+    hc.value = f.hard_cool;
+    hc.addEventListener("input", function () { f.hard_cool = hc.value; });
+    coolCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "内层硬冷(天)" }), hc));
+
+    var fc = h("input", { class: "inp", type: "number", min: "0", max: "999", step: "1" });
+    fc.value = f.full_cool;
+    fc.addEventListener("input", function () { f.full_cool = fc.value; });
+    coolCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "内层满恢复(天)" }), fc));
+
+    var onceSel = h("select", { class: "inp" });
+    [["false", "可循环（按冷却）"], ["true", "一次性（做完自动退休）"]].forEach(function (p) {
+      onceSel.appendChild(h("option", { value: p[0], text: p[1], selected: String(!!f.once) === p[0] }));
+    });
+    onceSel.addEventListener("change", function () { f.once = onceSel.value === "true"; });
+    coolCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "重复性" }), onceSel));
+
+    var sizeSel = h("select", { class: "inp" });
+    [["normal", "正常事（15~60m）"], ["short", "短事（5~15m）"], ["big", "大活（半天~整天）"]].forEach(function (p) {
+      sizeSel.appendChild(h("option", { value: p[0], text: p[1], selected: f.size === p[0] }));
+    });
+    sizeSel.addEventListener("change", function () { f.size = sizeSel.value; });
+    coolCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "时长档位" }), sizeSel));
+    form.appendChild(coolCols);
 
     var condCols = h("div", { class: "wcols" });
     var wxSel = h("select", { class: "inp" });
-    var wxMap = (S.pools && S.pools.wx_labels) || { "": "不限天气" };
-    Object.keys(wxMap).forEach(function (k) {
-      wxSel.appendChild(h("option", { value: k, text: wxMap[k], selected: k === (f.wx || "") }));
-    });
+    var wxMap = d.wx_labels || { "": "不限天气" };
+    Object.keys(wxMap).forEach(function (k) { wxSel.appendChild(h("option", { value: k, text: wxMap[k], selected: k === (f.wx || "") })); });
     wxSel.addEventListener("change", function () { f.wx = wxSel.value; });
-    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, "天气条件", h("span", { class: "n", text: "不符时当轮不抽" })), wxSel));
+    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "天气条件" }), wxSel));
 
     var linkSel = h("select", { class: "inp" });
-    var linkMap = (S.pools && S.pools.link_labels) || { "": "无特殊联动" };
-    Object.keys(linkMap).forEach(function (k) {
-      linkSel.appendChild(h("option", { value: k, text: linkMap[k], selected: k === (f.link || "") }));
-    });
+    var linkMap = d.link_labels || { "": "无特殊联动" };
+    Object.keys(linkMap).forEach(function (k) { linkSel.appendChild(h("option", { value: k, text: linkMap[k], selected: k === (f.link || "") })); });
     linkSel.addEventListener("change", function () { f.link = linkSel.value; });
-    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, "库存/事件联动", h("span", { class: "n", text: "缺料提权或前置门禁" })), linkSel));
+    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "库存/事件联动" }), linkSel));
 
-    var bucketInp = h("input", { class: "inp", type: "text", maxlength: "12", placeholder: "可空，例如：船舶整备" });
-    bucketInp.value = f.bucket;
-    bucketInp.addEventListener("input", function () { f.bucket = bucketInp.value; });
-    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, "大类桶", h("span", { class: "n", text: "防同一类同窗扎堆" })), bucketInp));
-
-    var minTempInp = h("input", { class: "inp", type: "number", min: "-30", max: "45", step: "0.5", placeholder: "可空，如 11" });
-    minTempInp.value = f.min_temp;
-    minTempInp.addEventListener("input", function () { f.min_temp = minTempInp.value; });
-    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, "最低气温℃", h("span", { class: "n", text: "低于此温硬拦截" })), minTempInp));
+    var cauSel = h("select", { class: "inp" });
+    var cauMap = d.causal_labels || { "": "无因果门禁" };
+    Object.keys(cauMap).forEach(function (k) { cauSel.appendChild(h("option", { value: k, text: cauMap[k], selected: k === (f.causal || "") })); });
+    cauSel.addEventListener("change", function () { f.causal = cauSel.value; });
+    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "因果维护门禁" }), cauSel));
 
     var outSel = h("select", { class: "inp" });
-    [["false", "舱内/室内"], ["true", "外出/甲板露天"]].forEach(function (pair) {
-      outSel.appendChild(h("option", { value: pair[0], text: pair[1], selected: String(!!f.outdoor) === pair[0] }));
+    [["false", "舱内/室内"], ["true", "外出/甲板露天"]].forEach(function (p) {
+      outSel.appendChild(h("option", { value: p[0], text: p[1], selected: String(!!f.outdoor) === p[0] }));
     });
     outSel.addEventListener("change", function () { f.outdoor = outSel.value === "true"; });
     condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "场所" }), outSel));
 
-    var sizeSel = h("select", { class: "inp" });
-    [["normal", "正常事（15~60分钟）"], ["short", "短事（5~15分钟）"], ["big", "大活（半天~一整天）"]].forEach(function (pair) {
-      sizeSel.appendChild(h("option", { value: pair[0], text: pair[1], selected: (f.size || "normal") === pair[0] }));
-    });
-    sizeSel.addEventListener("change", function () { f.size = sizeSel.value; });
-    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, "时长档位", h("span", { class: "n", text: "明确告知补写干多久" })), sizeSel));
+    var mtInp = h("input", { class: "inp", type: "number", min: "-30", max: "45", step: "0.5", placeholder: "可空，如 5" });
+    mtInp.value = f.min_temp;
+    mtInp.addEventListener("input", function () { f.min_temp = mtInp.value; });
+    condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "最低气温℃" }), mtInp));
     form.appendChild(condCols);
 
-    if (it) {
-      var to = h("select", { class: "inp" });
-      ((S.pools && S.pools.kinds) || []).forEach(function (k) {
-        to.appendChild(h("option", { value: k.kind, text: k.label, selected: k.kind === f.to }));
-      });
-      to.addEventListener("change", function () { f.to = to.value; });
-      form.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l" }, "放在哪个池子", h("span", { class: "n", text: "换了就挪过去，权重按那边的格式换算" })), to));
-    }
     var stop = function () { delete S.poolEdit[key]; };
-    var cancel = h("button", { class: "btn sm", type: "button", text: "取消" });
-    cancel.addEventListener("click", function () { stop(); renderPoolList(); });
+    var cancel = h("button", { class: "btn sm", type: "button", text: "取消", onclick: function () { stop(); renderPoolList(); } });
     var save = h("button", { class: "btn pri sm", type: "button", text: "保存" });
     save.addEventListener("click", function () {
       var t = String(f.text || "").trim();
-      if (!t) { toast("内容不能空；想删掉请点删除", { err: true }); return; }
-      var w = kind === "together" ? f.w[""] : f.w;
+      if (!t) { toast("子项内容不能空", { err: true }); return; }
       var mtRaw = String(f.min_temp || "").trim();
       var mtVal = mtRaw === "" ? null : Number(mtRaw);
       if (mtVal !== null && (!isFinite(mtVal) || mtVal < -30 || mtVal > 45)) {
@@ -4644,44 +4887,27 @@
       }
       var item = {
         text: t,
-        w: w,
-        group: String(f.group || "").trim(),
-        bucket: String(f.bucket || "").trim(),
-        min_temp: mtVal,
+        w: f.w,
+        mode: f.mode,
+        time_slot: f.time_slot,
+        hard_cool: Number(f.hard_cool || 0),
+        full_cool: Number(f.full_cool || 0),
+        once: !!f.once,
         wx: String(f.wx || ""),
         link: String(f.link || ""),
+        causal: String(f.causal || ""),
+        min_temp: mtVal,
         outdoor: !!f.outdoor,
         short: f.size === "short",
         big: f.size === "big"
       };
       save.disabled = true;
-      var p;
-      if (!it) {
-        p = poolPost({ action: "add", kind: kind, item: item }, "已添加", stop);
-      } else {
-        var orig = poolForm(kind, it);
-        var changed = t !== it.text || item.group !== orig.group || item.wx !== orig.wx ||
-          item.link !== orig.link || item.bucket !== orig.bucket ||
-          String(mtVal === null ? "" : mtVal) !== String(orig.min_temp || "") || item.outdoor !== orig.outdoor ||
-          (f.size || "normal") !== (orig.size || "normal") ||
-          JSON.stringify(w) !== JSON.stringify(kind === "together" ? orig.w[""] : orig.w);
-        var first = changed ? post("ctx/pools/edit", { action: "update", kind: kind, index: i, text: it.text, item: item }) : Promise.resolve(null);
-        p = first.then(function (res) {
-          if (f.to === kind) { return null; }
-          var moveText = (res && res.text) || (res && res.item && res.item.text) || (changed ? t : it.text);
-          return post("ctx/pools/edit", { action: "move", kind: kind, index: i, text: moveText, to: f.to });
-        }).then(function () {
-          stop();
-          toast(f.to === kind ? "已保存" : "已挪到「" + poolLabel(f.to) + "」");
-          return loadPools(true);
-        }).catch(function (e) {
-          toast("没保存：" + errMsg(e), { err: true });
-          return loadPools(true);
-        });
-      }
-      p.then(function () { save.disabled = false; });
+      var body = it
+        ? { action: "update_item", frame_id: fr.id, item_id: it.id, item: item }
+        : { action: "add_item", frame_id: fr.id, item: item };
+      poolPost(body, it ? "已保存子项" : "已添加子项", stop).then(function () { save.disabled = false; });
     });
-    form.appendChild(h("div", { class: "wform-f" }, h("span", { class: "hint muted", style: "font-size:12px", text: "" }), cancel, save));
+    form.appendChild(h("div", { class: "wform-f" }, h("span"), cancel, save));
     return form;
   }
 
@@ -7474,12 +7700,12 @@
   /* ================= 世界线 ================= */
   // 溯源：补写排的这段是照什么写的（抽到的哪一条 / 打算 / 作息 / 接着前面 / 自己想的）
   var ORIGIN_LABELS = {
-    twist: "插曲", night_twist: "晚上的插曲", together: "两人一起", accident: "意外", foiled: "临时变卦",
+    frame: "活动框架", twist: "插曲", night_twist: "晚上的插曲", together: "两人一起", accident: "意外", foiled: "临时变卦",
     pastime: "消遣", idle: "闲着的样子", night_idle: "晚上闲着的样子",
     intent: "打算", promise: "约定", rule: "规矩", training: "在练", routine: "作息",
     "continue": "接着前面", self: "自己想的", unmatched: "说是抽到的、对不上"
   };
-  var ORIGIN_DRAWN = { twist: 1, night_twist: 1, together: 1, accident: 1, foiled: 1, pastime: 1, idle: 1, night_idle: 1 };
+  var ORIGIN_DRAWN = { frame: 1, twist: 1, night_twist: 1, together: 1, accident: 1, foiled: 1, pastime: 1, idle: 1, night_idle: 1 };
   function worldOrigin(e) {
     var o = e.origin;
     if (e.source !== "step" || !o || !o.kind) { return null; }

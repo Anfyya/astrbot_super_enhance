@@ -221,10 +221,39 @@ async def settle_live(service, now: datetime.datetime) -> None:
             logger.warning("[super_enhance/life] 结算在练的事失败", exc_info=True)
 
 async def world_daily(service, today: datetime.date) -> None:
-    """世界线模式的每日维护：清理旧数据、结算在练的事、抽当天的随机起点。"""
+    """世界线模式的每日维护：归档即将删盘的历史、清理旧数据、结算在练的事、抽当天的随机起点。"""
     date_text = today.isoformat()
+    keep_days = int(service.cfg.get("world_keep_days", 30) or 30)
     try:
-        service.world.prune(today, int(service.cfg.get("world_keep_days", 30) or 30))
+        arc = getattr(service, "frame_archive", None)
+        fstore = getattr(service, "frame_store", None)
+        if arc is not None and fstore is not None and service.world.dir.exists():
+            cutoff = today - datetime.timedelta(days=keep_days)
+            old_days: list[str] = []
+            for path in sorted(service.world.dir.glob("*.json")):
+                try:
+                    d_obj = datetime.date.fromisoformat(path.stem)
+                except Exception:
+                    continue
+                if d_obj < cutoff:
+                    old_days.append(path.stem)
+            if old_days:
+                labels_map = {b: (service.bots.label_for(b) or b) for b in service.enabled_bots()}
+                step_obj = getattr(service, "life_step", None)
+                weather_fn = step_obj._weather_text_of() if step_obj is not None else None
+                home_name = step_obj.home if step_obj is not None else str(service.cfg.get("world_home") or "")
+                arc.archive_days(
+                    service.world,
+                    old_days,
+                    fstore.load(),
+                    labels=labels_map,
+                    weather_of=weather_fn,
+                    home=home_name,
+                )
+    except Exception:
+        logger.warning("[super_enhance/life] 归档旧世界线框架进度失败", exc_info=True)
+    try:
+        service.world.prune(today, keep_days)
     except Exception:
         logger.warning("[super_enhance/life] 清理世界线失败", exc_info=True)
     try:

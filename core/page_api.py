@@ -1525,11 +1525,10 @@ class ContextPageApi:
             logger.error("[super_enhance/ctx] 改家里的吃的失败", exc_info=True)
             return _err(exc)
 
-    # ---------- 插曲与消遣池 ----------
+    # ---------- 活动框架与子项池（V2 双层引擎） ----------
 
     async def pools_view(self):
-        """插曲 / 消遣池：原样的池子（编辑用），加上每人分开看的：初始权重、乘了冷却的现在权重、
-        几天前抽到、明天抽中的机会（模拟出来的）、今天给她抽到的。"""
+        """活动框架与子项：框架配置（编辑用）+ 每人分开看的双层权重、冷却、位置进度笔记、下轮抽中概率与今日已发生。"""
         life = getattr(self.plugin, "life", None)
         if life is None:
             return _err("动态生活状态未加载")
@@ -1559,12 +1558,15 @@ class ContextPageApi:
                 else getattr(companion, "mood_revision", 0)
             ) if companion is not None else 0
             mood_rev = (life_mood_rev, comp_mood_rev)
+            fstore = life.frame_store
+            farc = life.frame_archive
             key = (
                 today,
                 now_flat.hour,
                 _POOL_SIMS,
                 tuple((b["id"], b["label"]) for b in bots),
-                _mtime_ns(life.pool_store.path),
+                _mtime_ns(fstore.path),
+                _mtime_ns(farc.path),
                 _mtime_ns(life.seed_log.path),
                 _mtime_ns(things_path) if things_path else 0,
                 money_mtime,
@@ -1578,7 +1580,7 @@ class ContextPageApi:
             async with self._ensure_lock("_pool_lock"):
                 cached = getattr(self, "_pool_cache", None)
                 if cached is None or cached[0] != key:
-                    pools = life.pool_store.load()
+                    frames = fstore.load()
                     history = life.seed_log.load() or {}
                     seed_today = history.get(today) if isinstance(history.get(today), dict) else {}
                     tone_today = str(seed_today.get("tone") or "")
@@ -1596,6 +1598,8 @@ class ContextPageApi:
                         companion=companion,
                         money=money,
                         labels=labels,
+                        frames=frames,
+                        archive=farc,
                     )
                     if now_flat.hour < 18:
                         night_start = now_flat.replace(hour=20, minute=0)
@@ -1611,12 +1615,14 @@ class ContextPageApi:
                             companion=companion,
                             money=money,
                             labels=labels,
+                            frames=frames,
+                            archive=farc,
                         )
                     else:
                         night_ctx = ctx
                     outlook = await asyncio.to_thread(
                         variety.pool_outlook,
-                        pools,
+                        frames,
                         history,
                         today,
                         labels,
@@ -1625,31 +1631,34 @@ class ContextPageApi:
                         ctx,
                         life.world,
                         night_ctx,
+                        farc,
                     )
-                    groups = variety.group_map(pools)
                     data = {
+                        "version": 2,
                         "today": today,
                         "next": outlook["date"],
                         "sims": outlook["sims"],
-                        "custom": life.pool_store.custom(),
+                        "custom": fstore.custom(),
                         "people": list(variety.TWIST_PEOPLE),
                         "bots": bots,
-                        "kinds": [
-                            {"kind": k, "label": variety.POOL_LABELS[k], "pick": variety.POOL_PICKS[k]}
-                            for k in variety.POOL_KINDS
+                        "categories": [
+                            {"id": cid, "label": clbl}
+                            for cid, clbl in variety.FRAME_CATEGORIES
                         ],
                         "wx_labels": dict(variety.WX_LABELS),
                         "link_labels": dict(variety.LINK_LABELS),
-                        "pools": pools,
+                        "causal_labels": dict(variety.CAUSAL_LABELS),
+                        "time_slot_labels": dict(variety.TIME_SLOT_LABELS),
+                        "mode_labels": dict(variety.MODE_LABELS),
+                        "frames": frames,
                         "view": outlook["bots"],
-                        "groups": sorted({g for g in groups.values() if g}),
-                        "cool_max": variety.COOL_MAX,
+                        "causal_counts": outlook.get("causal_counts") or {},
                     }
                     self._pool_cache = (key, data)
             cached = getattr(self, "_pool_cache", None)
             return _ok(cached[1] if cached is not None else {})
         except Exception as exc:
-            logger.error("[super_enhance/ctx] 读取插曲与消遣池失败", exc_info=True)
+            logger.error("[super_enhance/ctx] 读取活动框架池失败", exc_info=True)
             return _err(exc)
 
     def _settings_data(self) -> dict:
@@ -1687,8 +1696,7 @@ class ContextPageApi:
             return _err(exc)
 
     async def pools_edit(self):
-        """action=add / update / delete / move（挪到别的池子）/ reset（恢复默认）。
-        update / delete / move 带 index 和原来的 text，对不上就不改（网页上的是旧的）。"""
+        """V2 框架与子项编辑：reset / toggle_retired / add_frame / update_frame / delete_frame / add_item / update_item / delete_item。"""
         life = getattr(self.plugin, "life", None)
         if life is None:
             return _err("动态生活状态未加载")
@@ -1696,81 +1704,149 @@ class ContextPageApi:
         if not isinstance(payload, dict):
             return _err("请求体格式错误")
         try:
+            import uuid
             from .features.life_state import variety
 
             action = str(payload.get("action") or "").strip()
-            store = life.pool_store
+            store = life.frame_store
+            archive = life.frame_archive
+
             if action == "reset":
                 store.reset()
-                logger.info("[super_enhance/ctx] 插曲与消遣池恢复默认")
-                return _ok(None)
-            kind = str(payload.get("kind") or "").strip()
-            if kind not in variety.POOL_KINDS:
-                raise ValueError("没有这个池子：%s" % kind)
-            pools = store.load()
-            rows = pools[kind]
+                self._invalidate_view_caches("pools", "side")
+                live.notify("pools")
+                logger.info("[super_enhance/ctx] 活动框架池恢复默认（保留世界线与归档进度）")
+                return _ok({"reset": True})
 
-            def exists(where: list, text: str, skip: int = -1) -> bool:
-                return any(i != skip and r["text"] == text for i, r in enumerate(where))
+            if action == "toggle_retired":
+                iid = str(payload.get("item_id") or "").strip()
+                if not iid:
+                    raise ValueError("缺少 item_id")
+                retired = bool(payload.get("retired"))
+                if retired:
+                    archive.mark_done_item(iid, life._today(), by="网页手动", note="网页手动标为已完结")
+                else:
+                    archive.unmark_done_item(iid)
+                self._invalidate_view_caches("pools", "side")
+                live.notify("pools")
+                logger.info("[super_enhance/ctx] 一次性子项 %s -> retired=%s", iid, retired)
+                return _ok({"item_id": iid, "retired": retired})
 
-            def located() -> int:
-                index = _as_int(payload.get("index"), -1)
-                if not 0 <= index < len(rows) or rows[index]["text"] != str(payload.get("text") or ""):
-                    raise ValueError("这条已经变了，刷新一下再改")
-                return index
+            frames = store.load()
 
-            if action == "add":
-                item = variety.clean_pool_item(kind, payload.get("item"))
-                if exists(rows, item["text"]):
-                    raise ValueError("这个池子里已经有这一条了")
-                rows.append(item)
-                note = "加了"
-            elif action == "update":
-                index = located()
-                raw = payload.get("item")
-                if isinstance(raw, dict):
-                    raw = dict(raw)
-                    for keep_k in (
-                        "when", "where", "wx", "link", "work", "outdoor", "short", "big",
-                        "low_tide", "min_temp", "min_water", "bucket", "mood_states",
-                    ):
-                        if keep_k not in raw and keep_k in rows[index]:
-                            raw[keep_k] = rows[index][keep_k]
-                item = variety.clean_pool_item(kind, raw)
-                if exists(rows, item["text"], index):
-                    raise ValueError("这个池子里已经有这一条了")
-                rows[index] = item
-                note = "改了"
-            elif action == "delete":
-                item = rows.pop(located())
-                note = "删了"
-            elif action == "move":
-                to = str(payload.get("to") or "").strip()
-                if to not in variety.POOL_KINDS or to == kind:
-                    raise ValueError("挪到哪个池子？")
-                index = located()
-                item = dict(rows[index])
-                w = item.get("w")
-                if to == "together":
-                    item["w"] = max(list(w.values()) or [0]) if isinstance(w, dict) else w
-                elif not isinstance(w, dict):
-                    item["w"] = {name: w for name in variety.TWIST_PEOPLE}
-                item = variety.clean_pool_item(to, item)
-                if exists(pools[to], item["text"]):
-                    raise ValueError("「%s」里已经有这一条了" % variety.POOL_LABELS[to])
-                rows.pop(index)
-                pools[to].append(item)
-                note = "挪到%s" % variety.POOL_LABELS[to]
-            else:
-                raise ValueError("不支持的操作：%s" % action)
-            store.save(pools)
-            self._invalidate_view_caches("pools", "side")
-            logger.info("[super_enhance/ctx] 插曲与消遣池（%s）%s：%s", variety.POOL_LABELS[kind], note, item["text"])
-            return _ok({"text": item["text"], "item": item})
+            def _find_frame(fid: str) -> tuple[int, dict]:
+                for idx, fr in enumerate(frames):
+                    if fr["id"] == fid:
+                        return idx, fr
+                raise ValueError("找不到这个框架：%s" % fid)
+
+            if action == "add_frame":
+                raw = dict(payload.get("frame") or {})
+                fid = str(raw.get("id") or "").strip()
+                existing_fids = {f["id"] for f in frames}
+                if not fid or fid in existing_fids:
+                    fid = "custom_f_" + uuid.uuid4().hex[:8]
+                raw["id"] = fid
+                raw.setdefault("home", life.life_step.home)
+                cleaned = variety.clean_frame(raw)
+                frames.append(cleaned)
+                store.save(frames)
+                self._invalidate_view_caches("pools", "side")
+                live.notify("pools")
+                logger.info("[super_enhance/ctx] 新增活动框架：%s（%s）", cleaned["name"], cleaned["id"])
+                return _ok({"frame": cleaned})
+
+            if action == "update_frame":
+                fid = str(payload.get("frame_id") or "").strip()
+                f_idx, old_f = _find_frame(fid)
+                raw = dict(old_f)
+                patch = payload.get("frame") if isinstance(payload.get("frame"), dict) else {}
+                for k in ("name", "category", "w", "hard_cool", "full_cool", "shared", "track_progress", "foilable", "place_keywords", "home"):
+                    if k in patch:
+                        raw[k] = patch[k]
+                raw["id"] = fid
+                raw["items"] = old_f.get("items") or []
+                cleaned = variety.clean_frame(raw)
+                frames[f_idx] = cleaned
+                store.save(frames)
+                self._invalidate_view_caches("pools", "side")
+                live.notify("pools")
+                logger.info("[super_enhance/ctx] 修改活动框架：%s（%s）", cleaned["name"], cleaned["id"])
+                return _ok({"frame": cleaned})
+
+            if action == "delete_frame":
+                fid = str(payload.get("frame_id") or "").strip()
+                f_idx, old_f = _find_frame(fid)
+                frames.pop(f_idx)
+                store.save(frames)
+                self._invalidate_view_caches("pools", "side")
+                live.notify("pools")
+                logger.info("[super_enhance/ctx] 删除活动框架：%s（%s）", old_f["name"], fid)
+                return _ok({"frame_id": fid})
+
+            if action == "add_item":
+                fid = str(payload.get("frame_id") or "").strip()
+                _f_idx, fr = _find_frame(fid)
+                raw_it = dict(payload.get("item") or {})
+                all_iids = {it["id"] for f in frames for it in f.get("items") or ()}
+                iid = str(raw_it.get("id") or "").strip()
+                if not iid or iid in all_iids:
+                    iid = f"{fid}_{uuid.uuid4().hex[:6]}"
+                raw_it["id"] = iid
+                item = variety.clean_item(raw_it, fallback_id=iid)
+                if any(x["text"] == item["text"] for x in fr.get("items") or ()):
+                    raise ValueError("这个框架里已经有相同内容了")
+                fr.setdefault("items", []).append(item)
+                store.save(frames)
+                self._invalidate_view_caches("pools", "side")
+                live.notify("pools")
+                logger.info("[super_enhance/ctx] 框架「%s」新增子项：%s", fr["name"], item["text"])
+                return _ok({"frame_id": fid, "item": item})
+
+            if action == "update_item":
+                fid = str(payload.get("frame_id") or "").strip()
+                iid = str(payload.get("item_id") or "").strip()
+                _f_idx, fr = _find_frame(fid)
+                items = fr.get("items") or []
+                i_idx = next((idx for idx, x in enumerate(items) if x["id"] == iid), -1)
+                if i_idx < 0:
+                    raise ValueError("找不到这个子项：%s" % iid)
+                merged = dict(items[i_idx])
+                patch = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+                for k, v in patch.items():
+                    if k != "id":
+                        merged[k] = v
+                merged["id"] = iid
+                item = variety.clean_item(merged, fallback_id=iid)
+                if any(idx != i_idx and x["text"] == item["text"] for idx, x in enumerate(items)):
+                    raise ValueError("这个框架里已经有相同内容了")
+                items[i_idx] = item
+                store.save(frames)
+                self._invalidate_view_caches("pools", "side")
+                live.notify("pools")
+                logger.info("[super_enhance/ctx] 框架「%s」修改子项：%s", fr["name"], item["text"])
+                return _ok({"frame_id": fid, "item": item})
+
+            if action == "delete_item":
+                fid = str(payload.get("frame_id") or "").strip()
+                iid = str(payload.get("item_id") or "").strip()
+                _f_idx, fr = _find_frame(fid)
+                items = fr.get("items") or []
+                i_idx = next((idx for idx, x in enumerate(items) if x["id"] == iid), -1)
+                if i_idx < 0:
+                    raise ValueError("找不到这个子项：%s" % iid)
+                removed = items.pop(i_idx)
+                store.save(frames)
+                self._invalidate_view_caches("pools", "side")
+                live.notify("pools")
+                logger.info("[super_enhance/ctx] 框架「%s」删除子项：%s", fr["name"], removed["text"])
+                return _ok({"frame_id": fid, "item_id": iid})
+
+            raise ValueError("不支持的操作：%s" % action)
         except ValueError as exc:
             return _err(exc)
         except Exception as exc:
-            logger.error("[super_enhance/ctx] 改插曲与消遣池失败", exc_info=True)
+            logger.error("[super_enhance/ctx] 改活动框架池失败", exc_info=True)
             return _err(exc)
 
     def register_routes(self) -> None:
@@ -1956,7 +2032,8 @@ class ContextPageApi:
                 now_flat.strftime("%Y-%m-%d %H:%M"),
                 world_rev,
                 _mtime_ns(store.path) if (store is not None and hasattr(store, "path")) else 0,
-                _mtime_ns(life.pool_store.path) if hasattr(life, "pool_store") else 0,
+                _mtime_ns(life.frame_store.path) if hasattr(life, "frame_store") else 0,
+                _mtime_ns(life.frame_archive.path) if hasattr(life, "frame_archive") else 0,
                 _mtime_ns(money.path) if (money is not None and hasattr(money, "path")) else 0,
                 _mtime_ns(life.data_dir / "abilities.json"),
                 _mtime_ns(life.data_dir / "promises.json"),
@@ -2003,11 +2080,13 @@ class ContextPageApi:
                 except Exception:
                     logger.warning("[super_enhance/ctx] 侧栏：能力与约定计数没取到", exc_info=True)
                 try:
-                    pools = life.pool_store.load()
-                    out["pools"] = {"n": sum(len(pools.get(k) or []) for k in
-                                             ("twists", "night_twists", "together", "pastimes", "idles", "night_idles"))}
+                    frames = life.frame_store.load()
+                    out["pools"] = {
+                        "n": sum(len(f.get("items") or []) for f in frames),
+                        "frames": len(frames),
+                    }
                 except Exception:
-                    logger.warning("[super_enhance/ctx] 侧栏：插曲条数没取到", exc_info=True)
+                    logger.warning("[super_enhance/ctx] 侧栏：活动框架条数没取到", exc_info=True)
                 if money is not None:
                     try:
                         from .features.life_state.money import round_yuan
@@ -2056,7 +2135,7 @@ class ContextPageApi:
             "world": _mtime_ns(data_dir / "world" / (today + ".json")),
             "state": _mtime_ns(data_dir / "world_state.json"),
             "things": _mtime_ns(data_dir / "things.json"),
-            "pools": _mtime_ns(data_dir / "pools.json"),
+            "pools": max(_mtime_ns(data_dir / "frames.json"), _mtime_ns(data_dir / "frame_archive.json")),
             "seeds": _mtime_ns(data_dir / "daily_seeds.json"),
             "money": _mtime_ns(data_dir / "money.json"),
             "requests": _mtime_ns(data_dir / "request_snapshots" / "index.json"),
