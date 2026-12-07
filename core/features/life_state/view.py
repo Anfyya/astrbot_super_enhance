@@ -618,16 +618,20 @@ def weather_now_text(service, now: datetime.datetime, bot: str = "") -> str:
         )
 
     smell_line = ""
+    clutter_line = ""
     if not outdoors and not sleeping:
         store = getattr(service, "things", None)
         if store is not None:
             try:
                 from . import smell as smell_mod
-                smell_line = smell_mod.cabin_smell_text(flat, store, None, world, home, temp_info=th)
+                shelf_now = store.here(store.view(flat), flat)
+                smell_line = smell_mod.cabin_smell_text(flat, store, shelf_now, world, home, temp_info=th)
+                clutter_line = smell_mod.cabin_clutter_text(flat, store, shelf_now, home)
             except Exception:
                 smell_line = ""
+                clutter_line = ""
 
-    return line + smell_line + "说到冷暖、穿衣或添柴时照你此刻身边这个实际温度说。"
+    return line + smell_line + clutter_line + "说到冷暖、穿衣或添柴时照你此刻身边这个实际温度说。"
 
 
 DEFAULT_OUTFITS = {

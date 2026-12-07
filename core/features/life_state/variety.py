@@ -1691,11 +1691,28 @@ def build_live_context(
         if lbl_map.get(b_id):
             rough_by_name[str(lbl_map[b_id])] += c_val
 
+    clutter_info: dict = {}
+    if store is not None:
+        try:
+            from . import smell as smell_mod
+            clutter_info = smell_mod.cabin_clutter_info(flat_start, store, shelf, str(home or ""))
+        except Exception:
+            clutter_info = {}
+    ctx["clutter_info"] = clutter_info
+
     ctx["causal_counts"] = {
         "sea_work_trips": sea_trips,
         "bad_weather_storms": bad_storms,
         "stove_hours": round(stove_hours, 2),
         "rough_outing_by_name": dict(rough_by_name),
+        "clutter": {
+            "needs_declutter": bool(clutter_info.get("needs_declutter")),
+            "overloaded": bool(clutter_info.get("overloaded")),
+            "full_containers": list(clutter_info.get("full_containers") or ()),
+            "loose_notes": int(clutter_info.get("loose_notes") or 0),
+            "loose_drawings": int(clutter_info.get("loose_drawings") or 0),
+            "surface_count": int(clutter_info.get("surface_count") or 0),
+        },
     }
     if latest_salvage_date is not None:
         ctx["days_since_salvage"] = max(0, (today_d - latest_salvage_date).days)
@@ -2278,6 +2295,13 @@ def _eval_item_gates(
                 clutter = int(ctx.get("cabin_item_count") or 0)
                 if spoiled == 0 and clutter < 55:
                     gates.append(("causal_clean", "hard", "船舱干净无坏食物"))
+        elif causal == "clutter":
+            cl = ctx.get("clutter_info") or {}
+            if not cl.get("needs_declutter"):
+                gates.append(("causal_clutter_ok", "hard", "船舱明面整洁且收纳容器未满"))
+            else:
+                mood_mult *= 2.4 if cl.get("overloaded") else 1.6
+                notes.append("容器已满/过挤 ×2.4" if cl.get("overloaded") else "容器快满/略挤 ×1.6")
 
     # ⑤ 水温与逐小时天气/潮汐交集
     min_water_req = item.get("min_water")

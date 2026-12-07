@@ -252,7 +252,7 @@ LOW_LEFT_SHARE = 0.25
 # ---------- 吃的以外的东西 ----------
 
 ITEM_START_STEPS = ("买回来", "收到", "换回来", "捡到", "开始做", "做好了", "原来就有")
-ITEM_MID_STEPS = ("挪地方", "交给", "用了", "做了一截", "做好了", "变了样", "清点")
+ITEM_MID_STEPS = ("挪地方", "交给", "用了", "做了一截", "做好了", "变了样", "清点", "收进", "取出")
 ITEM_END_STEPS = ("卖了", "换出去了", "送人了", "丢了", "坏了扔了", "用完了", "记错了")
 ITEM_STEPS = tuple(dict.fromkeys(ITEM_START_STEPS + ITEM_MID_STEPS + ITEM_END_STEPS))
 ITEM_STEP_WORDS = (
@@ -268,10 +268,49 @@ ITEM_STEP_WORDS = (
     ("一截", "做了一截"), ("接着", "做了一截"), ("织了", "做了一截"), ("缝了", "做了一截"),
     ("修", "变了样"), ("补", "变了样"), ("洗", "变了样"), ("晾", "变了样"), ("晒", "变了样"), ("擦", "变了样"),
     ("弄脏", "变了样"), ("坏", "变了样"), ("改", "变了样"),
+    ("收进", "收进"), ("夹进", "收进"), ("装进", "收进"), ("取出", "取出"), ("拿出", "取出"), ("拿出来", "取出"),
     ("收起", "挪地方"), ("收好", "挪地方"), ("买", "买回来"), ("收到", "收到"), ("收到了", "收到"), ("收下", "收到"),
     ("挪", "挪地方"), ("搬", "挪地方"), ("放进", "挪地方"), ("放在", "挪地方"), ("放回", "挪地方"), ("放到", "挪地方"), ("放入", "挪地方"), ("搁", "挪地方"), ("挂", "挪地方"), ("压", "挪地方"),
     ("交给", "交给"), ("交到", "交给"), ("递给", "交给"), ("拿给", "交给"), ("给了", "交给"), ("用掉", "用了"), ("用了", "用了"), ("使用", "用了"),
 )
+
+
+def container_of(item: dict) -> str:
+    """按事件回放推算此物品当前是否收纳在某个容器内；不在容器内返回空串。"""
+    if not isinstance(item, dict) or cat_of(item) != CAT_ITEM:
+        return ""
+    for st in reversed(item.get("stages") or ()):
+        if not isinstance(st, dict):
+            continue
+        w = str(st.get("what") or "")
+        if w in ITEM_END_STEPS or w in ("取出", "交给"):
+            return ""
+        if w == "收进":
+            target = str(st.get("into") or "").strip()
+            return target
+    return str(item.get("container") or "").strip()
+
+
+def capacity_of(item: dict) -> int:
+    """获取收纳容器的物理容量上限（0 表示普通非容器物品）。"""
+    if not isinstance(item, dict) or cat_of(item) != CAT_ITEM:
+        return 0
+    for st in reversed(item.get("stages") or ()):
+        if isinstance(st, dict) and st.get("capacity") is not None:
+            try:
+                v = int(st["capacity"])
+                if v > 0:
+                    return min(200, v)
+            except (TypeError, ValueError):
+                pass
+    if item.get("capacity") is not None:
+        try:
+            v = int(item["capacity"])
+            if v > 0:
+                return min(200, v)
+        except (TypeError, ValueError):
+            pass
+    return 0
 MAX_LOOK = 120
 MAX_INSIDE = 300
 MAX_ITEM_STATE = 40
@@ -1188,6 +1227,13 @@ def clean_stage(stage: dict, cat: str = CAT_FOOD) -> dict:
         for key in ("amount", "used", "purpose", "keep", "spot"):
             if stage.get(key) not in (None, ""):
                 out[key] = clean_text(stage[key], MAX_LEFT)
+        if stage.get("capacity") is not None:
+            try:
+                cap_v = int(stage["capacity"])
+                if 0 < cap_v <= 200:
+                    out["capacity"] = cap_v
+            except (TypeError, ValueError):
+                pass
     else:
         out["keep"], out["spot"] = split_keep(stage.get("keep"), stage.get("spot"), place_str)
         raw_state = clean_text(stage.get("state"), MAX_ITEM_STATE)
@@ -2229,6 +2275,13 @@ class ThingStore:
                 item["owner"] = clean_text(step.get("owner"), 12)
                 if step.get("inside"):
                     item["inside"] = clean_text(step.get("inside"), MAX_INSIDE)
+                if step.get("capacity") is not None:
+                    try:
+                        cap_v = int(step["capacity"])
+                        if 0 < cap_v <= 200:
+                            item["capacity"] = cap_v
+                    except (TypeError, ValueError):
+                        pass
             else:
                 got = parse_amount(first.get("amount")) or parse_amount(first.get("left"))
                 if got is not None and got[1]:
@@ -2288,7 +2341,7 @@ class ThingStore:
                     ctx["master_cands"].add(tid)
             if cat == CAT_FOOD:
                 modified_food_steps.append((target, stage, False))
-            if stage.get("into") and into in items and tid not in (items[into].get("from") or []):
+            if stage.get("into") and stage.get("what") != "收进" and into in items and tid not in (items[into].get("from") or []):
                 items[into].setdefault("from", []).append(tid)
         for dish in made:
             if cat_of(dish) != CAT_FOOD:
@@ -4313,7 +4366,10 @@ class ThingStore:
             text = "- %s %s%s" % (str(stage.get("at"))[5:16], stage.get("what"), "（%s）" % who if who else "")
             bits = []
             if stage.get("into"):
-                bits.append("做进了 %s" % self._name_of(view, stage["into"]))
+                if stage.get("what") == "收进":
+                    bits.append("收进了 %s" % self._name_of(view, stage["into"]))
+                else:
+                    bits.append("做进了 %s" % self._name_of(view, stage["into"]))
             if info is not None and id(stage) in counted:
                 used, left = counted[id(stage)]
                 if stage.get("what") in START_STEPS:
@@ -4366,6 +4422,32 @@ class ThingStore:
         done = [x for x in later if x.get("what") == "做好了"]
         return (done or later or [None])[-1]
 
+    @staticmethod
+    def contained_in(container_id: str, view: View) -> list[dict]:
+        """返回当前收在该容器内且仍存活的全部子件（按创建时间排）。"""
+        cid = str(container_id or "").strip()
+        if not cid or view is None:
+            return []
+        out = [
+            x for x in view.values()
+            if isinstance(x, dict)
+            and cat_of(x) == CAT_ITEM
+            and is_ended(x) is None
+            and container_of(x) == cid
+        ]
+        out.sort(key=lambda x: str(x.get("created") or ""))
+        return out
+
+    @classmethod
+    def container_item_of(cls, item: dict, view: View) -> dict | None:
+        cid = container_of(item)
+        if not cid or view is None:
+            return None
+        cont = view.get(cid)
+        if cont is None or is_ended(cont) is not None:
+            return None
+        return cont
+
     def item_line(self, item: dict, view: View, label_fn=None) -> str:
         stages = item.get("stages") or [{}]
         first, last = stages[0], stages[-1]
@@ -4399,8 +4481,24 @@ class ThingStore:
             if look:
                 came += "（起头时：%s）" % look
             look = "%s %s%s" % (str(made.get("at"))[5:16], made.get("what"), "：" + done if done else "")
-        parts = [x for x in (look, "" if state and state in look else state, seal, self._where(last, label_fn), came,
+        cont_parent = self.container_item_of(item, view)
+        where_str = ("收在 %s %s 内" % (cont_parent.get("id"), cont_parent.get("name"))) if cont_parent is not None else self._where(last, label_fn)
+        parts = [x for x in (look, "" if state and state in look else state, seal, where_str, came,
                              "归%s" % self._who(owner, label_fn) if owner else "") if x]
+        cap = capacity_of(item)
+        contained = self.contained_in(str(item.get("id") or ""), view) if (cap > 0 or view is not None) else []
+        if cap > 0 or contained:
+            by_k: dict[str, int] = {}
+            for sub in contained:
+                sk = str(sub.get("kind") or "物件")
+                by_k[sk] = by_k.get(sk, 0) + 1
+            brief = "、".join(f"{k}×{n}" for k, n in sorted(by_k.items(), key=lambda kv: -kv[1])[:4])
+            cap_txt = f"{len(contained)}/{cap}件" if cap > 0 else f"{len(contained)}件"
+            full_flag = "【已满/塞不下了，须先翻拣清理】" if (cap > 0 and len(contained) >= cap) else ("（快满了）" if (cap > 0 and len(contained) >= max(1, int(cap * 0.8))) else "")
+            if contained:
+                parts.append(f"内收 {cap_txt}{full_flag}（{brief}；看每件原话/明细请用 look_things 查 {item.get('id')}）")
+            else:
+                parts.append(f"空容器（容量 {cap} 件）")
         quantity_left = stock(item)
         if quantity_left is not None:
             low_tag = "，快用完了" if quantity_left.get("low") else ""
@@ -4518,7 +4616,10 @@ class ThingStore:
             if stage.get("owner"):
                 bits.append("归%s" % self._who(stage["owner"], label_fn))
             if stage.get("into"):
-                bits.append("做进了 %s" % self._name_of(view, stage["into"]))
+                if stage.get("what") == "收进":
+                    bits.append("收进了 %s" % self._name_of(view, stage["into"]))
+                else:
+                    bits.append("做进了 %s" % self._name_of(view, stage["into"]))
             if stage.get("note"):
                 bits.append(stage["note"])
             bits = [x for x in bits if x]
@@ -4535,31 +4636,61 @@ class ThingStore:
             state = str(last.get("state") or "")
             if seal and re.search(r"封|拆", state):
                 state = ""
-            now_bits = [x for x in (self._where(last, label_fn), state,
+            cont_parent = self.container_item_of(item, view)
+            where_now = ("收在 %s %s 内" % (cont_parent.get("id"), cont_parent.get("name"))) if cont_parent is not None else self._where(last, label_fn)
+            now_bits = [x for x in (where_now, state,
                                     "归%s" % self._who(owner, label_fn) if owner else "") if x]
             if item.get("_weather"):
                 now_bits.append("按天气算，此刻：%s" % item["_weather"])
             lines.append("现在：%s" % ("｜".join(now_bits) or "在家里，在哪没说"))
+            cap = capacity_of(item)
+            contained = self.contained_in(str(item.get("id") or ""), view)
+            if cap > 0 or contained:
+                cap_txt = f"{len(contained)}/{cap} 件" if cap > 0 else f"{len(contained)} 件"
+                lines.append("容器内收纳（%s）：" % cap_txt)
+                if contained:
+                    for sub in contained:
+                        slook = str(sub.get("look") or "").strip()
+                        sdate = str(sub.get("created") or "")[5:10]
+                        sdesc = ("：" + slook) if slook else ""
+                        lines.append("  - %s %s〔%s%s〕%s" % (
+                            sub.get("id"), sub.get("name"), sub.get("kind") or "东西",
+                            (" · " + sdate) if sdate else "", sdesc,
+                        ))
+                else:
+                    lines.append("  - （眼下空着）")
         return "\n".join(lines)
 
     def item_list(self, now: datetime.datetime, view: View, label_fn=None, gone_hours: int = 24, gone_max: int = 8,
                   limit: int = ITEM_LIST_MAX) -> str:
         flat = now.replace(tzinfo=None)
         current, gone = [], []
+        container_ids: set[str] = set()
         for item in self._local_items(view.values(), flat):
             if cat_of(item) != CAT_ITEM:
                 continue
             end = is_ended(item)
             if end is None:
-                current.append(item)
+                if capacity_of(item) > 0:
+                    container_ids.add(str(item.get("id") or ""))
                 continue
             when = parse_time(end.get("at"))
             if when is not None and flat - when <= datetime.timedelta(hours=gone_hours):
                 gone.append((when, "%s %s：%s %s" % (item.get("id"), item.get("name"), str(end.get("at"))[5:16], end.get("what"))))
+        for item in self._local_items(view.values(), flat):
+            if cat_of(item) != CAT_ITEM or is_ended(item) is not None:
+                continue
+            # 已收进现存有效容器的子件统一归在容器摘要行里展示，不再铺满明面清单（一件不丢，look_things/取出随时可用）
+            if self.container_item_of(item, view) is not None:
+                continue
+            current.append(item)
         hidden = set()
         if len(current) > limit:
-            recent = sorted(current, key=lambda x: str(((x.get("stages") or [{}])[-1]).get("at") or ""), reverse=True)
-            hidden = {id(x) for x in recent[limit:]}
+            # 容器本身永远不被折叠隐藏
+            non_cont = [x for x in current if str(x.get("id") or "") not in container_ids and not self.contained_in(str(x.get("id") or ""), view)]
+            keep_n = max(0, limit - (len(current) - len(non_cont)))
+            recent = sorted(non_cont, key=lambda x: str(((x.get("stages") or [{}])[-1]).get("at") or ""), reverse=True)
+            hidden = {id(x) for x in recent[keep_n:]}
         kind_of = lambda x: re.sub(r"\s+", "", str(x.get("kind") or "")) or str(x.get("name") or "")
         groups: dict = {}
         for item in sorted(current, key=lambda x: str(x.get("created") or "")):

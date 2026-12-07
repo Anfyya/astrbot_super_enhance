@@ -1339,6 +1339,9 @@ class ContextPageApi:
                         last = stages[-1] if stages else {}
                         end = things_mod.is_ended(item)
                         owner = store.owner_of(item)
+                        cont_parent = store.container_item_of(item, shelf) if end is None else None
+                        cap = things_mod.capacity_of(item)
+                        contained_items = store.contained_in(str(item.get("id") or ""), shelf) if (end is None and (cap > 0 or True)) else []
                         obj_rows.append({
                             "id": item.get("id"),
                             "name": item.get("name"),
@@ -1366,6 +1369,19 @@ class ContextPageApi:
                             "holder_label": self._thing_who(life, last.get("holder")) if last.get("holder") else "",
                             "state": last.get("state") or "",
                             "same": kinds_count.get(str(item.get("kind") or ""), 0),
+                            "capacity": cap,
+                            "container": str(cont_parent.get("id") or "") if cont_parent is not None else "",
+                            "container_name": str(cont_parent.get("name") or "") if cont_parent is not None else "",
+                            "contained": [
+                                {
+                                    "id": str(sub.get("id") or ""),
+                                    "name": str(sub.get("name") or ""),
+                                    "kind": str(sub.get("kind") or ""),
+                                    "look": str(sub.get("look") or "")[:90],
+                                    "created": str(sub.get("created") or "")[5:10],
+                                }
+                                for sub in contained_items
+                            ],
                         })
                     obj_rows.sort(key=lambda x: str(x.get("created") or ""))
                     future = self._things_future(life, store, shelf, now)

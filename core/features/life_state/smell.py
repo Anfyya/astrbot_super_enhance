@@ -338,3 +338,116 @@ def cabin_smell_text(
 ) -> str:
     """便捷接口：有明显室内气味时返回一句自然体感，正常空气返回空串（0 字）。"""
     return str(cabin_smell_info(moment, store, shelf, world, home, temp_info=temp_info).get("text") or "")
+
+
+# ---------- 船舱杂物拥挤度与有限容器满载感官推导（同范式：平时 0 字，快满/过挤时 1 句自然实感） ----------
+
+_LOOSE_NOTE_THRESHOLD = 4
+_LOOSE_DRAWING_THRESHOLD = 4
+_SURFACE_ITEM_THRESHOLD = 75
+
+
+def cabin_clutter_info(
+    moment: datetime.datetime,
+    store: Any,
+    shelf: Any = None,
+    home: str = "海边小镇",
+) -> dict:
+    """纯结构化计算此刻船舱明面杂物拥挤度与各有限容量容器占用率；整洁且未逼近上限时 text 为空串。"""
+    flat = moment.replace(tzinfo=None)
+    room_word = "船舱" if home == "海边小镇" else "屋里"
+    res: dict[str, Any] = {
+        "needs_declutter": False,
+        "overloaded": False,
+        "full_containers": [],
+        "near_containers": [],
+        "loose_notes": 0,
+        "loose_drawings": 0,
+        "surface_count": 0,
+        "text": "",
+    }
+    if store is None:
+        return res
+    try:
+        if shelf is None:
+            shelf = store.here(store.view(flat), flat)
+        local_vals = [
+            it for it in store._local_items(shelf.values(), flat)
+            if things_mod.cat_of(it) == things_mod.CAT_ITEM and things_mod.is_ended(it) is None
+        ]
+    except Exception:
+        return res
+
+    full_containers: list[dict] = []
+    near_containers: list[dict] = []
+    loose_notes = 0
+    loose_drawings = 0
+    surface_count = 0
+
+    for it in local_vals:
+        if store.container_item_of(it, shelf) is not None:
+            continue
+        last = (it.get("stages") or [{}])[-1]
+        place = str(last.get("place") or "")
+        if _is_in_cabin(place):
+            surface_count += 1
+            kd = str(it.get("kind") or "")
+            if kd == "纸条":
+                loose_notes += 1
+            elif kd == "画":
+                loose_drawings += 1
+        cap = things_mod.capacity_of(it)
+        if cap > 0:
+            cnt = len(store.contained_in(str(it.get("id") or ""), shelf))
+            info = {"id": str(it.get("id") or ""), "name": str(it.get("name") or ""), "count": cnt, "capacity": cap}
+            if cnt >= cap:
+                full_containers.append(info)
+            elif cnt >= max(1, int(cap * 0.8)):
+                near_containers.append(info)
+
+    overloaded = any(c["count"] > c["capacity"] for c in full_containers) or len(full_containers) > 0
+    needs = bool(
+        full_containers
+        or near_containers
+        or loose_notes >= _LOOSE_NOTE_THRESHOLD
+        or loose_drawings >= _LOOSE_DRAWING_THRESHOLD
+        or surface_count >= _SURFACE_ITEM_THRESHOLD
+    )
+    clauses: list[str] = []
+    if full_containers:
+        parts = [f"{c['name']}({c['id']}，{c['count']}/{c['capacity']})" for c in full_containers[:2]]
+        clauses.append(f"{'、'.join(parts)}已经塞满盖不严实了，该抽空翻出来留纪念、把废纸杂物烧火或清掉")
+    elif near_containers:
+        parts = [f"{c['name']}({c['id']}，{c['count']}/{c['capacity']})" for c in near_containers[:2]]
+        clauses.append(f"{'、'.join(parts)}快塞满了")
+    loose_bits: list[str] = []
+    if loose_notes >= _LOOSE_NOTE_THRESHOLD:
+        loose_bits.append(f"明面散着 {loose_notes} 张旧纸条")
+    if loose_drawings >= _LOOSE_DRAWING_THRESHOLD:
+        loose_bits.append(f"散放着 {loose_drawings} 张画纸")
+    if loose_bits:
+        clauses.append(f"{room_word}{'、'.join(loose_bits)}，该顺手收进纸匣/画册或清掉过时的")
+    elif surface_count >= _SURFACE_ITEM_THRESHOLD and len(clauses) < 2:
+        clauses.append(f"{room_word}明面零散物件摆得有点满（共 {surface_count} 件），显得略挤")
+
+    res.update(
+        needs_declutter=needs,
+        overloaded=overloaded,
+        full_containers=full_containers,
+        near_containers=near_containers,
+        loose_notes=loose_notes,
+        loose_drawings=loose_drawings,
+        surface_count=surface_count,
+        text=("；".join(clauses[:2]) + "。") if clauses else "",
+    )
+    return res
+
+
+def cabin_clutter_text(
+    moment: datetime.datetime,
+    store: Any,
+    shelf: Any = None,
+    home: str = "海边小镇",
+) -> str:
+    """便捷接口：船舱容器快满或明面杂乱时返回一句自然感官提示，整洁时返回空串（0 字）。"""
+    return str(cabin_clutter_info(moment, store, shelf, home).get("text") or "")

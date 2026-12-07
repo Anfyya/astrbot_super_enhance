@@ -4445,6 +4445,14 @@
         .map(function (k) { return k + " " + cc.rough_outing_by_name[k] + " 次"; });
       if (rPairs.length) { parts.push("穿冬衣粗活：" + rPairs.join(" / ") + "（满 5 次触发缝补）"); }
     }
+    if (cc.clutter && typeof cc.clutter === "object") {
+      var fullC = cc.clutter.full_containers || [];
+      if (fullC.length) {
+        parts.push("容器已满：" + fullC.map(function (c) { return c.name + " " + c.count + "/" + c.capacity; }).join("、"));
+      } else if (cc.clutter.needs_declutter) {
+        parts.push("船舱待整理（明面 " + (cc.clutter.surface_count || 0) + " 件）");
+      }
+    }
     if (parts.length) {
       card.appendChild(h("div", { class: "pl-causal-bar" }, parts.map(function (p) { return h("span", { text: p }); })));
     }
@@ -10475,6 +10483,20 @@
       } }, it.opened ? "改回没拆" : "标成拆开了"));
       box.appendChild(seal);
     }
+    if (objectMode && (it.capacity > 0 || (it.contained && it.contained.length))) {
+      var cList = it.contained || [];
+      var cHead = "收纳容器（" + cList.length + (it.capacity > 0 ? "/" + it.capacity : "") + " 件" + (it.capacity > 0 && cList.length >= it.capacity ? " · 已满待整理" : "") + "）";
+      var cBox = h("div", { class: "muted", style: "font-size:13px;line-height:1.7;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--side)" },
+        h("div", { style: "font-weight:600;color:var(--t1);margin-bottom:4px", text: cHead }));
+      if (cList.length) {
+        cList.forEach(function (sub) {
+          cBox.appendChild(h("div", { text: "· " + sub.id + " " + sub.name + (sub.kind ? "〔" + sub.kind + "〕" : "") + (sub.created ? " (" + sub.created + ")" : "") + (sub.look ? "：" + sub.look : "") }));
+        });
+      } else {
+        cBox.appendChild(h("div", { text: "（眼下空着）" }));
+      }
+      box.appendChild(cBox);
+    }
     var list = h("ol", { class: "tsteps" });
     it.stages.forEach(function (st, i) {
       var key = thingStageKey(it, st, i, objectMode);
@@ -10822,7 +10844,20 @@
   function objRow(it) {
     return dataRow(it, {
       dot: function (x) { return h("span", { class: "tdot " + (x.ended ? "gone" : "ok"), title: x.ended ? "没了" : "在家里" }); },
-      head: function (x) { return [h("span", { class: "tid", text: x.id }), h("span", { class: "tname", text: x.name }), x.kind ? h("span", { class: "tag", text: x.kind }) : null, x.owner_label ? h("span", { class: "tag", text: "归" + x.owner_label }) : null, x.secret ? h("span", { class: "tag", text: "私人物品", title: "记录员、世界线和补写不能替它添内容" }) : null, x.inside ? h("span", { class: "tag", text: x.opened ? "已拆" : "封着" }) : null]; },
+      head: function (x) {
+        var cLen = (x.contained || []).length;
+        var isFull = x.capacity > 0 && cLen >= x.capacity;
+        return [
+          h("span", { class: "tid", text: x.id }),
+          h("span", { class: "tname", text: x.name }),
+          x.kind ? h("span", { class: "tag", text: x.kind }) : null,
+          x.owner_label ? h("span", { class: "tag", text: "归" + x.owner_label }) : null,
+          x.secret ? h("span", { class: "tag", text: "私人物品", title: "记录员、世界线和补写不能替它添内容" }) : null,
+          x.inside ? h("span", { class: "tag", text: x.opened ? "已拆" : "封着" }) : null,
+          x.capacity > 0 ? h("span", { class: "tag" + (isFull ? " warn" : " acc"), text: "容器 " + cLen + "/" + x.capacity }) : null,
+          x.container ? h("span", { class: "tag", text: "收在 " + x.container + " " + (x.container_name || "") + " 内" }) : null
+        ];
+      },
       meta: function (x) {
         var out = x.look ? [h("div", { class: "tmeta", text: x.look })] : [];
         if (x.inside) { out.push(h("div", { class: "tmeta", text: objSealText(x) + "，里面：" + x.inside })); }

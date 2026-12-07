@@ -30,8 +30,9 @@ from .living_rules import STEP_LIFECYCLE_RULES
 from .money import AUTONOMOUS_SELL_LIMIT, SEASIDE_PRICE_GUIDE, fmt_yuan, normalize_step_money_list, validate_step_segments_money
 from .things import FactConflict
 from .things import (CAT_FOOD, CAT_ITEM, END_STEPS, ITEM_END_STEPS, ITEM_MID_STEPS, ITEM_START_STEPS, KEEPS, KINDS, MEASURED_KINDS, MID_STEPS,
-                     SPOTS, START_STEPS, _same_name, cat_of, checked_place, had_before, is_charcoal, is_ended, is_sealed, is_strict_qty, is_strict_weight_qty,
-                     norm_kind, norm_state, parse_amount, spots_for, staple_of, norm_step, split_keep, step_no, MAX_INSIDE)
+                     SPOTS, START_STEPS, _same_name, capacity_of, cat_of, checked_place, container_of, had_before, is_charcoal, is_ended, is_sealed,
+                     is_strict_qty, is_strict_weight_qty, norm_kind, norm_state, parse_amount, spots_for, staple_of, norm_step, split_keep, step_no,
+                     MAX_INSIDE)
 from . import weather as weather_mod
 from . import weathering
 from . import smell as smell_mod
@@ -154,7 +155,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
      · **尤其是 `22:00` 以后若主人还没睡，不要像木头一样整晚干坐着一言不发**——可以在陪主人熬夜、炉边闲聊、做消遣或发呆的段里自然标 `send_msg: true`，顺嘴问一句「主人怎么还不睡呀」「这么晚还在忙啥呢」「我都陪着你犯迷糊啦，早点歇着好不好」这类活人话；
      · 只有纯流水账杂务（安安静静洗碗、擦桌子、普通打水、空手来回走）才标 `false`。不设死板条数上限，只要不把刚发过的同一件事连着重复说就行。
    - **两人同行各发各的**：早安、晚安、叫吃饭，或者两个人各自碰到不同趣事想分开聊的，**两个人都各自标 `send_msg: true` 各自发，不要只留一个人说**。
-   - **主人睡觉时照常按实际情况标 `send_msg`**：主人在睡觉时，早上道早安、做好留着饭或撞见真有意思的事想跟他说时照常标 `send_msg: true`（到点时程序会自动不吵觉，把趣事攒到他醒来再顺嘴提）；平淡家务和普通出门回来填 `false`。若两人都要出门不在家，把早饭盖好温着，再在 `items` 里写一张留给主人的字条压在堂屋矮桌上。
+   - **主人睡觉时照常按实际情况标 `send_msg`**：主人在睡觉时，早上道早安、做好留着饭或撞见真有意思的事想跟他说时照常标 `send_msg: true`（到点时程序会自动不吵觉，把趣事攒到他醒来再顺嘴提）；平淡家务和普通出门回来填 `false`。若两人都要出门不在家，把早饭盖好温着，顺手在门边小黑板/石板上留行粉笔字（或口头通过 `send_msg` 告知），不必每次出门都在 `items` 里新建一张一次性废纸条。
 11. 段里是在练「在练的事」里的某件，training 填它的编号（例如 "#2"）；不是在练就留空，不要往里写别的。
 12. 段里做的是「各自的打算」里她的某一条，intent 填那条的编号（例如 "i2"）；不是就留空。标着「现在就去」的，是她刚答应马上去做的：这次就从给你的时刻起先排它，别排在别的事后面；标着「就在今天」的（主人拍板定在今天办、或原定今天要做的事）：只要非狂风暴雨或深夜，**当天紧接着就排进 segments 推进（例如主人 10 点答应，11 点就能出发）**并填对应 intent 编号，严禁习惯性拖到明天！若主人明确说了几点干就严格按那个钟点排；若主人只答应了但没说具体几点，**严禁她俩自作主张定出发时间或拖到明天**，应在 `ask_master` 里直接顺嘴问主人一句具体时间（例如「主人，那 1 个小时之后出发可以嘛？」或「那吃完午饭两点出发成不成？」），等主人定准点后再按点出发。她人还不在做这件事的地方、世界线上也还没在往那边去的，先写一段走过去；可以分成几段（比如先去买、再回来做），每段 intent 都填这个编号。
    标着「挂了几天了」的打算，一直搁着没动：这次给她排一件事把它往前推或了结，照她的性子和眼下的实际情况挑，别每回都是同一种办法。比如：要等主人定日子的，去问主人一句什么时候方便；自己能做的，自己去做了；换个人一起、换个做法；想了想觉得算了，放下了。去问主人只写她去问了，主人怎么答不许替他编。再在 intent_moves 里用编号写这条后来怎样：做完了、放下了的写 "done": true，排它的那几段 intent 填这个编号；还没了结、往前推了一步的写 "done": false，text 写推进以后的打算（照原来的写法：做什么、跟谁、怎么说起的，再加一句这次推进了什么，例如「11-01 问过主人什么时候去，等他回话」），有了新的哪天、几点就写 date、window，排它的那几段 intent 留空。没标的打算不写。
@@ -186,7 +187,11 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 19. **被打断的事后来怎么样了**：上面「被打断、还没交代后来怎么样的事」里每一件，在 stopped_results 里用编号写一句后来怎么样了：撂下不做了、交给谁接着做完了、等手上的事忙完回头接着做完了、或者赶紧几下做完了，挑合情理的写。只写这个人自己怎么处理这件事，不替别人定事实：别人那件做没做完、做出了什么，以世界线上别人那段写的为准（标着「做到……先放下了」的就是没做完），拿不准就写撂下了或者等回头再说。要和你这次排的段对得上：写了回头接着做，就把接着做的那段排上；写了交给对方，对方那段就是接着做这件事。没列出来的不写。
 20. **家里的东西**（吃的以外）：上面「家里的东西」是此刻家里有的（编号、样子、在哪、在谁手上）。段里做了、用了、挪了、交给别人了、接着做了一截的东西，写进这段的 items（没动到就是空数组）：
    只是拿来读、翻看、摊开看一眼，之后原样放回去，地方、样子、数量都没变的，不算动到它，不写 items；别为了让校验通过硬编一条物品变化。船屋里隔音有限，主人睡觉时严禁在船舱里或头顶甲板上敲铁、凿木头、叮当拆修铁器。
-   - 已有的写 id、what（挪地方 / 交给 / 用了 / 清点 / 做了一截 / 做好了 / 变了样 / 卖了 / 换出去了 / 送人了 / 丢了 / 坏了扔了 / 用完了）、place、holder（交到谁手上）、owner（仅在交给别人或改变归属时填新拥有者，如 "master" / "napcat" / "napcat2" / "共用"）、state（这段做完它什么样，比如「织到两尺长」）；消耗品可顺带写 amount（清点数量）/ used（本次用量）/ left（剩余数量）。接着做没做完的那件（比如接着织那条围巾），就是清单里那一件，写「做了一截」或「做好了」，不要另建一件。清单里标着「已做好」的已经做完了，不要再排接着做它，也别给它写「做了一截」「做好了」；想再做一样的，就另起一件新的。**卖掉或寄卖成交的填「卖了」，以物易物换给别人的填「换出去了」，彻底送给外人带走的填「送人了」结单**（勿只填「交给」让它一直挂在家里）；**卖空后的脏空筐、看完的广告传单、用烂的旧报纸、彻底修不好的坏件等无用杂物**，日常收拾或大扫除时直接写「丢了」或「坏了扔了」清掉，不必样样供在桌上。
+   - 已有的写 id、what（挪地方 / 交给 / 用了 / 清点 / 做了一截 / 做好了 / 变了样 / 收进 / 取出 / 卖了 / 换出去了 / 送人了 / 丢了 / 坏了扔了 / 用完了）、place、holder（交到谁手上）、owner（仅在交给别人或改变归属时填新拥有者，如 "master" / "napcat" / "napcat2" / "共用"）、state（这段做完它什么样，比如「织到两尺长」）；消耗品可顺带写 amount（清点数量）/ used（本次用量）/ left（剩余数量）。
+   - **有限容量物理收纳与船舱防杂乱铁律**：船屋空间狭小、矮桌和舱壁挂位有限，且旧纸匣、旧画册、针线笸箩、杂物木箱等容器都有真实物理容量上限（标着 `内收 N/CAP 件`）。
+     · **收纳/取出**：把看完的纪念纸条收进旧纸匣、晾干的画夹进旧画册、换下的旧挂饰/布头收进杂物箱或针线笸箩，填 `what: "收进", into: "目标容器编号"`；从箱匣里翻出来摆上或使用，填 `what: "取出"`；**容器已满（N≥CAP）时严禁硬塞**，必须先翻出来整理取舍——有纪念意义的留着，过时废纸条/旧传单/画废的纸直接丢进柴炉当引火纸烧掉（`what: "用完了"`），攒着的废铁扛去卖掉（`what: "卖了"`），烂货扔掉（`what: "丢了"`）；
+     · **源头减废与换新收旧**：在旧作业本/旧画册里画画时优先直接画在本子里更新 `state`（或画完立刻 `收进` 旧画册），不让散画堆满矮桌；贴新窗花/挂新挂饰时先撤掉受潮旧窗花或把旧挂饰收进杂物箱，不一层叠一层乱挂；同类干硬木柴、海漂木料、废铁尽量往现有批次里更新重量合并记账，不越拆越碎。
+   - 接着做没做完的那件（比如接着织那条围巾），就是清单里那一件，写「做了一截」或「做好了」，不要另建一件。清单里标着「已做好」的已经做完了，不要再排接着做它，也别给它写「做了一截」「做好了」；想再做一样的，就另起一件新的。**卖掉或寄卖成交的填「卖了」，以物易物换给别人的填「换出去了」，彻底送给外人带走的填「送人了」结单**（勿只填「交给」让它一直挂在家里）；**卖空后的脏空筐、看完的广告传单、用烂的旧报纸、彻底修不好的坏件等无用杂物**，日常收拾或大扫除时直接写「丢了」或「坏了扔了」清掉，不必样样供在桌上。
    - **新物件写了 `from` 必须同步消耗旧料**：凡用已有旧物拼装/改造成新成品（`new` 填了 `from` 如 `from: ["p118", "p119"]`），同段（或前序段）`items` 里必须对 `from` 中每个编号写一条消耗动作——整件合入成品或用光的填 `what: "用完了"`，只取走一部分材料的填 `what: "用了"`，严禁只建新成品却把原铁罐/碎料留在桌上重复占位。
    - 新做出来的、买回来的、捡到的写 new（临时代号 x1、x2……，这一次里每件一个，两个人、几段之间也不重复：丛雨那段用了 x1，亚托莉那段的新东西就从 x2 起）、name（叫得出区别的名字，例如「兔子窗花」）、kind（它是什么，一个词：窗花、围巾、鱼漂……；捡/劈来烧柴炉的木柴 kind 必须填 `"燃柴"` / `"薪柴"` / `"引火料"`，修船/手工木料填 `"漂流木料"` / `"木料"`，仅闷炭/木炭填 `"燃料"`，严禁把木柴写成模糊的 `"燃料"`；打捞或捡来准备过秤卖钱的废金属 kind 填 `"废铜"` / `"废铁"` / `"废金属"` 并可附 `"purpose": "scrap"`，铜顶针/怀表等旧物纪念品勿写废金属；现金收支一律记在 `money` 里，严禁把钱当成新 `items`（`kind="钱"`）新建）、look（样子）、owner（最终归谁所有/谁穿谁用：填 "master" / "napcat" / "napcat2" / "共用"；替主人或别人买回来、做给谁穿用的衣物或物品，owner 一律填实际拥有者或受赠人如 "master"，严禁只因是谁跑腿买回或暂时拿着就误填成跑腿人）、origin（哪来的，如「杂货铺」「废铁站」「海滩漂流物」）、from（用哪几件原料做的，没有留空）、what（开始做 / 做好了 / 买回来 / 收到 / 换回来 / 捡到）、amount（凡炉柴一律按重量写阿拉伯数字+`公斤`，严禁再写 `"捆"` 或模糊量词——参考真实体量：散步随手拾的细枯枝引火料 `2~5公斤`、船坞换一抱硬木边料或菜地帮剪 `12~25公斤`、帮清倒树或「囤柴大活」集中拉回劈码 `60~150公斤`；闷炭按 `"克"` 如 `"400克"`，严禁写中文数字或模糊词）、place、state。严禁凭空编造旧东西或写「原来就有」。
    - 已有燃柴/闷炭消耗或清点时，填的 `used` / `left` / `amount` 同样必须为阿拉伯数字+重量单位（炉柴用 `"公斤"` 如 `"1.5公斤"`、`"28.5公斤"`，闷炭用 `"克"` 如 `"200克"`；`"用完了"` 时 `left` 填 `""`），严禁写 `"捆"`、`"小半抱"`、`"约五分之一"` 等模糊说法。
@@ -1185,9 +1190,13 @@ class LifeStep:
                 )
                 store = getattr(self, "things", None)
                 if store is not None:
-                    smell_line = smell_mod.cabin_smell_text(start, store, self._shelf_at(start), self.world, home, temp_info=th_start)
+                    shelf_s = self._shelf_at(start)
+                    smell_line = smell_mod.cabin_smell_text(start, store, shelf_s, self.world, home, temp_info=th_start)
                     if smell_line:
                         lines.append("- 起步时刻（%s）船舱气味：%s" % (start.strftime("%H:%M"), smell_line))
+                    clutter_line = smell_mod.cabin_clutter_text(start, store, shelf_s, home)
+                    if clutter_line:
+                        lines.append("- 起步时刻（%s）船舱收纳实况：%s" % (start.strftime("%H:%M"), clutter_line))
                 tide_line = tide_mod.tide_step_text(start, until, home, weather_of=text_of)
                 if tide_line:
                     lines.append("- " + tide_line)
@@ -1333,7 +1342,7 @@ class LifeStep:
             out_lines = [head]
             pnotes = meta.get("progress_notes") or []
             if pnotes:
-                out_lines.append("    ↳ 此前进度：" + " ｜ ".join(pnotes) + "（接着往前推进，别重复已做过的事）")
+                out_lines.append("    ↳ 此前记录：" + " ｜ ".join(pnotes) + "（接着往前推进或换全新题材/玩法，严禁失忆原样重演）")
             return out_lines
 
         lines = ["今天的情况（系统按地点框架与当下天气/家底抽出的候选；采用时 from 直接填短编号如 \"T1\"、\"G1\"、\"I1\"）："]
@@ -4483,6 +4492,39 @@ class LifeStep:
                             errors.append(f"{tag} items[{i_i}]：id={tid!r} 在当前可用物品清单或本轮新建代号中不存在（或早已用完丢弃）")
                         if what not in ITEM_MID_STEPS + ITEM_END_STEPS:
                             errors.append(f"{tag} items[{i_i}]（{tid}）：已有物品的 what={eff.get('what')!r} 不合法")
+                        if what == "收进":
+                            into_id = str(eff.get("into") or "").strip()
+                            if not into_id or into_id == tid:
+                                errors.append(f"{tag} items[{i_i}]（{tid}）：what=\"收进\" 时必须填有效的目标容器编号 into（不能留空或收进自身）")
+                            elif shelf is not None and store is not None:
+                                c_hit = shelf.find(into_id)
+                                if into_id not in batch_item_keys and (c_hit is None or is_ended(c_hit) is not None):
+                                    errors.append(f"{tag} items[{i_i}]（{tid}）：目标容器 into={into_id!r} 不存在或已失效")
+                                elif c_hit is not None:
+                                    c_cap = capacity_of(c_hit)
+                                    if c_cap > 0:
+                                        # 扣减同批已清出该容器的件数（取出/烧掉/扔掉/卖掉）
+                                        cur_in = store.contained_in(str(c_hit.get("id") or into_id), shelf)
+                                        cur_ids = {str(x.get("id")) for x in cur_in}
+                                        if tid not in cur_ids:
+                                            # 统计同轮前面已从该容器取出/结单的件数
+                                            freed = 0
+                                            added = 0
+                                            for _p_idx, _p_raw, _ps, _pe, _pst in bot_kept:
+                                                for _peff in (_p_raw.get("items") or []):
+                                                    if not isinstance(_peff, dict):
+                                                        continue
+                                                    _pid = str(_peff.get("id") or "").strip()
+                                                    _pw = norm_step(_peff.get("what"), CAT_ITEM)
+                                                    if _pid in cur_ids and (_pw == "取出" or _pw in ITEM_END_STEPS):
+                                                        freed += 1
+                                                    elif _pw == "收进" and str(_peff.get("into") or "").strip() == into_id and _pid != tid:
+                                                        added += 1
+                                            if len(cur_ids) - freed + added >= c_cap:
+                                                errors.append(
+                                                    f"{tag} items[{i_i}]（{tid}）：容器「{c_hit.get('name')}」({into_id}) 容量已满（{len(cur_ids) - freed + added}/{c_cap}），"
+                                                    f"严禁硬塞！请先翻拣清理旧物（废纸烧火用完了 / 破烂丢了 / 废铁卖了）腾出空间再收进"
+                                                )
                         is_fuel = tid in batch_fuel_keys or (
                             shelf_hit is not None and (is_charcoal(shelf_hit) or weathering.fuel_item(shelf_hit))
                         )
