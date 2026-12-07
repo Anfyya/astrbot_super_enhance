@@ -240,14 +240,14 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 - `"send_msg"`: 布尔值必填 `true` | `false`；为 `true` 时 `"msg_at"` 必填 `"start"` 或 `"end"`（睡觉段晚安必为 `"start"`）、`"msg_purpose"` 必填非空句，并可附可选字段 `"msg_kind"`（`"routine"` 日常节点/早晚安/叫吃饭/出门回家、`"casual"` 轻松闲聊/分享炫耀、`"repair"` 反思道歉/破冰沟通/外头受气关心）；为 `false` 时 `"msg_at"` 和 `"msg_purpose"` 均填 `""`。
 - `"public"`: 字符串（同住人可见的粗粒度动向，可填 `""`）；`"with"`: 数组（如 `[]`、`["napcat2"]`、`["napcat", "master"]`）。
 - `"training"`: 字符串（练在练的事填 `"#编号"`，否则 `""`）；`"intent"`: 字符串（做各自的打算填 `"i编号"`，否则 `""`）。
-- `"from"`: 字符串必填（只准填候选短编号如 `"T1"`/`"G1"`/`"P1"`/`"I1"`/`"F1"`/`"A1"`，或枚举 `"routine"` / `"intent"` / `"promise"` / `"rule"` / `"training"` / `"continue:前段事"` / `"self"`；严禁留空或填栏目标题）。同一个人同一次补写里，同一条候选短编号最多只准用一次，别重复套同一条。
+- `"from"`: 字符串必填（只准填候选短编号如 `"T1"`/`"G1"`/`"I1"`/`"F1"`/`"A1"`，或枚举 `"routine"` / `"intent"` / `"promise"` / `"rule"` / `"training"` / `"continue:前段事"` / `"self"`；严禁留空或填栏目标题）。同一个人同一次补写里，同一条候选短编号最多只准用一次，别重复套同一条。
 - `"mood"`: 字符串必填（非空，写明什么心情及具体由头）。
 - `"outfit"`: 字符串必填（非空，写明这段她身上实际穿什么、披裹什么、穿没穿鞋袜，如冬装：亚托莉 `"藏青色全扣高领厚棉衣，深灰竖纹针织打底裤，米白毛线袜配深棕色平底冬靴"`、丛雨 `"藏青色米白绒领全扣高领厚棉衣，深灰竖纹针织打底裤，米白毛线袜配深棕色平底冬靴"`；常服：亚托莉 `"奶白色水手领长袖连衣裙，屋里光脚/出门白短袜配棕色乐福鞋"`、丛雨 `"黑色和服披肩配绀紫色和服抹胸常服，光脚穿深棕色绑腿木屐"`；睡衣：亚托莉 `"奶白色蕾丝花边吊带睡裙配荷叶边灯笼短裤，光着脚"`、丛雨 `"浅蓝色绣球彩虹纹和式睡衣配粉红腰带，光着脚"`。**严守真实家底与穿搭连贯**：只能穿人设自带的日常常服/睡衣，或上方「家里的东西」里真在当前住处且归本人或「共用」的衣物铺盖（标着「归主人」等明确归属他人的衣物严禁自己穿走）；同日连贯时段未换衣时必须完整延续上一段穿搭（**尤其上一段穿着冬靴/鞋子/厚棉衣的，除非这一段明确写了脱靴洗漱或换睡衣，严禁在跨批续写时凭空丢掉鞋靴改成光脚**），严禁平白无故突然跳换成人设里的「校服」（丛雨日常可在原版黑和服常服与粉白和式常服间正常换穿，但换衣必须有真实换衣动作，只有起床穿常服、临睡换睡衣、正经换常服或买回新衣真换上时才变动）；**睡前换睡衣与早起换常服必须先有真实洗漱换衣的步骤或段落**（例如睡前先洗漱并换上人设里的睡衣，严禁上一段还穿着常服、下一段直接睡觉却凭空瞬移成睡衣；若没换衣就倒头睡，睡觉段 outfit 须如实延续上一身）；**每双脚只穿一双鞋**（穿了冬靴就别同时写木屐或乐福鞋，别闹出一脚套两双鞋的笑话），冬季严寒/雨雪天出门若家里已有本人厚棉衣和冬靴须穿齐整再出门，别光穿单薄夏秋常服配木屐冒雪干活；海边船屋开局没有厚冬衣和厚棉被，严禁凭空编出棉袄/大衣/毛衣/围巾/厚棉被，也严禁给衣物铺盖写 `what="原来就有"`——冷了只能先裹现有薄被毛毯、生铁桶柴炉烤火，或正经排一段去集市/半淹商店街旧衣铺花钱买、拿水下捞回的耐泡铜铁件/旧工具去以物易物换回，或去半淹废楼没泡水的干二三楼/高地废弃旧屋拾荒翻出受潮不大、晒干拍灰补两针就能用的旧棉被/厚毛毯/厚窗帘布/旧冬衣，记入 `items` 后才能穿上或铺盖（严禁从水下直接捞长期泡海水腐烂发臭的棉被棉衣来盖穿））。
 - `"things"`（食物变动数组，没动食物填 `[]`；凡买菜买鱼、赶海收蟹、做饭、热菜、吃饭、保鲜加工必填）：
   - 动已有食物：`{{"id": "w编号或n代号", "what": "用掉一部分|用完了|吃了一部分|吃完了|挪地方|切开了|热了一下|轻腌|重盐腌|糖渍|醋泡|酱渍|油封|灰沙埋|晒上了|炉烘|熏上了|卖了|换出去了|丢了|坏了扔了", "used": "10毫升", "left": "剩余量(仅用完/吃完/卖了/换出去了/扔了必填\"\"；挪地方或热菜未吃须保留余量如\"一小碗\")", "into": "n1(可选)", "place": {{"area": "船舱", "at": "矮桌", "detail": ""}}, "keep": "罩着放", "spot": "屋里", "state": "整的", "step": 1}}`
   - 新食物入库：`{{"new": "n1", "name": "番薯焖鱼", "kind": "熟菜炒菜", "what": "做好了|买回来|收到|换回来|捡到（海边禁填原来就有）", "cook": "boil|fry|steam|roast|cold（what=做好了时必填！无食用油时严禁填fry；生鲜/买回填\"\"）", "from": ["w1"], "origin": "集市鱼摊(买回/收到/换回/捡到时填)", "amount": "500克(按量记的食材调料填)", "left": "一锅", "place": {{"area": "船舱", "at": "灶上", "detail": "锅里"}}, "keep": "罩着放", "spot": "灶上温着", "step": 2}}`
 - `"items"`（非食物物品变动数组，没动物品填 `[]`；凡换物、捡柴、换闷炭/夹闷炭、筛草木灰、做手工、写纸条必填；去半淹废楼未泡水的干二三楼或高地废弃旧屋拾荒翻到干爽可用的旧铺盖、厚布帘、旧冬衣或旧器物时写 `what="捡到"` 并写明受潮或晒补状态，严禁从水下直接捞泡烂的织物当被褥衣物；拿水下捞回的耐泡铜铁件、旧工具、玻璃瓶等去旧衣铺或镇民处以物易物时须同时写消耗旧物 `id`（`what="换出去了"`）与换回新物 `new`（`what="换回来"`）；**同一批已有物件只是搬动、拆捆、摊晾、码架或取用一部分时，必须沿用已有编号 `id` 写 `挪地方/用了/变了样`，严禁用 `new` 再复制一份同名物件**；描述铁桶柴炉时用「柴火/炉膛红灰」，别混写成「炭火」）：
-  - 动已有物品：`{{"id": "p编号或x代号", "what": "挪地方|交给|用了|清点|做了一截|做好了|变了样|卖了|换出去了|送人了|丢了|坏了扔了|用完了", "used": "1.5公斤(可选)", "left": "剩余(可选)", "place": {{"area": "船舱", "at": "储物格", "detail": ""}}, "holder": "", "owner": "改归属时才填(如master)", "state": "做完后的状态", "step": 1}}`
+  - 动已有物品：`{{"id": "p编号或x代号", "what": "挪地方|交给|用了|清点|做了一截|做好了|变了样|收进|取出|卖了|换出去了|送人了|丢了|坏了扔了|用完了", "into": "目标容器p编号(仅what=收进时必填，其余省略)", "used": "1.5公斤(可选)", "left": "剩余(可选)", "place": {{"area": "船舱", "at": "储物格", "detail": ""}}, "holder": "", "owner": "改归属时才填(如master)", "state": "做完后的状态", "step": 1}}`（清理满箱旧物时直接对箱内子件的 `p` 编号写 `用完了`/`丢了`/`卖了` 或 `取出`，切勿对容器本体写丢了）
   - 新物品入库：`{{"new": "x1", "name": "闷炭", "kind": "燃料", "look": "小半罐零碎硬木炭", "owner": "共用", "origin": "煮盐棚帮工换回", "from": [], "what": "开始做|做好了|买回来|收到|换回来|捡到", "amount": "400克", "place": {{"area": "船舱", "at": "灶台边", "detail": "陶罐里"}}, "state": "干燥盖严", "step": 2}}`
   - **新炉柴入库（`kind` 必填 `"燃柴"` / `"薪柴"` / `"引火料"`，`amount` 必须按重量写 `"公斤"`，并必填 `weather` 区分来源与粗细，缺一项都会打回）**：
     `{{"new": "x1", "name": "硬木劈柴", "kind": "燃柴", "look": "劈好的粗硬木段，断面干燥", "owner": "共用", "origin": "码头布告板帮镇民清倒树分回", "from": [], "what": "买回来|收到|换回来|捡到", "amount": "60公斤", "weather": {{"fuel_source": "land_deadwood|pruning|workshop|reclaimed|supplier|drift_unknown", "fuel_size": "kindling(细枯枝引火料，只化灰)|split(硬木劈柴/粗实木边角，耐烧且可夹出闷炭)|log(整段粗原木)", "fuel_state": "ready|wet|drying"}}, "place": {{"area": "船舱", "at": "柴架", "detail": "上层"}}, "state": "码齐干燥", "step": 2}}`
@@ -309,7 +309,7 @@ def origin_of(
     cand_map: dict | None = None,
 ) -> dict:
     """纯结构化溯源核对：优先认候选短编号（T1/G1/I1/A1/F1），其次固定来源枚举，最后精确原句匹配（绝不模糊扫子串）。"""
-    text = clean_text(value, 80)
+    text = clean_text(value, 120)
     if intent:
         return {"kind": "intent", "text": intent}
     if training:
@@ -2006,7 +2006,7 @@ class LifeStep:
                     if parse_time(x.get("start")) and parse_time(x.get("start")) <= flat
                 ]
                 entries = merge_close(raw_entries) if date_offset >= 1 else raw_entries
-                for item in entries:
+                for idx_e, item in enumerate(entries):
                     if is_event(item):
                         ev_desc = item.get("doing") or item.get("place") or ""
                         if date_offset >= 1:
@@ -2019,18 +2019,30 @@ class LifeStep:
                     is_old = date_offset >= 1 or (ended is not None and ended <= cutoff)
                     if is_old and item.get("idle") and not item.get("asked"):
                         continue
-                    # 昨日瘦身：跳过纯琐碎的已抽随机小事/夜生活/消遣段（保留动了物品/食物/钱/打算/在练/睡觉的段），
-                    # 避免小模型把昨晚的纸条、烤鱼干、夜游当成范本照搬；有价值的地点/手艺进展已按框架精准附在候选下方。
+                    # 昨日瘦身：只跳过纯琐碎的已抽随机小事/夜生活/消遣段；
+                    # 保留动了物品/食物/钱/打算/在练/睡觉、意外 accident、主人情绪回应、与主人同行、发了消息、以及被 continue 续接的段。
                     if date_offset >= 1 and not is_sleep(item) and not item.get("asked"):
-                        _orig_k = str(((item.get("origin") or {}) if isinstance(item.get("origin"), dict) else {}).get("kind") or "")
-                        _has_state_chg = bool(
+                        _orig_d = item.get("origin") if isinstance(item.get("origin"), dict) else {}
+                        _orig_k = str(_orig_d.get("kind") or "")
+                        _orig_f = str(_orig_d.get("frame") or "")
+                        _nxt_cont = (
+                            idx_e + 1 < len(entries)
+                            and isinstance(entries[idx_e + 1].get("origin"), dict)
+                            and str(entries[idx_e + 1]["origin"].get("kind") or "") == "continue"
+                        )
+                        _keep_important = bool(
                             (item.get("things") or [])
                             or (item.get("items") or [])
                             or (item.get("money") or [])
                             or item.get("intent")
                             or item.get("training")
+                            or _orig_k in ("accident", "mood")
+                            or _orig_f == "master_mood_response"
+                            or ("master" in [str(x) for x in (item.get("with") or ())])
+                            or bool(item.get("send_msg"))
+                            or _nxt_cont
                         )
-                        if _orig_k in DRAWN_ORIGIN_KINDS and not _has_state_chg:
+                        if _orig_k in DRAWN_ORIGIN_KINDS and not _keep_important:
                             continue
                     # event_text_at 内部 detail_of 已包含 place，不再重复前置拼接 place
                     body = event_text_at(item, flat)
@@ -4500,31 +4512,6 @@ class LifeStep:
                                 c_hit = shelf.find(into_id)
                                 if into_id not in batch_item_keys and (c_hit is None or is_ended(c_hit) is not None):
                                     errors.append(f"{tag} items[{i_i}]（{tid}）：目标容器 into={into_id!r} 不存在或已失效")
-                                elif c_hit is not None:
-                                    c_cap = capacity_of(c_hit)
-                                    if c_cap > 0:
-                                        # 扣减同批已清出该容器的件数（取出/烧掉/扔掉/卖掉）
-                                        cur_in = store.contained_in(str(c_hit.get("id") or into_id), shelf)
-                                        cur_ids = {str(x.get("id")) for x in cur_in}
-                                        if tid not in cur_ids:
-                                            # 统计同轮前面已从该容器取出/结单的件数
-                                            freed = 0
-                                            added = 0
-                                            for _p_idx, _p_raw, _ps, _pe, _pst in bot_kept:
-                                                for _peff in (_p_raw.get("items") or []):
-                                                    if not isinstance(_peff, dict):
-                                                        continue
-                                                    _pid = str(_peff.get("id") or "").strip()
-                                                    _pw = norm_step(_peff.get("what"), CAT_ITEM)
-                                                    if _pid in cur_ids and (_pw == "取出" or _pw in ITEM_END_STEPS):
-                                                        freed += 1
-                                                    elif _pw == "收进" and str(_peff.get("into") or "").strip() == into_id and _pid != tid:
-                                                        added += 1
-                                            if len(cur_ids) - freed + added >= c_cap:
-                                                errors.append(
-                                                    f"{tag} items[{i_i}]（{tid}）：容器「{c_hit.get('name')}」({into_id}) 容量已满（{len(cur_ids) - freed + added}/{c_cap}），"
-                                                    f"严禁硬塞！请先翻拣清理旧物（废纸烧火用完了 / 破烂丢了 / 废铁卖了）腾出空间再收进"
-                                                )
                         is_fuel = tid in batch_fuel_keys or (
                             shelf_hit is not None and (is_charcoal(shelf_hit) or weathering.fuel_item(shelf_hit))
                         )
@@ -4659,6 +4646,67 @@ class LifeStep:
                     errors.append(f"{who_lbl}采用了烧柴炉活动「{orig['text']}」，对应段必须填 \"stove\": \"wood\"")
 
         errors.extend(self._validate_with_symmetry(kept_by_bot))
+
+        # 跨角色按真实时间序（段起止 + step 序号）精确模拟有限容量物理容器占用
+        if shelf is not None and store is not None:
+            box_caps: dict[str, int] = {}
+            box_names: dict[str, str] = {}
+            box_members: dict[str, set[str]] = {}
+            item_in_box: dict[str, str] = {}
+            for _cid, _cit in shelf.items():
+                if not isinstance(_cit, dict) or is_ended(_cit) is not None:
+                    continue
+                _cap = capacity_of(_cit)
+                if _cap > 0:
+                    _ck = str(_cit.get("id") or _cid)
+                    box_caps[_ck] = _cap
+                    box_names[_ck] = str(_cit.get("name") or _ck)
+                    mems = {str(x.get("id")) for x in store.contained_in(_ck, shelf) if x.get("id")}
+                    box_members[_ck] = mems
+                    for _mid in mems:
+                        item_in_box[_mid] = _ck
+            if box_caps:
+                timeline_ops: list[tuple[datetime.datetime, datetime.datetime, int, int, int, str, int, dict]] = []
+                for _b_ord, (_c_bot, (_c_kept, _, _)) in enumerate(kept_by_bot.items()):
+                    _c_lbl = self.label(_c_bot)
+                    for _c_idx, _c_raw, _c_s, _c_e, _ in _c_kept:
+                        for _i_ord, _eff in enumerate(_c_raw.get("items") or ()):
+                            if not isinstance(_eff, dict) or _eff.get("new"):
+                                continue
+                            try:
+                                _st_no = int(_eff.get("step") or 1)
+                            except (TypeError, ValueError):
+                                _st_no = 1
+                            timeline_ops.append((_c_s, _c_e, _st_no, _b_ord, _i_ord, f"{_c_lbl} 第{_c_idx + 1}段", _i_ord, _eff))
+                timeline_ops.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4]))
+                for _c_s, _c_e, _st_no, _b_ord, _i_ord, _ctag, _orig_i, _eff in timeline_ops:
+                    _tid = str(_eff.get("id") or "").strip()
+                    if not _tid:
+                        continue
+                    _pw = norm_step(_eff.get("what"), CAT_ITEM)
+                    if _pw in ITEM_END_STEPS or _pw in ("取出", "交给") or (
+                        _pw == "挪地方" and (_eff.get("place") or _eff.get("holder"))
+                    ):
+                        _old_c = item_in_box.pop(_tid, "")
+                        if _old_c and _old_c in box_members:
+                            box_members[_old_c].discard(_tid)
+                    elif _pw == "收进":
+                        _into = str(_eff.get("into") or "").strip()
+                        if _into in box_caps:
+                            _cur_c = item_in_box.get(_tid, "")
+                            if _cur_c == _into:
+                                continue
+                            if len(box_members[_into]) >= box_caps[_into]:
+                                errors.append(
+                                    f"{_ctag} items[{_orig_i}]（{_tid}）：容器「{box_names[_into]}」({_into}) 容量已满"
+                                    f"（{len(box_members[_into])}/{box_caps[_into]}），严禁硬塞！"
+                                    f"请先翻拣清理旧物（废纸烧火用完了 / 破烂丢了 / 废铁卖了）腾出空间再收进"
+                                )
+                            else:
+                                if _cur_c and _cur_c in box_members:
+                                    box_members[_cur_c].discard(_tid)
+                                box_members[_into].add(_tid)
+                                item_in_box[_tid] = _into
 
         # 物理唯一煤油灯防分裂校验（仅拦一灯同时出现在两处，绝不拦白天点灯）
         if seaside:

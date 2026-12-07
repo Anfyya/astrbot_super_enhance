@@ -24,8 +24,60 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
+
+_CN_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _ensure_astrbot_stub() -> None:
+    """宿主机无 astrbot 运行环境时注入最小 stub，允许直接独立运行脚本。"""
+    import logging
+    import types
+
+    if "astrbot" in sys.modules:
+        return
+    try:
+        __import__("astrbot.api")
+        return
+    except Exception:
+        pass
+    pkg = types.ModuleType("astrbot")
+    api = types.ModuleType("astrbot.api")
+    api.logger = logging.getLogger("astrbot_script")  # type: ignore[attr-defined]
+    api.AstrBotConfig = dict  # type: ignore[attr-defined]
+    ev = types.ModuleType("astrbot.api.event")
+    ev.AstrMessageEvent = object  # type: ignore[attr-defined]
+    ev.filter = types.SimpleNamespace(  # type: ignore[attr-defined]
+        on_llm_request=lambda *a, **k: (lambda fn: fn),
+        on_llm_response=lambda *a, **k: (lambda fn: fn),
+        on_decorating_result=lambda *a, **k: (lambda fn: fn),
+        after_message_sent=lambda *a, **k: (lambda fn: fn),
+        event_message_type=lambda *a, **k: (lambda fn: fn),
+        EventMessageType=types.SimpleNamespace(ALL=0),
+    )
+    star = types.ModuleType("astrbot.api.star")
+    star.Context = object  # type: ignore[attr-defined]
+    star.Star = object  # type: ignore[attr-defined]
+    msg_comp = types.ModuleType("astrbot.api.message_components")
+    msg_comp.Plain = object  # type: ignore[attr-defined]
+    msg_comp.Image = object  # type: ignore[attr-defined]
+    msg_comp.BaseMessageComponent = object  # type: ignore[attr-defined]
+    core_m = types.ModuleType("astrbot.core")
+    core_ev = types.ModuleType("astrbot.core.message")
+    core_mc = types.ModuleType("astrbot.core.message.message_event_result")
+    core_mc.MessageChain = list  # type: ignore[attr-defined]
+    sys.modules["astrbot"] = pkg
+    sys.modules["astrbot.api"] = api
+    sys.modules["astrbot.api.event"] = ev
+    sys.modules["astrbot.api.star"] = star
+    sys.modules["astrbot.api.message_components"] = msg_comp
+    sys.modules["astrbot.core"] = core_m
+    sys.modules["astrbot.core.message"] = core_ev
+    sys.modules["astrbot.core.message.message_event_result"] = core_mc
+
 
 if __package__ in (None, ""):
+    _ensure_astrbot_stub()
     _ROOT = Path(__file__).resolve().parents[3]
     if str(_ROOT) not in sys.path:
         sys.path.insert(0, str(_ROOT))
@@ -37,6 +89,7 @@ if __package__ in (None, ""):
         cat_of,
         clean_stage,
         container_of,
+        insert_stage,
         is_ended,
     )
     from core.features.life_state.world import WorldStore  # type: ignore
@@ -49,6 +102,7 @@ else:
         cat_of,
         clean_stage,
         container_of,
+        insert_stage,
         is_ended,
     )
     from .world import WorldStore
@@ -87,7 +141,7 @@ def organize_cabin(
     root = Path(data_dir)
     if not root.exists():
         raise FileNotFoundError(f"数据目录不存在：{root}")
-    now = (now_dt or datetime.datetime.now()).replace(tzinfo=None, second=0, microsecond=0)
+    now = (now_dt or datetime.datetime.now(_CN_TZ)).replace(tzinfo=None, second=0, microsecond=0)
     at_str = now.strftime("%Y-%m-%d %H:%M")
 
     world = WorldStore(root)
@@ -283,18 +337,32 @@ def organize_cabin(
             if rec is not None:
                 rec["capacity"] = int(cap_v)
 
+        cont_place_map: dict[str, str] = {}
+        for _cobj in (paper_box, misc_box, album, sewing):
+            if isinstance(_cobj, dict) and _cobj.get("id"):
+                _c_sts = _cobj.get("stages") or []
+                cont_place_map[str(_cobj["id"])] = str((_c_sts[-1] if _c_sts else {}).get("place") or "").strip()
+
         for tid, cid, reason in moves:
             rec = _ensure_stored(tid)
             if rec is None or container_of(rec) == cid:
                 continue
+            prev_sts = rec.get("stages") or []
+            prev_last = prev_sts[-1] if prev_sts else {}
+            prev_at = str(prev_last.get("at") or "").strip()
+            step_at = max(at_str, prev_at) if prev_at else at_str
             st = clean_stage({
-                "at": at_str,
+                "at": step_at,
                 "what": "收进",
                 "into": cid,
+                "place": cont_place_map.get(cid) or str(prev_last.get("place") or "").strip(),
+                "state": str(prev_last.get("state") or "").strip(),
                 "by": "manual",
                 "note": reason,
             }, CAT_ITEM)
-            rec.setdefault("stages", []).append(st)
+            why = insert_stage(rec, st)
+            if why:
+                rec.setdefault("stages", []).append(st)
 
         book["next_item"] = max(int(book.get("next_item") or 0), next_id_num)
         store._save()

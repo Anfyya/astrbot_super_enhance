@@ -22,9 +22,61 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
+
+_CN_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _ensure_astrbot_stub() -> None:
+    """宿主机无 astrbot 运行环境时注入最小 stub，允许直接独立运行脚本。"""
+    import logging
+    import types
+
+    if "astrbot" in sys.modules:
+        return
+    try:
+        __import__("astrbot.api")
+        return
+    except Exception:
+        pass
+    pkg = types.ModuleType("astrbot")
+    api = types.ModuleType("astrbot.api")
+    api.logger = logging.getLogger("astrbot_script")  # type: ignore[attr-defined]
+    api.AstrBotConfig = dict  # type: ignore[attr-defined]
+    ev = types.ModuleType("astrbot.api.event")
+    ev.AstrMessageEvent = object  # type: ignore[attr-defined]
+    ev.filter = types.SimpleNamespace(  # type: ignore[attr-defined]
+        on_llm_request=lambda *a, **k: (lambda fn: fn),
+        on_llm_response=lambda *a, **k: (lambda fn: fn),
+        on_decorating_result=lambda *a, **k: (lambda fn: fn),
+        after_message_sent=lambda *a, **k: (lambda fn: fn),
+        event_message_type=lambda *a, **k: (lambda fn: fn),
+        EventMessageType=types.SimpleNamespace(ALL=0),
+    )
+    star = types.ModuleType("astrbot.api.star")
+    star.Context = object  # type: ignore[attr-defined]
+    star.Star = object  # type: ignore[attr-defined]
+    msg_comp = types.ModuleType("astrbot.api.message_components")
+    msg_comp.Plain = object  # type: ignore[attr-defined]
+    msg_comp.Image = object  # type: ignore[attr-defined]
+    msg_comp.BaseMessageComponent = object  # type: ignore[attr-defined]
+    core_m = types.ModuleType("astrbot.core")
+    core_ev = types.ModuleType("astrbot.core.message")
+    core_mc = types.ModuleType("astrbot.core.message.message_event_result")
+    core_mc.MessageChain = list  # type: ignore[attr-defined]
+    sys.modules["astrbot"] = pkg
+    sys.modules["astrbot.api"] = api
+    sys.modules["astrbot.api.event"] = ev
+    sys.modules["astrbot.api.star"] = star
+    sys.modules["astrbot.api.message_components"] = msg_comp
+    sys.modules["astrbot.core"] = core_m
+    sys.modules["astrbot.core.message"] = core_ev
+    sys.modules["astrbot.core.message.message_event_result"] = core_mc
+
 
 # 允许直接作为脚本运行（无需安装为包）
 if __package__ in (None, ""):
+    _ensure_astrbot_stub()
     _ROOT = Path(__file__).resolve().parents[3]
     if str(_ROOT) not in sys.path:
         sys.path.insert(0, str(_ROOT))
@@ -104,7 +156,7 @@ def migrate_data_dir(
     if not root.exists():
         raise FileNotFoundError(f"数据目录不存在：{root}")
 
-    today_d = today or datetime.date.today()
+    today_d = today or datetime.datetime.now(_CN_TZ).date()
     labels_map = labels or {"napcat": "丛雨", "napcat2": "亚托莉"}
     world = WorldStore(root)
     fstore = FrameStore(root / "frames.json")

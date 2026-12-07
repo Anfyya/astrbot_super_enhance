@@ -811,6 +811,56 @@ class ContextPageApi:
                 {"from": a.strftime("%H:%M"), "to": "24:00" if b.date() != start.date() else b.strftime("%H:%M"), "text": t}
                 for a, b, t in weather_mod.segments(start, start + datetime.timedelta(days=1), weather_of, home)
             ]
+            # V2：补充当天世界线实际已发生的框架活动与双人一起活动（实时现算，解决 V2 停写旧 twists 后右栏空白）
+            try:
+                from .features.life_state import variety as variety_mod
+                from .features.life_state.world import is_event as _is_event, parse_time as _parse_time, real_stop as _real_stop
+                world = getattr(life, "world", None)
+                if world is not None:
+                    fstore = variety_mod.FrameStore(Path(life.data_dir) / "frames.json")
+                    frames = fstore.load()
+                    f_map, i_map, _ = variety_mod.index_frames(frames)
+                    t2i = variety_mod.text_to_item_map(frames)
+                    now_flat = life._now().replace(tzinfo=None)
+                    is_today = date_text == now_flat.date().isoformat()
+                    by_bot: dict[str, list[str]] = {}
+                    tog_list: list[str] = []
+                    seen_b: set[tuple[str, str]] = set()
+                    seen_t: set[str] = set()
+                    for e in (world.entries(date_text) or ()):
+                        if not isinstance(e, dict) or _is_event(e) or _real_stop(e):
+                            continue
+                        who = str(e.get("who") or "")
+                        if not who or who == "master":
+                            continue
+                        if is_today:
+                            st_t = _parse_time(e.get("start"))
+                            if st_t is not None and st_t > now_flat:
+                                continue
+                        orig = e.get("origin") if isinstance(e.get("origin"), dict) else {}
+                        okind = str(orig.get("kind") or "")
+                        if okind not in variety_mod.DRAWN_ORIGIN_KINDS:
+                            continue
+                        fid, iid = variety_mod._resolve_entry_frame_item(e, t2i)
+                        fr_nm = str((f_map.get(fid) or {}).get("name") or "")
+                        it_txt = str((i_map.get(iid) or {}).get("text") or orig.get("text") or "").strip()
+                        if not it_txt:
+                            continue
+                        label_txt = f"【{fr_nm}】{it_txt}" if fr_nm else it_txt
+                        if okind == "together":
+                            if label_txt not in seen_t:
+                                seen_t.add(label_txt)
+                                tog_list.append(label_txt)
+                        else:
+                            if (who, label_txt) not in seen_b:
+                                seen_b.add((who, label_txt))
+                                by_bot.setdefault(who, []).append(label_txt)
+                    if by_bot:
+                        out["today_frames"] = by_bot
+                    if tog_list:
+                        out["today_together"] = tog_list
+            except Exception:
+                pass
             return out
         except Exception:
             logger.warning("[super_enhance/ctx] 世界线页读这天抽的失败", exc_info=True)
@@ -1332,6 +1382,16 @@ class ContextPageApi:
                     for item in objects:
                         if things_mod.is_ended(item) is None:
                             kinds_count[str(item.get("kind") or "")] = kinds_count.get(str(item.get("kind") or ""), 0) + 1
+                    # 单遍预构建容器->子件索引（O(N) 避免全表 O(N^2) 扫描）
+                    children_by_cont: dict[str, list[dict]] = {}
+                    for item in objects:
+                        if things_mod.is_ended(item) is not None:
+                            continue
+                        cp = store.container_item_of(item, shelf)
+                        if cp is not None and cp.get("id"):
+                            children_by_cont.setdefault(str(cp["id"]), []).append(item)
+                    for lst in children_by_cont.values():
+                        lst.sort(key=lambda x: str(x.get("created") or ""))
                     obj_rows = []
                     for item in objects:
                         stored = store.get(item.get("id"))
@@ -1341,7 +1401,7 @@ class ContextPageApi:
                         owner = store.owner_of(item)
                         cont_parent = store.container_item_of(item, shelf) if end is None else None
                         cap = things_mod.capacity_of(item)
-                        contained_items = store.contained_in(str(item.get("id") or ""), shelf) if (end is None and (cap > 0 or True)) else []
+                        contained_items = children_by_cont.get(str(item.get("id") or ""), []) if end is None else []
                         obj_rows.append({
                             "id": item.get("id"),
                             "name": item.get("name"),
@@ -1468,7 +1528,7 @@ class ContextPageApi:
                     cat = things_mod.CAT_ITEM if body.get("cat") == things_mod.CAT_ITEM else things_mod.CAT_FOOD
                     item, why = store.create(body.get("name"), body.get("kind"), body.get("origin"), sources, stage, stamp,
                                              cat=cat, look=body.get("look") or "", owner=body.get("owner") or "",
-                                             inside=body.get("inside") or "")
+                                             inside=body.get("inside") or "", capacity=body.get("capacity"))
                     if item is not None:
                         tid = item["id"]
                         # 网页上加的菜：用料各补一步用掉（东西用什么做的只是来历，不补）
@@ -1486,8 +1546,18 @@ class ContextPageApi:
                     else:
                         if into and into != tid:
                             stage["into"] = into
+                            # what=="收进" 未填 place 时自动承接目标容器位置，避免继承原露天位置
+                            if stage.get("what") == "收进" and not stage.get("place"):
+                                c_obj = shelf.find(into)
+                                if c_obj is not None:
+                                    c_sts = c_obj.get("stages") or []
+                                    c_plc = str((c_sts[-1] if c_sts else {}).get("place") or "").strip()
+                                    if c_plc:
+                                        stage["place"] = c_plc
+                                        stage["holder"] = ""
                         why = store.add_stage(tid, stage)
-                        if not why and stage.get("into"):
+                        # 收进容器不是制作原料，绝不把被收纳物写入容器的 from 材料表
+                        if not why and stage.get("into") and stage.get("what") != "收进":
                             store.link_source(into, tid)
             elif action == "update_item":
                 tid = keep(tid)
@@ -1496,7 +1566,7 @@ class ContextPageApi:
                     sources = [x for x in (keep(t) for t in body["from"]) if x]
                 why = store.update_item(tid, name=body.get("name"), kind=body.get("kind"), origin=body.get("origin"),
                                         sources=sources, look=body.get("look"), owner=body.get("owner"), now=stamp,
-                                        inside=body.get("inside")) if tid else "没有这一件"
+                                        inside=body.get("inside"), capacity=body.get("capacity")) if tid else "没有这一件"
             elif action == "update_stage":
                 fields = dict(body.get("fields") or {})
                 if fields.get("at"):
@@ -1669,6 +1739,7 @@ class ContextPageApi:
                         "frames": frames,
                         "view": outlook["bots"],
                         "causal_counts": outlook.get("causal_counts") or {},
+                        "causal_thresholds": outlook.get("causal_thresholds") or {},
                     }
                     self._pool_cache = (key, data)
             cached = getattr(self, "_pool_cache", None)
@@ -1832,6 +1903,9 @@ class ContextPageApi:
                 for k, v in patch.items():
                     if k != "id":
                         merged[k] = v
+                # 改了文本且前端未显式传 cabin_bound 时，让 clean_item 按新文本重算，避免卡死旧值
+                if "text" in patch and "cabin_bound" not in patch:
+                    merged.pop("cabin_bound", None)
                 merged["id"] = iid
                 item = variety.clean_item(merged, fallback_id=iid)
                 if any(idx != i_idx and x["text"] == item["text"] for idx, x in enumerate(items)):

@@ -124,7 +124,7 @@ FRESH_BONUS_DAYS = 14
 FRESH_BONUS_MULT = 2.0
 MAX_ITEM_MULTIPLIER = 3.0
 FRAME_WEIGHT_MAX = 5.0
-FRAME_TEXT_MAX = 90
+FRAME_TEXT_MAX = 120
 FRAME_NAME_MAX = 24
 FRAME_ID_MAX = 40
 ITEM_ID_MAX = 60
@@ -281,7 +281,8 @@ def clean_item(raw: dict, fallback_id: str = "") -> dict:
     big = bool(raw.get("big"))
     short = bool(raw.get("short")) and not big
     cb = raw.get("cabin_bound")
-    cabin_bound = bool(cb) if cb is not None else any(k in text for k in CABIN_BOUND_WORDS)
+    # 若前端未显式锁定 cabin_bound（或为 None），按新文本关键词自动推算；显式传 bool 时按用户设置
+    cabin_bound = bool(cb) if isinstance(cb, bool) else any(k in text for k in CABIN_BOUND_WORDS)
     tags = [str(t).strip() for t in (raw.get("tags") or []) if str(t).strip()]
     sh = raw.get("shared")
     return {
@@ -311,7 +312,7 @@ def clean_item(raw: dict, fallback_id: str = "") -> dict:
     }
 
 
-def clean_frame(raw: dict) -> dict:
+def clean_frame(raw: dict, *, strict: bool = False) -> dict:
     if not isinstance(raw, dict):
         raise ValueError("框架格式不对")
     fid = _clean_id(raw.get("id"), FRAME_ID_MAX)
@@ -335,7 +336,10 @@ def clean_frame(raw: dict) -> dict:
     for idx, it in enumerate(items_raw):
         try:
             ci = clean_item(it, fallback_id=f"{fid}_{idx + 1}")
-        except ValueError:
+        except ValueError as exc:
+            if strict:
+                lbl = str((it or {}).get("id") or f"#{idx + 1}") if isinstance(it, dict) else f"#{idx + 1}"
+                raise ValueError(f"框架「{name}」子项 {lbl}：{exc}") from exc
             continue
         if ci["id"] in seen_iids:
             continue
@@ -472,7 +476,7 @@ class FrameStore:
             defs = default_frames()
             def_fids = {f["id"] for f in defs}
             def_iids = {it["id"] for f in defs for it in f["items"]}
-            cleaned = [clean_frame(f) for f in frames]
+            cleaned = [clean_frame(f, strict=True) for f in frames]
             cur_fids = {f["id"] for f in cleaned}
             cur_iids = {it["id"] for f in cleaned for it in f["items"]}
             payload = {
@@ -508,6 +512,8 @@ class FrameArchive:
             "done_items": {},
             "last_maint_at": {},
             "archived_notes": {},
+            "archived_item_notes": {},
+            "archived_days": [],
             "archived_causal": {
                 "sea_work_trips": {},
                 "bad_weather_storms": {},
@@ -535,6 +541,12 @@ class FrameArchive:
                     out["archived_notes"] = {
                         str(k): list(v) for k, v in raw["archived_notes"].items() if isinstance(v, list)
                     }
+                if isinstance(raw.get("archived_item_notes"), dict):
+                    out["archived_item_notes"] = {
+                        str(k): list(v) for k, v in raw["archived_item_notes"].items() if isinstance(v, list)
+                    }
+                if isinstance(raw.get("archived_days"), list):
+                    out["archived_days"] = sorted({str(x)[:10] for x in raw["archived_days"] if x})
                 if isinstance(raw.get("archived_causal"), dict):
                     for ck in out["archived_causal"]:
                         val = raw["archived_causal"].get(ck)
@@ -624,8 +636,12 @@ class FrameArchive:
         with self._lock:
             data = self.load()
             changed = False
+            done_days = set(data.get("archived_days") or ())
             for d_str in sorted(set(str(d)[:10] for d in dates if d)):
                 entries = [e for e in (world.entries(d_str) or []) if isinstance(e, dict)]
+                if d_str not in done_days:
+                    done_days.add(d_str)
+                    changed = True
                 if not entries:
                     continue
                 # 1) 归档一次性项、维护锚点与地点摘要
@@ -641,6 +657,16 @@ class FrameArchive:
                             changed = True
                     cur.sort(key=lambda x: str(x.get("date") or ""))
                     data["archived_notes"][fid] = cur[-6:]
+                    for one in nlist:
+                        oiid = str(one.get("item_id") or "").strip()
+                        if oiid and "track_skill" in ((i_map.get(oiid) or {}).get("tags") or ()):
+                            icur = list(data["archived_item_notes"].get(oiid) or [])
+                            sig = (one["date"], one["text"])
+                            if not any((x.get("date"), x.get("text")) == sig for x in icur if isinstance(x, dict)):
+                                icur.append(one)
+                                changed = True
+                            icur.sort(key=lambda x: str(x.get("date") or ""))
+                            data["archived_item_notes"][oiid] = icur[-4:]
                 for e in entries:
                     if str(e.get("who") or "") == "master":
                         continue
@@ -662,6 +688,12 @@ class FrameArchive:
                             if end_t and end_t > str(data["last_maint_at"].get(iid) or ""):
                                 data["last_maint_at"][iid] = end_t
                                 changed = True
+                            who_id = str(e.get("who") or "").strip()
+                            if end_t and who_id:
+                                who_key = f"{iid}::{who_id}"
+                                if end_t > str(data["last_maint_at"].get(who_key) or ""):
+                                    data["last_maint_at"][who_key] = end_t
+                                    changed = True
                 # 2) 归档当日因果累计（柴炉并集时长、出海打捞趟数、穿冬衣粗活次数、大风大雨场次）
                 st_h = _day_stove_union_hours(entries, d_str)
                 if st_h > 0:
@@ -682,6 +714,7 @@ class FrameArchive:
                         data["archived_causal"]["bad_weather_storms"][d_str] = 1
                         changed = True
             if changed:
+                data["archived_days"] = sorted(done_days)
                 self._save(data)
             return 1 if changed else 0
 
@@ -748,14 +781,31 @@ def _extract_day_notes(
     i_map: dict[str, dict],
     t2i: dict[str, tuple[str, str]],
     labels: dict,
+    now_dt: datetime.datetime | None = None,
 ) -> dict[str, list[dict]]:
-    """提取单日各框架的进度摘要（过滤 real_stop、串接同地点 continue 尾段、合并双人同行）。"""
-    from .world import is_event as _is_event, real_stop as _real_stop
+    """提取单日各框架的进度摘要（过滤 real_stop、未来未结束预排段、串接同地点 continue 尾段、合并双人同行）。"""
+    from .world import is_event as _is_event, parse_time as _parse_time, real_stop as _real_stop
+
+    now_flat = now_dt.replace(tzinfo=None) if now_dt is not None else None
+    is_today = now_flat is not None and date_text == now_flat.strftime("%Y-%m-%d")
+
+    def _is_future_or_unfinished(ent: dict) -> bool:
+        if not is_today or now_flat is None:
+            return False
+        st_t = _parse_time(ent.get("start"))
+        if st_t is not None and st_t > now_flat:
+            return True
+        en_t = _parse_time(ent.get("end"))
+        if en_t is not None and en_t > now_flat:
+            return True
+        return False
 
     by_bot: dict[str, list[dict]] = collections.defaultdict(list)
     for e in entries:
         who = str(e.get("who") or "")
         if who == "master" or _is_event(e) or _real_stop(e) or e.get("sleep") or e.get("idle"):
+            continue
+        if _is_future_or_unfinished(e):
             continue
         by_bot[who].append(e)
     for lst in by_bot.values():
@@ -934,8 +984,9 @@ def _day_rough_outings(
     i_map: dict[str, dict],
     t2i: dict[str, tuple[str, str]],
     after_dt: datetime.datetime | None = None,
+    after_by_bot: dict[str, datetime.datetime | None] | None = None,
 ) -> dict[str, int]:
-    """按人统计实穿冬衣干劈柴/废楼/礁石粗活次数（严格校验 outfit 穿着冬衣）。"""
+    """按人统计实穿冬衣干劈柴/废楼/礁石粗活次数（严格校验 outfit 穿着冬衣，支持按角色独立锚点）。"""
     from .world import is_event as _is_event, parse_time as _parse_time, real_stop as _real_stop
 
     counts: dict[str, int] = collections.Counter()
@@ -949,7 +1000,8 @@ def _day_rough_outings(
         en = _parse_time(e.get("end")) or st
         if st is None:
             continue
-        if after_dt is not None and en is not None and en <= after_dt:
+        bot_anchor = after_by_bot.get(who, after_dt) if isinstance(after_by_bot, dict) else after_dt
+        if bot_anchor is not None and en is not None and en <= bot_anchor:
             continue
         outfit = str(e.get("outfit") or "")
         if not any(w in outfit for w in _WINTER_COAT_WORDS):
@@ -1071,6 +1123,24 @@ def scan_world_history(
     except Exception:
         today = datetime.date.today()
 
+    # 若磁盘上留有超过 lookback_days 的更早历史日文件且尚未归档，自动沉淀进 frame_archive.json，
+    # 确保无论 world_keep_days 设为多少，超过 30 天的一次性剧情、手艺笔记与因果基线永不复活或失忆
+    if world is not None and archive is not None and getattr(world, "root", None) is not None:
+        try:
+            cut_str = (today - datetime.timedelta(days=lookback_days)).isoformat()
+            w_dir = Path(world.root) / "world"
+            if w_dir.exists():
+                already = set(arc_data.get("archived_days") or ())
+                older_to_arc = [
+                    p.stem for p in sorted(w_dir.glob("*.json"))
+                    if len(p.stem) == 10 and p.stem < cut_str and p.stem not in already
+                ]
+                if older_to_arc:
+                    archive.archive_days(world, older_to_arc, frames, labels=lbl)
+                    arc_data = archive.load()
+        except Exception:
+            pass
+
     frame_days_all: dict[str, set[int]] = collections.defaultdict(set)
     frame_days_bot: dict[tuple[str, str], set[int]] = collections.defaultdict(set)
     item_days_all: dict[str, set[int]] = collections.defaultdict(set)
@@ -1091,15 +1161,22 @@ def scan_world_history(
         for one in nlist:
             if isinstance(one, dict) and one.get("text"):
                 frame_notes[fid].append(dict(one))
+                if one.get("item_id"):
+                    item_notes[str(one["item_id"])].append(dict(one))
+    for iid_arc, nlist in (arc_data.get("archived_item_notes") or {}).items():
+        for one in nlist:
+            if isinstance(one, dict) and one.get("text"):
+                item_notes[iid_arc].append(dict(one))
 
+    now_flat = now_dt.replace(tzinfo=None) if now_dt is not None else None
     if world is not None:
         for back in range(lookback_days, -1, -1):
             d_str = (today - datetime.timedelta(days=back)).isoformat()
             entries = [e for e in (world.entries(d_str) or []) if isinstance(e, dict)]
             if not entries:
                 continue
-            # 1) 进度摘要（按天提取合并双人与串接 continue）
-            d_notes = _extract_day_notes(entries, d_str, frames, f_map, i_map, t2i, lbl)
+            # 1) 进度摘要（按天提取合并双人与串接 continue；当天严格过滤未结束的未来预排段，杜绝聊天剧透）
+            d_notes = _extract_day_notes(entries, d_str, frames, f_map, i_map, t2i, lbl, now_dt=now_flat if back == 0 else None)
             for fid, rows in d_notes.items():
                 for r in rows:
                     frame_notes[fid].append(r)
@@ -1111,10 +1188,12 @@ def scan_world_history(
                 who = str(e.get("who") or "")
                 if who == "master" or _is_event(e) or _real_stop(e):
                     continue
-                if now_dt is not None and back == 0:
-                    st_t = _parse_time(e.get("start"))
-                    if st_t is not None and st_t > now_dt.replace(tzinfo=None) + datetime.timedelta(hours=6):
+                st_t = _parse_time(e.get("start"))
+                en_t = _parse_time(e.get("end")) or st_t
+                if now_flat is not None and back == 0:
+                    if st_t is not None and st_t > now_flat:
                         continue
+                is_finished = (back > 0) or (now_flat is None) or (en_t is None) or (en_t <= now_flat)
                 orig = e.get("origin") if isinstance(e.get("origin"), dict) else {}
                 okind = str(orig.get("kind") or "")
                 fid, iid = _resolve_entry_frame_item(e, t2i)
@@ -1137,13 +1216,17 @@ def scan_world_history(
                         if peer and peer != "master":
                             item_days_bot[(str(peer), iid)].add(back)
                     it_meta = i_map.get(iid)
-                    if it_meta:
+                    if it_meta and is_finished:
                         if it_meta.get("once"):
                             done_items.add(iid)
                         if it_meta.get("causal"):
-                            en_t = _parse_time(e.get("end")) or _parse_time(e.get("start"))
                             if en_t is not None and (iid not in maint_last_at or en_t > maint_last_at[iid]):
                                 maint_last_at[iid] = en_t
+                            # 兼容按角色独立维护锚点（如补冬衣按角色各计各的）
+                            if en_t is not None and who:
+                                who_key = f"{iid}::{who}"
+                                if who_key not in maint_last_at or en_t > maint_last_at[who_key]:
+                                    maint_last_at[who_key] = en_t
 
                 if back == 0 and (fid or iid) and okind in DRAWN_ORIGIN_KINDS:
                     tk = (who, fid, iid or str(orig.get("text") or ""))
@@ -1184,6 +1267,9 @@ def scan_world_history(
     }
 
 
+_CHAT_PROG_CACHE: collections.OrderedDict = collections.OrderedDict()
+
+
 def chat_progress_summary(
     world,
     frames: list[dict],
@@ -1193,12 +1279,36 @@ def chat_progress_summary(
     max_lines: int = 10,
     now_dt: datetime.datetime | None = None,
 ) -> str:
-    """给聊天 view.py 慢变块常驻注入的精简进度摘要（8地点 + 常练手艺各最新 1 条，共 ~150 tokens）。"""
+    """给聊天 view.py 慢变块常驻注入的精简进度摘要（地点与手艺均衡配额，附轻量缓存避免每轮重扫 31 天）。"""
+    world_rev = world.revision() if (world is not None and hasattr(world, "revision")) else 0
+    arc_ver = 0
+    if archive is not None and getattr(archive, "path", None) is not None:
+        try:
+            arc_ver = archive.path.stat().st_mtime_ns if archive.path.exists() else 0
+        except Exception:
+            arc_ver = 0
+    # 只要世界线版本与今日已结束段边界不变，进度摘要完全一致
+    now_flat = now_dt.replace(tzinfo=None) if now_dt is not None else None
+    today_done_cnt = 0
+    if world is not None and now_flat is not None:
+        from .world import parse_time as _parse_time
+        for _e in (world.entries(str(date_text)[:10]) or ()):
+            if not isinstance(_e, dict):
+                continue
+            _en = _parse_time(_e.get("end")) or _parse_time(_e.get("start"))
+            if _en is not None and _en <= now_flat:
+                today_done_cnt += 1
+    cache_key = (id(world), world_rev, arc_ver, str(date_text)[:10], today_done_cnt, int(max_lines), len(frames or ()))
+    if world is not None and cache_key in _CHAT_PROG_CACHE:
+        _CHAT_PROG_CACHE.move_to_end(cache_key)
+        return _CHAT_PROG_CACHE[cache_key]
+
     hist = scan_world_history(world, frames, date_text, labels=labels, archive=archive, now_dt=now_dt)
     f_notes = hist["frame_notes"]
     i_notes = hist["item_notes"]
-    lines: list[str] = []
 
+    place_rows: list[tuple[str, str]] = []
+    skill_by_frame: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)
     for fr in frames or ():
         if not fr.get("track_progress"):
             continue
@@ -1207,26 +1317,62 @@ def chat_progress_summary(
             rows = f_notes.get(fid) or []
             if rows:
                 last = rows[-1]
-                d_s = str(last.get("date") or "")[5:]
+                dt_full = str(last.get("date") or "")
+                d_s = dt_full[5:]
                 txt = str(last.get("text") or "")[:44]
-                lines.append(f"- {fr['name']}：{d_s} {last.get('who') or ''}，{txt}")
+                place_rows.append((dt_full, f"- {fr['name']}：{d_s} {last.get('who') or ''}，{txt}"))
         else:
-            # 手艺/互教类按带 track_skill tag 的子项提取最新进展
             for it in fr.get("items") or ():
                 if "track_skill" not in (it.get("tags") or ()):
                     continue
                 rows = i_notes.get(it["id"]) or []
                 if rows:
                     last = rows[-1]
-                    d_s = str(last.get("date") or "")[5:]
+                    dt_full = str(last.get("date") or "")
+                    d_s = dt_full[5:]
                     txt = str(last.get("text") or "")[:44]
-                    lines.append(f"- {fr['name']}：{d_s} {last.get('who') or ''}，{txt}")
-        if len(lines) >= max_lines:
+                    skill_by_frame[fid].append((dt_full, f"- {fr['name']}：{d_s} {last.get('who') or ''}，{txt}"))
+
+    place_rows.sort(key=lambda x: x[0], reverse=True)
+    # 手艺/互教类按框架轮转（最新优先），确保 cabin_craft（绳结/方言）与 teach_each_other 均有露面名额，绝不饿死
+    for lst in skill_by_frame.values():
+        lst.sort(key=lambda x: x[0], reverse=True)
+    skill_rows: list[tuple[str, str]] = []
+    ordered_sfids = sorted(skill_by_frame.keys(), key=lambda k: skill_by_frame[k][0][0], reverse=True)
+    idx_map = {k: 0 for k in ordered_sfids}
+    while ordered_sfids:
+        progressed = False
+        for sfid in list(ordered_sfids):
+            pos = idx_map[sfid]
+            if pos < len(skill_by_frame[sfid]):
+                skill_rows.append(skill_by_frame[sfid][pos])
+                idx_map[sfid] = pos + 1
+                progressed = True
+        if not progressed:
             break
 
-    if not lines:
-        return ""
-    return "【各地点与手艺近况】（去过的地方与学过的手艺最新进展，主人问起可直接对上号）\n" + "\n".join(lines[:max_lines])
+    # 均衡配额：默认 10 行中给手艺保底最多 4 行、地点最多 6 行，任一侧不足时由另一侧补齐
+    skill_quota = min(len(skill_rows), max(1, max_lines * 4 // 10))
+    place_quota = min(len(place_rows), max_lines - skill_quota)
+    if place_quota + skill_quota < max_lines:
+        rem = max_lines - (place_quota + skill_quota)
+        if len(skill_rows) > skill_quota:
+            add_s = min(rem, len(skill_rows) - skill_quota)
+            skill_quota += add_s
+            rem -= add_s
+        if rem > 0 and len(place_rows) > place_quota:
+            place_quota += min(rem, len(place_rows) - place_quota)
+
+    lines = [row for _, row in place_rows[:place_quota]] + [row for _, row in skill_rows[:skill_quota]]
+    result = (
+        "【各地点与手艺近况】（去过的地方与学过的手艺最新进展，主人问起可直接对上号）\n" + "\n".join(lines[:max_lines])
+        if lines else ""
+    )
+    if world is not None:
+        _CHAT_PROG_CACHE[cache_key] = result
+        while len(_CHAT_PROG_CACHE) > 24:
+            _CHAT_PROG_CACHE.popitem(last=False)
+    return result
 
 
 # ---------------------------------------------------------------- 气象、库存与因果实时上下文
@@ -1530,10 +1676,31 @@ def build_live_context(
                         has_egg_or_root = True
                 else:
                     if kd in _WINTER_COAT_WORDS or any(w in nm for w in _WINTER_COAT_WORDS):
-                        has_winter_coat = True
-                        for pname in TWIST_PEOPLE:
-                            if pname in nm or str(item.get("owner") or "") == pname or not item.get("owner"):
-                                has_winter_coat_by_person[pname] = True
+                        id_to_name = {"napcat": "丛雨", "napcat2": "亚托莉"}
+                        if isinstance(labels, dict):
+                            for _bk, _bn in labels.items():
+                                if _bk and _bn:
+                                    id_to_name[str(_bk)] = str(_bn)
+                        raw_own = str(store.owner_of(item) if hasattr(store, "owner_of") else (item.get("owner") or "")).strip()
+                        own_name = id_to_name.get(raw_own, raw_own)
+                        # 明确归属主人的冬衣不计入角色自有冬衣
+                        if own_name not in ("master", "主人"):
+                            has_winter_coat = True
+                            if own_name in TWIST_PEOPLE:
+                                has_winter_coat_by_person[own_name] = True
+                            elif own_name in ("", "共用"):
+                                matched_any = False
+                                for pname in TWIST_PEOPLE:
+                                    if pname in nm:
+                                        has_winter_coat_by_person[pname] = True
+                                        matched_any = True
+                                if not matched_any:
+                                    for pname in TWIST_PEOPLE:
+                                        has_winter_coat_by_person[pname] = True
+                            else:
+                                for pname in TWIST_PEOPLE:
+                                    if pname in nm:
+                                        has_winter_coat_by_person[pname] = True
                     if kd in ("棉被", "厚被") or any(w in nm for w in ("棉被", "厚被", "厚棉被")):
                         has_thick_quilt = True
                     last_st = (item.get("stages") or [{}])[-1]
@@ -1633,34 +1800,24 @@ def build_live_context(
     maint_at = hist["maint_last_at"]
     arc_causal = hist["archive_data"].get("archived_causal") or {}
 
-    sea_anchor = max(
-        [t for t in (maint_at.get("maint_mend_own_net"), maint_at.get("maint_salvage_gear")) if t is not None],
-        default=None,
-    )
+    net_anchor = maint_at.get("maint_mend_own_net")
+    gear_anchor = maint_at.get("maint_salvage_gear")
     cabin_anchor = maint_at.get("maint_tarpaulin_seams")
     stove_anchor = maint_at.get("maint_chimney_ash")
-    coat_anchor = maint_at.get("maint_mend_coat")
+    coat_anchor_global = maint_at.get("maint_mend_coat")
+    coat_anchor_by_bot: dict[str, datetime.datetime | None] = {}
+    for _mk, _mv in maint_at.items():
+        if _mk.startswith("maint_mend_coat::"):
+            coat_anchor_by_bot[_mk.split("::", 1)[1]] = _mv
 
-    sea_trips = 0
+    net_trips = 0
+    gear_trips = 0
     stove_hours = 0.0
     rough_by_bot: dict[str, int] = collections.Counter()
     latest_salvage_date: datetime.date | None = None
 
     today_d = flat_start.date()
-    cut_d = today_d - datetime.timedelta(days=HISTORY_LOOKBACK_DAYS)
-
-    # 先加 30 天外归档的因果累计
-    for d_s, cnt in (arc_causal.get("sea_work_trips") or {}).items():
-        if d_s < cut_d.isoformat() and (sea_anchor is None or d_s > sea_anchor.date().isoformat()):
-            sea_trips += int(cnt or 0)
-    for d_s, hrs in (arc_causal.get("stove_hours") or {}).items():
-        if d_s < cut_d.isoformat() and (stove_anchor is None or d_s > stove_anchor.date().isoformat()):
-            stove_hours += float(hrs or 0.0)
-    for b_id, d_map in (arc_causal.get("rough_outing_by_bot") or {}).items():
-        if isinstance(d_map, dict):
-            for d_s, cnt in d_map.items():
-                if d_s < cut_d.isoformat() and (coat_anchor is None or d_s > coat_anchor.date().isoformat()):
-                    rough_by_bot[b_id] += int(cnt or 0)
+    scanned_disk_days: set[str] = set()
 
     if world is not None:
         for back in range(HISTORY_LOOKBACK_DAYS, -1, -1):
@@ -1669,14 +1826,36 @@ def build_live_context(
             entries = [e for e in (world.entries(d_str) or []) if isinstance(e, dict)]
             if not entries:
                 continue
-            day_trips = _day_sea_trips(entries, i_map, t2i, after_dt=sea_anchor)
-            sea_trips += day_trips
+            scanned_disk_days.add(d_str)
+            net_trips += _day_sea_trips(entries, i_map, t2i, after_dt=net_anchor)
+            gear_trips += _day_sea_trips(entries, i_map, t2i, after_dt=gear_anchor)
             if _day_sea_trips(entries, i_map, t2i, after_dt=None) > 0:
                 latest_salvage_date = d_obj
             stove_hours += _day_stove_union_hours(entries, d_str, after_dt=stove_anchor)
-            r_map = _day_rough_outings(entries, i_map, t2i, after_dt=coat_anchor)
+            r_map = _day_rough_outings(
+                entries, i_map, t2i, after_dt=coat_anchor_global, after_by_bot=coat_anchor_by_bot
+            )
             for b_id, c_val in r_map.items():
                 rough_by_bot[b_id] += c_val
+
+    # 补加已删盘归档的因果累计（凡不在本次磁盘扫描集内的归档日一律补入，避免 world_keep_days < 30 时产生统计黑洞）
+    for d_s, cnt in (arc_causal.get("sea_work_trips") or {}).items():
+        if d_s in scanned_disk_days:
+            continue
+        if net_anchor is None or d_s > net_anchor.date().isoformat():
+            net_trips += int(cnt or 0)
+        if gear_anchor is None or d_s > gear_anchor.date().isoformat():
+            gear_trips += int(cnt or 0)
+    for d_s, hrs in (arc_causal.get("stove_hours") or {}).items():
+        if d_s not in scanned_disk_days and (stove_anchor is None or d_s > stove_anchor.date().isoformat()):
+            stove_hours += float(hrs or 0.0)
+    for b_id, d_map in (arc_causal.get("rough_outing_by_bot") or {}).items():
+        if isinstance(d_map, dict):
+            b_anc = coat_anchor_by_bot.get(b_id, coat_anchor_global)
+            for d_s, cnt in d_map.items():
+                if d_s not in scanned_disk_days and (b_anc is None or d_s > b_anc.date().isoformat()):
+                    rough_by_bot[b_id] += int(cnt or 0)
+    sea_trips = max(net_trips, gear_trips)
 
     bad_storms = _count_bad_weather_storms(
         flat_start, cabin_anchor, weather_of, ctx["home"],
@@ -1702,6 +1881,8 @@ def build_live_context(
 
     ctx["causal_counts"] = {
         "sea_work_trips": sea_trips,
+        "net_work_trips": net_trips,
+        "gear_work_trips": gear_trips,
         "bad_weather_storms": bad_storms,
         "stove_hours": round(stove_hours, 2),
         "rough_outing_by_name": dict(rough_by_name),
@@ -2213,10 +2394,13 @@ def _eval_item_gates(
             if en_dt <= p_start or st_dt >= p_end:
                 return base, 0.0, [("outside_power_hours", "hard", "不在镇上发电时段内")], []
 
-    # ② 禁回船屋门禁
+    # ② 禁回船屋门禁（覆盖单人与双人池：任一成员受禁回船屋约束时，双人也不准回船舱内干活/玩耍）
     banished = ctx.get("banished_bots")
-    if banished and name and name in banished and item.get("cabin_bound"):
-        return base, 0.0, [("banished_no_cabin", "hard", "当前受禁回船屋约束，暂停船舱内候选")], []
+    if banished and item.get("cabin_bound"):
+        if name and name in banished:
+            return base, 0.0, [("banished_no_cabin", "hard", "当前受禁回船屋约束，暂停船舱内候选")], []
+        if for_together and any(p in banished for p in TWIST_PEOPLE):
+            return base, 0.0, [("banished_no_cabin", "hard", "同伴受禁回船屋约束，暂停船舱内双人候选")], []
 
     # ③ 主人情绪专属 & 屏蔽玩乐
     mv_list = _mood_views_for_eval("" if for_together else name, ctx)
@@ -2261,16 +2445,17 @@ def _eval_item_gates(
     if causal:
         cc = ctx.get("causal_counts") or {}
         if causal == "sea_work":
-            trips = int(cc.get("sea_work_trips") or 0)
+            net_trips = int(cc.get("net_work_trips") if cc.get("net_work_trips") is not None else (cc.get("sea_work_trips") or 0))
+            gear_trips = int(cc.get("gear_work_trips") if cc.get("gear_work_trips") is not None else (cc.get("sea_work_trips") or 0))
             rusted = bool(ctx.get("outdoor_metal_rusted"))
             if item.get("id") == "maint_mend_own_net":
                 if ctx.get("has_inventory") and not ctx.get("has_own_net"):
                     gates.append(("no_own_net", "hard", "家里眼下没有现存自家渔网"))
-                elif trips < CAUSAL_SEA_WORK_TRIPS:
-                    gates.append(("causal_sea_work", "hard", f"上次补网后仅出海 {trips}/{CAUSAL_SEA_WORK_TRIPS} 趟，渔网完好"))
+                elif net_trips < CAUSAL_SEA_WORK_TRIPS:
+                    gates.append(("causal_sea_work", "hard", f"上次补网后仅出海 {net_trips}/{CAUSAL_SEA_WORK_TRIPS} 趟，渔网完好"))
             else:
-                if trips < CAUSAL_SEA_WORK_TRIPS and not rusted:
-                    gates.append(("causal_sea_work", "hard", f"上次保养后仅出海 {trips}/{CAUSAL_SEA_WORK_TRIPS} 趟且无起锈"))
+                if gear_trips < CAUSAL_SEA_WORK_TRIPS and not rusted:
+                    gates.append(("causal_sea_work", "hard", f"上次保养后仅出海 {gear_trips}/{CAUSAL_SEA_WORK_TRIPS} 趟且无起锈"))
         elif causal == "bad_weather":
             storms = int(cc.get("bad_weather_storms") or 0)
             if storms < CAUSAL_BAD_WEATHER_STORMS:
@@ -2285,7 +2470,8 @@ def _eval_item_gates(
             r_map = cc.get("rough_outing_by_name") or {}
             cnt = int(r_map.get(name) or 0)
             coats = ctx.get("has_winter_coat_by_person") or {}
-            if ctx.get("has_inventory") and not coats.get(name, ctx.get("has_winter_coat", True)):
+            has_own_coat = bool(coats.get(name)) if name else bool(ctx.get("has_winter_coat"))
+            if ctx.get("has_inventory") and not has_own_coat:
                 gates.append(("no_coat", "hard", "眼下没有现存冬衣可补"))
             elif cnt < CAUSAL_ROUGH_OUTINGS:
                 gates.append(("causal_rough", "hard", f"上次缝补后实穿冬衣粗活 {cnt}/{CAUSAL_ROUGH_OUTINGS} 次"))
@@ -2587,6 +2773,13 @@ def _evaluate_frame_candidates(
         if fr.get("category") in ("idle", "mood", "weather"):
             f_fresh = 1.0
         eff_fw = fw * f_cool * fatigue * f_fresh * max_item_boost
+        # 若双人池命中的是常规框架中极少数 mode="any" 子项（非纯双人框架），按可用占比温和折算，防止单条大活抢锁整框挤压单人日常
+        if for_together:
+            all_items = fr.get("items") or ()
+            if len(all_items) > 1 and all(str(x.get("mode") or "") == "any" for x, _w in live_items):
+                ratio = len(live_items) / float(len(all_items))
+                if ratio < 0.5:
+                    eff_fw *= max(0.25, ratio)
         out.append((fr, eff_fw, live_items))
     return out
 
@@ -2975,6 +3168,7 @@ def pool_outlook(
             f_base = _base_w(fr.get("w"), name)
 
             items_view: list[dict] = []
+            max_item_boost = 1.0
             for it in fr.get("items") or ():
                 iid = it["id"]
                 slot = str(it.get("time_slot") or "any")
@@ -2988,6 +3182,7 @@ def pool_outlook(
                 i_dset = i_days_all.get(iid) if i_sh else i_days_bot.get((bot, iid))
                 i_ago, _ = _days_info(i_dset)
                 i_cool, i_hard = _cool_curve(i_ago, int(it.get("hard_cool") or 0), int(it.get("full_cool") or 1))
+                i_fresh = 1.5 if (i_ago is None or i_ago >= FRESH_BONUS_DAYS) else 1.0
                 retired = bool(it.get("once") and iid in done_items)
                 blocked = ""
                 if retired:
@@ -2996,10 +3191,12 @@ def pool_outlook(
                     blocked = next((m for _c, _k, m in gates if m), "门禁拦截")
                 elif i_hard:
                     blocked = f"子项硬冷中（距上次 {i_ago} 天 / 硬冷 {it.get('hard_cool')} 天）"
+                if not blocked and b_w > 0:
+                    max_item_boost = max(max_item_boost, min(3.0, l_w / b_w))
                 items_view.append({
                     "id": iid,
                     "base": round(b_w, 3),
-                    "now": round(0.0 if blocked else l_w * i_cool, 3),
+                    "now": round(0.0 if blocked else l_w * i_cool * i_fresh, 3),
                     "cool": round(i_cool, 3),
                     "days": i_ago,
                     "retired": retired,
@@ -3008,12 +3205,15 @@ def pool_outlook(
                     "chance": round(item_hits[bot][iid] / float(n_sims), 4),
                 })
 
+            f_fresh = FRESH_BONUS_MULT if (f_ago is None or f_ago >= FRESH_BONUS_DAYS) else 1.0
+            if fr.get("category") in ("idle", "mood", "weather"):
+                f_fresh = 1.0
             frame_rows.append({
                 "id": fid,
                 "base": round(f_base, 3),
                 "cool": round(f_cool, 3),
                 "fatigue": round(fatigue, 3),
-                "now": round(0.0 if f_hard else f_base * f_cool * fatigue, 3),
+                "now": round(0.0 if f_hard else f_base * f_cool * fatigue * f_fresh * max_item_boost, 3),
                 "days": f_ago,
                 "cnt14": f_cnt14,
                 "hard_blocked": f_hard,
@@ -3032,6 +3232,12 @@ def pool_outlook(
         "sims": n_sims,
         "bots": bots_out,
         "causal_counts": (day_ctx or {}).get("causal_counts") or {},
+        "causal_thresholds": {
+            "sea_work_trips": CAUSAL_SEA_WORK_TRIPS,
+            "bad_weather_storms": CAUSAL_BAD_WEATHER_STORMS,
+            "stove_hours": CAUSAL_STOVE_HOURS,
+            "rough_outings": CAUSAL_ROUGH_OUTINGS,
+        },
     }
 
 
@@ -3168,15 +3374,8 @@ class SeedLog:
                     changed = True
                 elif okind == "foiled" and fid:
                     used_foiled_frames.add((str(bot), fid))
-                # 同步维护锚点与一次性子项退休至 FrameArchive
-                if archive is not None and iid and iid in i_map:
-                    it_meta = i_map[iid]
-                    if it_meta.get("once"):
-                        archive.mark_done_item(iid, date_text, by=str(bot), note=_format_entry_snippet(e))
-                    if it_meta.get("causal"):
-                        at_s = str(e.get("end") or e.get("start") or "")[:16]
-                        if at_s:
-                            archive.mark_maint_done(iid, at_s)
+                # 注：30 天内一次性退休与维护锚点一律从真实已结束且未 real_stop 的世界线实时现算，
+                # 严禁在预排落盘瞬间提前写死进 frame_archive.json，避免未来段被聊天打断后永久不回滚。
 
         if foiled:
             f_rows = [x for x in (record.get("foiled") or []) if isinstance(x, dict)]

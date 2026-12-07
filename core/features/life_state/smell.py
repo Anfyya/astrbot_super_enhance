@@ -219,9 +219,10 @@ def cabin_smell_info(
                             aroma_hits.append((at_dt, name))
                     break
         elif cat == things_mod.CAT_ITEM:
-            # 只有真正敞堆在舱内、或湿潮/带海泥锈味的废金属才算潮腥铁锈味；擦干防潮收在抽屉/木盒里的干零件不误报
+            # 只有真正敞堆在舱内、或湿潮/带海泥锈味的废金属才算潮腥铁锈味；擦干防潮收在抽屉/木盒/物理容器里的干零件不误报
             if things_mod.is_scrap(item):
-                in_dry_box = any(k in place for k in _DRY_STORAGE_WORDS) or is_sealed_box
+                in_container = store.container_item_of(item, shelf) is not None
+                in_dry_box = in_container or any(k in place for k in _DRY_STORAGE_WORDS) or is_sealed_box
                 clean_rust_txt = _DRY_NEGATION_RE.sub("", state_txt + wx_desc)
                 is_wet_or_rusty = any(k in clean_rust_txt for k in _WET_RUST_WORDS)
                 if in_dry_box and not is_wet_or_rusty:

@@ -1626,7 +1626,7 @@
         <button class="btn quiet ibtn narrow-only" data-icon="menu" data-open-side title="会话列表" type="button"></button>
         <div class="who">
           <span class="av hm" data-icon="cal"></span>
-          <div class="who-t"><span class="who-n">插曲与消遣</span><span class="who-s" id="poolSub">每轮补写按实时天气与库存现抽 · 改了下一轮补写即生效</span></div>
+          <div class="who-t"><span class="who-n">活动框架</span><span class="who-s" id="poolSub">双层「地点/活动框架 + 内部子项」引擎 · 改了下一轮补写即生效</span></div>
         </div>
         <div class="grow"></div>
         <button class="btn quiet ibtn" id="poolRefresh" data-icon="refresh" title="刷新" type="button"></button>
@@ -2179,19 +2179,20 @@
       onclick: function () { openLedger(); }
     }, lg, h("span", { class: "nav-t" }, h("span", { class: "nav-n", text: "能力与约定" }), h("span", { class: "nav-s", text: lsub }))));
 
-    // 插曲与消遣：只写总条数（几个池子加起来）
+    // 活动框架：显示框架数与子项总数
     var pg = h("span", { class: "av hm" });
     pg.appendChild(icon("cal"));
-    var psub = "每天抽的插曲 · 消遣", pc = side.pools;
-    if (S.pools) {
-      var np = S.pools.pools || {};
-      pc = { n: (S.pools.kinds || []).reduce(function (s, k) { return s + (np[k.kind] || []).length; }, 0) };
+    var psub = "地点框架 · 活动子项", pc = side.pools;
+    if (S.pools && Array.isArray(S.pools.frames)) {
+      var fCnt = S.pools.frames.length;
+      var iCnt = S.pools.frames.reduce(function (s, fr) { return s + ((fr.items || []).length); }, 0);
+      pc = { n: iCnt, frames: fCnt };
     }
-    if (pc) { psub = pc.n + " 条"; }
+    if (pc) { psub = pc.frames ? (pc.frames + " 框架 · " + pc.n + " 子项") : (pc.n + " 条"); }
     world.appendChild(h("button", {
       class: "nav-item" + (S.view === "pool" ? " on" : ""), type: "button",
       onclick: function () { openPools(); }
-    }, pg, h("span", { class: "nav-t" }, h("span", { class: "nav-n", text: "插曲与消遣" }), h("span", { class: "nav-s", text: psub }))));
+    }, pg, h("span", { class: "nav-t" }, h("span", { class: "nav-n", text: "活动框架" }), h("span", { class: "nav-s", text: psub }))));
 
     var sg = h("span", { class: "av hm" });
     sg.appendChild(icon("tool"));
@@ -2273,7 +2274,7 @@
       });
     }
     if (S.view === "pool" && poolEditing()) {
-      return confirmDlg({ title: "放弃未保存的修改？", body: "「插曲与消遣」页还有编辑内容没保存。", ok: "放弃修改", danger: true }).then(function (ok) {
+      return confirmDlg({ title: "放弃未保存的修改？", body: "「活动框架」页还有编辑内容没保存。", ok: "放弃修改", danger: true }).then(function (ok) {
         if (ok) { S.poolEdit = {}; }
         return ok;
       });
@@ -4316,6 +4317,7 @@
       shared: fr ? (fr.shared !== false) : true,
       track_progress: fr ? !!fr.track_progress : true,
       foilable: fr ? !!fr.foilable : false,
+      home: fr ? (fr.home !== undefined && fr.home !== null ? String(fr.home) : "海边小镇") : "海边小镇",
       place_keywords: fr ? (fr.place_keywords || []).join("、") : ""
     };
   }
@@ -4336,6 +4338,9 @@
       link: it ? (it.link || "") : "",
       causal: it ? (it.causal || "") : "",
       min_temp: (it && it.min_temp !== null && it.min_temp !== undefined) ? String(it.min_temp) : "",
+      min_water: (it && it.min_water !== null && it.min_water !== undefined) ? String(it.min_water) : "",
+      low_tide: !!(it && it.low_tide),
+      playful: String(it && it.playful != null ? it.playful : 0),
       outdoor: !!(it && it.outdoor),
       size: (it && it.big) ? "big" : ((it && it.short) ? "short" : "normal")
     };
@@ -4433,17 +4438,30 @@
       card.appendChild(h("div", { class: "muted", style: "font-size:13px", text: "今天世界线还没记录框架活动。" }));
     }
     var cc = d.causal_counts || {};
+    var ct = d.causal_thresholds || {};
+    var thSea = ct.sea_work_trips != null ? ct.sea_work_trips : 2;
+    var thStorm = ct.bad_weather_storms != null ? ct.bad_weather_storms : 2;
+    var thStove = ct.stove_hours != null ? ct.stove_hours : 36;
+    var thRough = ct.rough_outings != null ? ct.rough_outings : 3;
     var parts = [];
-    if (cc.sea_work_trips !== undefined) { parts.push("出海打捞累计：" + cc.sea_work_trips + " 趟（满 4 趟触发补网）"); }
-    if (cc.bad_weather_storms !== undefined) { parts.push("大风大雨累计：" + cc.bad_weather_storms + " 场（满 2 场触发补船篷）"); }
-    if (cc.stove_hours !== undefined) { parts.push("柴炉连烧：" + cc.stove_hours + " 小时（满 18h 触发通烟管）"); }
+    if (cc.net_work_trips !== undefined || cc.gear_work_trips !== undefined || cc.sea_work_trips !== undefined) {
+      var nt = cc.net_work_trips !== undefined ? cc.net_work_trips : cc.sea_work_trips;
+      var gt = cc.gear_work_trips !== undefined ? cc.gear_work_trips : cc.sea_work_trips;
+      if (nt === gt) {
+        parts.push("出海打捞累计：" + nt + "/" + thSea + " 趟（满 " + thSea + " 趟触发补网/保养）");
+      } else {
+        parts.push("出海打捞累计：补网 " + nt + "/" + thSea + " 趟 · 滑轮保养 " + gt + "/" + thSea + " 趟");
+      }
+    }
+    if (cc.bad_weather_storms !== undefined) { parts.push("大风大雨累计：" + cc.bad_weather_storms + "/" + thStorm + " 场（满 " + thStorm + " 场触发补船篷）"); }
+    if (cc.stove_hours !== undefined) { parts.push("柴炉连烧：" + cc.stove_hours + "/" + thStove + " 小时（满 " + thStove + "h 触发通烟管）"); }
     if (cc.rough_outing_by_name && typeof cc.rough_outing_by_name === "object") {
       var peopleSet = {};
       ((d.people) || []).forEach(function (n) { peopleSet[n] = 1; });
       var rPairs = Object.keys(cc.rough_outing_by_name)
         .filter(function (k) { return !Object.keys(peopleSet).length || peopleSet[k]; })
-        .map(function (k) { return k + " " + cc.rough_outing_by_name[k] + " 次"; });
-      if (rPairs.length) { parts.push("穿冬衣粗活：" + rPairs.join(" / ") + "（满 5 次触发缝补）"); }
+        .map(function (k) { return k + " " + cc.rough_outing_by_name[k] + "/" + thRough + " 次"; });
+      if (rPairs.length) { parts.push("穿冬衣粗活：" + rPairs.join(" / ") + "（满 " + thRough + " 次触发缝补）"); }
     }
     if (cc.clutter && typeof cc.clutter === "object") {
       var fullC = cc.clutter.full_containers || [];
@@ -4644,6 +4662,9 @@
     if (it.big) { meta.appendChild(h("span", { class: "tag up", text: "大活" })); }
     else if (it.short) { meta.appendChild(h("span", { class: "tag", text: "短事" })); }
     if (it.wx && d.wx_labels && d.wx_labels[it.wx]) { meta.appendChild(h("span", { class: "tag", text: d.wx_labels[it.wx] })); }
+    if (it.low_tide) { meta.appendChild(h("span", { class: "tag", text: "退潮" })); }
+    if (it.min_temp !== null && it.min_temp !== undefined) { meta.appendChild(h("span", { class: "tag", text: "≥" + it.min_temp + "℃" })); }
+    if (it.min_water !== null && it.min_water !== undefined) { meta.appendChild(h("span", { class: "tag", text: "水温≥" + it.min_water + "℃" })); }
     if (it.link && d.link_labels && d.link_labels[it.link]) { meta.appendChild(h("span", { class: "tag", text: d.link_labels[it.link] })); }
     if (it.causal && d.causal_labels && d.causal_labels[it.causal]) { meta.appendChild(h("span", { class: "tag acc", text: "因果：" + d.causal_labels[it.causal] })); }
     if (!off && iv.blocked) {
@@ -4762,6 +4783,20 @@
     });
     tpSel.addEventListener("change", function () { f.track_progress = tpSel.value === "true"; });
     cols3.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "位置进度追踪" }), tpSel));
+
+    var foilSel = h("select", { class: "inp" });
+    [["false", "常规（不变卦）"], ["true", "可触发临时变卦"]].forEach(function (p) {
+      foilSel.appendChild(h("option", { value: p[0], text: p[1], selected: String(!!f.foilable) === p[0] }));
+    });
+    foilSel.addEventListener("change", function () { f.foilable = foilSel.value === "true"; });
+    cols3.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "临时变卦" }), foilSel));
+
+    var homeSel = h("select", { class: "inp" });
+    [["海边小镇", "海边小镇"], ["穗织", "穗织"], ["", "通用（不限场景）"]].forEach(function (p) {
+      homeSel.appendChild(h("option", { value: p[0], text: p[1], selected: String(f.home || "") === p[0] }));
+    });
+    homeSel.addEventListener("change", function () { f.home = homeSel.value; });
+    cols3.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "所属场景" }), homeSel));
     form.appendChild(cols3);
 
     var stop = function () { delete S.poolEdit[key]; };
@@ -4774,6 +4809,7 @@
       var payload = {
         name: nm,
         category: f.category,
+        home: String(f.home || ""),
         w: f.w,
         hard_cool: Number(f.hard_cool || 0),
         full_cool: Number(f.full_cool || 0),
@@ -4798,7 +4834,7 @@
     if (!it) {
       form.appendChild(h("div", { class: "wform-h" }, h("span", { class: "t", text: "新增子项" }), h("span", { class: "m", text: "归属框架「" + fr.name + "」" })));
     }
-    var text = h("input", { class: "inp", type: "text", maxlength: "100", placeholder: "写一件独立具体的小事、探索节点或课程…" });
+    var text = h("input", { class: "inp", type: "text", maxlength: "120", placeholder: "写一件独立具体的小事、探索节点或课程…" });
     text.value = f.text;
     text.addEventListener("input", function () { f.text = text.value; });
     form.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "子项内容" }), text));
@@ -4881,6 +4917,27 @@
     condCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "最低气温℃" }), mtInp));
     form.appendChild(condCols);
 
+    var extraCols = h("div", { class: "wcols" });
+    var mwInp = h("input", { class: "inp", type: "number", min: "-5", max: "40", step: "0.5", placeholder: "可空，如 12" });
+    mwInp.value = f.min_water;
+    mwInp.addEventListener("input", function () { f.min_water = mwInp.value; });
+    extraCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "最低水温℃" }), mwInp));
+
+    var ltSel = h("select", { class: "inp" });
+    [["false", "不限潮汐"], ["true", "需退潮"]].forEach(function (p) {
+      ltSel.appendChild(h("option", { value: p[0], text: p[1], selected: String(!!f.low_tide) === p[0] }));
+    });
+    ltSel.addEventListener("change", function () { f.low_tide = ltSel.value === "true"; });
+    extraCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "潮汐条件" }), ltSel));
+
+    var pfSel = h("select", { class: "inp" });
+    [["0", "0 · 常规正经"], ["1", "1 · 轻松玩乐"], ["2", "2 · 热闹胡闹"]].forEach(function (p) {
+      pfSel.appendChild(h("option", { value: p[0], text: p[1], selected: String(f.playful || "0") === p[0] }));
+    });
+    pfSel.addEventListener("change", function () { f.playful = pfSel.value; });
+    extraCols.appendChild(h("div", { class: "wfld" }, h("div", { class: "wfld-l", text: "玩乐程度" }), pfSel));
+    form.appendChild(extraCols);
+
     var stop = function () { delete S.poolEdit[key]; };
     var cancel = h("button", { class: "btn sm", type: "button", text: "取消", onclick: function () { stop(); renderPoolList(); } });
     var save = h("button", { class: "btn pri sm", type: "button", text: "保存" });
@@ -4891,6 +4948,12 @@
       var mtVal = mtRaw === "" ? null : Number(mtRaw);
       if (mtVal !== null && (!isFinite(mtVal) || mtVal < -30 || mtVal > 45)) {
         toast("最低气温要在 -30 到 45 之间，或留空", { err: true });
+        return;
+      }
+      var mwRaw = String(f.min_water || "").trim();
+      var mwVal = mwRaw === "" ? null : Number(mwRaw);
+      if (mwVal !== null && (!isFinite(mwVal) || mwVal < -5 || mwVal > 40)) {
+        toast("最低水温要在 -5 到 40 之间，或留空", { err: true });
         return;
       }
       var item = {
@@ -4905,6 +4968,9 @@
         link: String(f.link || ""),
         causal: String(f.causal || ""),
         min_temp: mtVal,
+        min_water: mwVal,
+        low_tide: !!f.low_tide,
+        playful: Number(f.playful || 0),
         outdoor: !!f.outdoor,
         short: f.size === "short",
         big: f.size === "big"
@@ -9570,8 +9636,9 @@
     }
     line("起床时的心情", mine(seed.moods));
     line("这天的基调", mine(seed.tone));
+    line("已发生框架活动", mine(seed.today_frames));
+    line("两人一起", (seed.today_together && seed.today_together.length) ? seed.today_together : seed.together);
     WORLD_SEED_ROWS.forEach(function (r) { line(r[1], mine(seed[r[0]])); });
-    line("两人一起", seed.together);
     line("意外", mine(seed.accident));
     var myFoiled = (Array.isArray(seed.foiled) ? seed.foiled : [])
       .filter(function (f) { return f && (!f.bot || f.bot === who) && f.want && f.why; })
@@ -9971,7 +10038,7 @@
     if (!q) { return true; }
     var x = entry.it;
     var fields = entry.obj
-      ? [x.id, x.name, x.kind, x.look, x.inside, x.origin, x.place, x.holder_label, x.state, x.owner_label]
+      ? [x.id, x.name, x.kind, x.look, x.inside, x.origin, x.place, x.holder_label, x.state, x.owner_label, x.container, x.container_name]
       : [x.id, x.name, x.kind, x.origin, x.place];
     return fields.join(" ").toLowerCase().indexOf(q) >= 0;
   }
@@ -10081,7 +10148,7 @@
       thingOpenForm("new", draft);
     } }, icon("plus"), "加吃的"));
     bar.appendChild(h("button", { class: "btn sm", type: "button", onclick: function () {
-      var draft = { name: "", kind: "", look: "", inside: "", owner: "", origin: "", from: [], what: d.item_steps.start[0], at: thingAt(d.now), place: "", holder: "", state: "", by: [], note: "" };
+      var draft = { name: "", kind: "", look: "", inside: "", capacity: "", owner: "", origin: "", from: [], what: d.item_steps.start[0], at: thingAt(d.now), place: "", holder: "", state: "", by: [], note: "" };
       thingOpenForm("onew", draft);
     } }, icon("plus"), "加东西"));
     box.appendChild(bar);
@@ -10535,7 +10602,7 @@
     if (!S.tEdit[itemKey]) {
       foot.appendChild(h("button", { class: "btn sm", type: "button", onclick: function () {
         var draft = objectMode
-          ? { name: it.name, kind: it.kind, look: it.look || "", inside: it.inside || "", owner: it.owner || "", origin: it.origin || "", from: it.from.map(function (y) { return y.id; }) }
+          ? { name: it.name, kind: it.kind, look: it.look || "", inside: it.inside || "", capacity: it.capacity ? String(it.capacity) : "", owner: it.owner || "", origin: it.origin || "", from: it.from.map(function (y) { return y.id; }) }
           : { name: it.name, kind: it.kind, origin: it.origin || "", from: it.from.map(function (y) { return y.id; }) };
         thingOpenForm(itemKey, draft);
       } }, icon("edit"), objectMode ? "改名字和样子" : "改名字和来历"));
@@ -10616,6 +10683,7 @@
       edRow(top, "是什么", edInput(f.kind, "一个词：围巾、窗花、纸条、书……", function (v) { f.kind = v; }), "同一种的排在一起，提醒认准编号");
       edRow(top, "样子", edInput(f.look, "颜色、材料、大小、上面有什么，能和同一种的别的那件分清", function (v) { f.look = v; }, { area: true }));
       edRow(top, "封着的里面", edInput(f.inside, "寄来的信、没拆的包裹才写；空着就不是封着的", function (v) { f.inside = v; }, { area: true }), "她按编号看这一件才看得到、看了就算拆开");
+      edRow(top, "容器容量", edInput(f.capacity, "可空；作为收纳盒/木箱时填最大件数（如 15）", function (v) { f.capacity = v; }, { cls: "ed-num" }), "设了容量后，别的物品可「收进」此容器并按容量触发断舍离");
       edRow(top, "归谁", edChips(edPeople("大家一起用"), f.owner, function (v) { f.owner = v; }));
       edRow(top, "哪来的", edInput(f.origin, "例如：丛雨给主人织的", function (v) { f.origin = v; }));
       box.appendChild(edSec(top));
@@ -10680,7 +10748,7 @@
       var at = fullTime(f.at, thingToday());
       if (at === null) { toast("时间写成 08:30、昨天 08:30 或 10-18 08:30", { err: true }); return null; }
       var body = objectMode
-        ? { action: "add", cat: "item", name: f.name, kind: f.kind, look: f.look, inside: f.inside || "", owner: f.owner, origin: f.origin, from: f.from,
+        ? { action: "add", cat: "item", name: f.name, kind: f.kind, look: f.look, inside: f.inside || "", capacity: f.capacity, owner: f.owner, origin: f.origin, from: f.from,
             stage: { what: f.what, at: at, place: f.place, holder: f.holder, state: f.state, by: (f.by || []).join(","), note: f.note } }
         : { action: "add", name: f.name, kind: f.kind, origin: f.origin, from: f.from,
             stage: { what: f.what, at: at, left: f.left, amount: f.amount, place: f.place, keep: f.keep, spot: f.spot, state: f.state, by: (f.by || []).join(","), note: f.note } };
@@ -10706,7 +10774,7 @@
       var c, all, main, steps;
       if (objectMode) {
         c = { first: first, exceptId: it.id, af: true };
-        all = first ? ["place", "holder", "state"] : ["place", "holder", "state", "owner"];
+        all = first ? ["place", "holder", "state"] : ["into", "place", "holder", "state", "owner"];
         main = first ? all : OBJ_MAIN[f.what] || [];
         steps = first ? edOpts(S.things.item_steps.start)
           : edOpts(S.things.item_steps.mid).concat(S.things.item_steps.end.map(function (x, i) { return { key: x, label: x, end: true, br: i === 0 }; }));
@@ -10745,7 +10813,7 @@
     return worldFormFoot(box, function () { thingCloseForm(key); }, st ? "保存" : "添加", function () {
       if (wl) {
         var fields = objectMode
-          ? { what: f.what, place: f.place, holder: f.holder, state: f.state, owner: f.owner }
+          ? { what: f.what, into: f.into || "", place: f.place, holder: f.holder, state: f.state, owner: f.owner }
           : { what: f.what, left: f.left, amount: f.amount, used: f.used, place: f.place, keep: f.keep, spot: f.spot, state: f.state };
         return thingPost({ action: "wl_stage", ref: st.wl, id: it.id, guard: objectMode
             ? { what: st.what, nth: thingWlNth(it, st, pos) }
@@ -10782,6 +10850,7 @@
       objectMode ? "同一种的排在一起，提醒认准编号" : null);
     if (objectMode) { edRow(p, "样子", edInput(f.look, "能和同一种的别的那件分清", function (v) { f.look = v; }, { area: true })); }
     if (objectMode) { edRow(p, "封着的里面", edInput(f.inside, "寄来的信、没拆的包裹：里面写着什么、装着什么；空着就不是封着的", function (v) { f.inside = v; }, { area: true }), "清单里只显示封着，她按编号看这一件才看得到、看了就算拆开"); }
+    if (objectMode) { edRow(p, "容器容量", edInput(f.capacity, "可空或 0（普通物品）；作为收纳容器时填上限件数（如 15）", function (v) { f.capacity = v; }, { cls: "ed-num" })); }
     if (objectMode) { edRow(p, "归谁", edChips(edPeople("大家一起用"), f.owner, function (v) { f.owner = v; })); }
     edRow(p, "哪来的", edInput(f.origin, "可空", function (v) { f.origin = v; }));
     edRow(p, objectMode ? "材料" : "用料", edPicker(f, "from", function () { return objectMode ? objCands(it.id) : thingCands(it.id); }, { add: objectMode ? "挑材料" : "挑用料", live: true }), objectMode ? "用家里哪几件东西做的；买来的、别人送的不用挑" : "做这道菜用了家里哪几件；买来的、别人送的不用挑");
@@ -10789,7 +10858,7 @@
     return worldFormFoot(box, function () { thingCloseForm(key); }, "保存", function () {
       if (!String(f.name || "").trim()) { toast("名字不能空", { err: true }); return null; }
       var body = { action: "update_item", id: it.id, name: f.name, kind: f.kind, origin: f.origin, from: f.from };
-      if (objectMode) { body.look = f.look; body.owner = f.owner; body.inside = f.inside || ""; }
+      if (objectMode) { body.look = f.look; body.owner = f.owner; body.inside = f.inside || ""; body.capacity = f.capacity; }
       return thingPost(body, "已保存", function () { delete S.tEdit[key]; }, it.id);
     }, function () { return worldDirty(f); });
   }
@@ -10871,10 +10940,21 @@
   }
 
   // 东西某一步要填的一格。c：{ first 第一步（怎么来的）, exceptId 它自己, af 光标先放第一格 }
-  var OBJ_FIELDS = { place: "搁在哪", holder: "在谁手上", state: "什么样", owner: "归谁" };
+  var OBJ_FIELDS = { into: "收进容器", place: "搁在哪", holder: "在谁手上", state: "什么样", owner: "归谁" };
+  function objContainerOpts(exceptId) {
+    var objs = ((S.things && S.things.objects) || []).filter(function (x) { return !x.ended && x.id !== exceptId; });
+    objs.sort(function (a, b) { return (b.capacity || 0) - (a.capacity || 0); });
+    return [{ key: "", label: "不收进容器…" }].concat(objs.map(function (x) {
+      var capTag = x.capacity > 0 ? (" [" + (x.contained || []).length + "/" + x.capacity + "]") : "";
+      return { key: x.id, label: x.id + " " + x.name + capTag };
+    }));
+  }
   function objFieldRow(p, f, k, c) {
     var af = function () { var on = !!c.af; c.af = false; return on; };
-    if (k === "place") {
+    if (k === "into") {
+      edRow(p, "收进容器", edSelect(objContainerOpts(c.exceptId), f.into || "", function (v) { f.into = v; }),
+        "选定要收进哪只物理容器（优先列出标了容量的匣/箱/册）");
+    } else if (k === "place") {
       edRow(p, "搁在哪", edInput(f.place, c.first ? "例如：堂屋·柜里" : "没挪就空着", function (v) { f.place = v; }, { focus: af() }),
         c.first ? null : "写了搁在哪、没选谁拿着，就算放下了");
     } else if (k === "holder") {
@@ -10885,7 +10965,7 @@
       edRow(p, "归谁", edChips(edPeople("没换"), f.owner, function (v) { f.owner = v; }), "送给谁了才选");
     }
   }
-  var OBJ_MAIN = { "挪地方": ["place", "holder"], "交给": ["holder", "place"], "做了一截": ["state"], "做好了": ["state", "place"], "变了样": ["state"], "用了": ["state"], "送人了": ["owner"] };
+  var OBJ_MAIN = { "挪地方": ["place", "holder"], "交给": ["holder", "place"], "做了一截": ["state"], "做好了": ["state", "place"], "变了样": ["state"], "用了": ["state"], "送人了": ["owner"], "收进": ["into", "state"], "取出": ["place", "holder", "state"] };
   var OBJ_MADE = { "开始做": 1, "做好了": 1 };
 
   $("thingsRefresh").addEventListener("click", function () {

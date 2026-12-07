@@ -288,6 +288,9 @@ def container_of(item: dict) -> str:
         if w == "收进":
             target = str(st.get("into") or "").strip()
             return target
+        # 显式写「挪地方」且给了新位置或交到手上，视作已从容器移到明面，防止状态粘死在容器内
+        if w == "挪地方" and (str(st.get("place") or "").strip() or str(st.get("holder") or "").strip()):
+            return ""
     return str(item.get("container") or "").strip()
 
 
@@ -1600,7 +1603,8 @@ class ThingStore:
     # ---------- 记录员记（存下来） ----------
 
     def create(self, name, kind, origin, sources, stage: dict, recorded: str = "", cat: str = CAT_FOOD,
-               look: str = "", owner: str = "", inside: str = "", secret: bool = False, secret_for=None):
+               look: str = "", owner: str = "", inside: str = "", secret: bool = False, secret_for=None,
+               capacity=None):
         """新的一件：凡 kind 命中 food.KINDS 的自动归为 cat='food'。返回 (那件, 不收的原因)。"""
         with self._lock:
             cat = norm_cat(cat, kind)
@@ -1652,6 +1656,13 @@ class ThingStore:
                 item["owner"] = clean_text(owner, 12)
                 if str(inside or "").strip():
                     item["inside"] = clean_text(inside, MAX_INSIDE)
+                if capacity is not None and str(capacity).strip() != "":
+                    try:
+                        cv = int(capacity)
+                        if cv > 0:
+                            item["capacity"] = min(200, cv)
+                    except (TypeError, ValueError):
+                        pass
             else:
                 got = parse_amount(first.get("amount")) or parse_amount(first.get("left"))
                 if got is not None and got[1]:
@@ -1784,7 +1795,7 @@ class ThingStore:
     # ---------- 网页上改（手动） ----------
 
     def update_item(self, thing_id, name=None, kind=None, origin=None, sources=None, look=None, owner=None, now: str = "",
-                    inside=None) -> str:
+                    inside=None, capacity=None) -> str:
         with self._lock:
             item = self.get(thing_id)
             if item is None:
@@ -1813,6 +1824,19 @@ class ThingStore:
                         item["inside"] = text
                     else:
                         item.pop("inside", None)
+                if capacity is not None:
+                    cap_s = str(capacity).strip()
+                    if not cap_s:
+                        item.pop("capacity", None)
+                    else:
+                        try:
+                            cv = int(cap_s)
+                            if cv > 0:
+                                item["capacity"] = min(200, cv)
+                            else:
+                                item.pop("capacity", None)
+                        except (TypeError, ValueError):
+                            return "容器容量要填 0 到 200 的整数"
             if sources is not None:
                 picked = []
                 for token in sources:
@@ -2325,6 +2349,12 @@ class ThingStore:
             into = resolve(step.get("into")) or str(step.get("into") or "").strip()
             if into and into != tid and self.can_touch(items.get(into) or {}, by):
                 stage["into"] = into
+                if stage.get("what") == "收进" and into in items:
+                    cont_stages = items[into].get("stages") or []
+                    cont_place = str((cont_stages[-1] if cont_stages else {}).get("place") or "").strip()
+                    if cont_place:
+                        stage["place"] = cont_place
+                        stage["holder"] = ""
             why = insert_stage(target, stage)
             if why:
                 logger.debug("[super_enhance/things] 跳过物品步骤 %s (%s): %s", tid, ref, why)
@@ -3446,6 +3476,13 @@ class ThingStore:
                 continue
             if here and self.where_of(item, flat) not in ("", here):
                 continue
+            # 收在室内物理容器里的子件不受露天风吹雨淋穿透（避免继承收纳前甲板位置被吹进海里）
+            cont_parent = self.container_item_of(item, items)
+            if cont_parent is not None:
+                c_stages = cont_parent.get("stages") or []
+                c_place = str((c_stages[-1] if c_stages else {}).get("place") or "")
+                if not weathering.outdoor(c_place):
+                    continue
             food = cat_of(item) == CAT_FOOD
             cached_hit = None
             if env_hour_sig is not None:
@@ -4448,7 +4485,7 @@ class ThingStore:
             return None
         return cont
 
-    def item_line(self, item: dict, view: View, label_fn=None) -> str:
+    def item_line(self, item: dict, view: View, label_fn=None, *, expand_container: str = "auto") -> str:
         stages = item.get("stages") or [{}]
         first, last = stages[0], stages[-1]
         tags = [str(item.get("kind") or "东西")]
@@ -4487,6 +4524,7 @@ class ThingStore:
                              "归%s" % self._who(owner, label_fn) if owner else "") if x]
         cap = capacity_of(item)
         contained = self.contained_in(str(item.get("id") or ""), view) if (cap > 0 or view is not None) else []
+        sub_lines: list[str] = []
         if cap > 0 or contained:
             by_k: dict[str, int] = {}
             for sub in contained:
@@ -4494,9 +4532,31 @@ class ThingStore:
                 by_k[sk] = by_k.get(sk, 0) + 1
             brief = "、".join(f"{k}×{n}" for k, n in sorted(by_k.items(), key=lambda kv: -kv[1])[:4])
             cap_txt = f"{len(contained)}/{cap}件" if cap > 0 else f"{len(contained)}件"
-            full_flag = "【已满/塞不下了，须先翻拣清理】" if (cap > 0 and len(contained) >= cap) else ("（快满了）" if (cap > 0 and len(contained) >= max(1, int(cap * 0.8))) else "")
+            is_full = cap > 0 and len(contained) >= cap
+            is_near_full = cap > 0 and len(contained) >= max(1, int(cap * 0.8))
+            full_flag = "【已满/塞不下了，须先翻拣清理】" if is_full else ("（快满了）" if is_near_full else "")
             if contained:
-                parts.append(f"内收 {cap_txt}{full_flag}（{brief}；看每件原话/明细请用 look_things 查 {item.get('id')}）")
+                if expand_container == "none":
+                    parts.append(f"内收 {cap_txt}{full_flag}（{brief}；看每件原话/明细请用 look_things 查 {item.get('id')}）")
+                else:
+                    parts.append(f"内收 {cap_txt}{full_flag}（{brief}）")
+                    show_detail = (expand_container == "detail") or (expand_container == "auto" and is_near_full)
+                    if show_detail:
+                        for sub in contained:
+                            sid = str(sub.get("id") or "")
+                            snm = str(sub.get("name") or "")
+                            sdate = str(sub.get("created") or "")[5:10]
+                            slook = str(sub.get("look") or "").strip()
+                            if len(slook) > 26:
+                                slook = slook[:26] + "…"
+                            meta = "；".join(x for x in (sdate, slook) if x)
+                            sub_lines.append(f"    · {sid} {snm}" + (f"（{meta}）" if meta else ""))
+                    else:
+                        chunks = [
+                            f"{sub.get('id')} {sub.get('name')}" + (f"({str(sub.get('created') or '')[5:10]})" if str(sub.get("created") or "")[5:10] else "")
+                            for sub in contained
+                        ]
+                        sub_lines.append("    · 内含（取出/清理请认准编号）：" + "、".join(chunks))
             else:
                 parts.append(f"空容器（容量 {cap} 件）")
         quantity_left = stock(item)
@@ -4505,7 +4565,10 @@ class ThingStore:
             parts.append("现余 %s%s%s" % (_num_text(quantity_left["left"]), quantity_left["unit"], low_tag))
         if item.get("_weather"):
             parts.append("按天气算，此刻：%s" % item["_weather"])
-        return "%s %s〔%s〕：%s" % (item.get("id"), item.get("name"), "；".join(tags), "｜".join(parts))
+        head = "%s %s〔%s〕：%s" % (item.get("id"), item.get("name"), "；".join(tags), "｜".join(parts))
+        if sub_lines:
+            return head + "\n" + "\n".join(sub_lines)
+        return head
 
     def charcoal_summary(self, now: datetime.datetime, view: View) -> str:
         """海边小镇灶台小炭炉的闷炭/木炭总余量与补给提醒（供 step.py 注入上下文）。"""
@@ -4662,7 +4725,7 @@ class ThingStore:
         return "\n".join(lines)
 
     def item_list(self, now: datetime.datetime, view: View, label_fn=None, gone_hours: int = 24, gone_max: int = 8,
-                  limit: int = ITEM_LIST_MAX) -> str:
+                  limit: int = ITEM_LIST_MAX, *, expand_containers: str = "auto") -> str:
         flat = now.replace(tzinfo=None)
         current, gone = [], []
         container_ids: set[str] = set()
@@ -4704,12 +4767,12 @@ class ThingStore:
             if older:
                 head += "（%s 更早没动过，填编号能看）" % "、".join(name_of(x) for x in older)
             lines.append(head + "：")
-            lines.extend("- " + self.item_line(x, view, label_fn) for x in members if id(x) not in hidden)
+            lines.extend("- " + self.item_line(x, view, label_fn, expand_container=expand_containers) for x in members if id(x) not in hidden)
         singles = sorted((v[0] for v in groups.values() if len(v) == 1), key=lambda x: str(x.get("created") or ""))
         rest = [x for x in singles if id(x) not in hidden]
         if rest and lines:
             lines.append("别的：")
-        lines.extend("- " + self.item_line(x, view, label_fn) for x in rest)
+        lines.extend("- " + self.item_line(x, view, label_fn, expand_container=expand_containers) for x in rest)
         far = [x for x in singles if id(x) in hidden]
         text = "\n".join(lines) if lines else "（家里还没记着别的东西）"
         if far:
@@ -4820,8 +4883,16 @@ class ThingStore:
             it_owner = _norm_search_owner(self.owner_of(it) or st_last.get("owner") or "", label_fn)
             if own_str and it_owner != own_str:
                 continue
-            it_place = str(self._where(st_last, label_fn) or st_last.get("place") or "")
-            if plc_str and plc_str not in it_place:
+            cont_parent = self.container_item_of(it, view)
+            raw_place = str(self._where(st_last, label_fn) or st_last.get("place") or "")
+            if cont_parent is not None:
+                cont_label = "收在 %s %s 内" % (cont_parent.get("id"), cont_parent.get("name"))
+                it_place = cont_label
+                match_place = cont_label + (" " + raw_place if raw_place else "")
+            else:
+                it_place = raw_place
+                match_place = raw_place
+            if plc_str and plc_str not in match_place:
                 continue
             pool.append((it, prof, b, st_last, it_owner, it_place))
 
