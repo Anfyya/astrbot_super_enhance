@@ -514,6 +514,7 @@ class FrameArchive:
             "archived_notes": {},
             "archived_item_notes": {},
             "archived_days": [],
+            "archived_storm_days": [],
             "archived_causal": {
                 "sea_work_trips": {},
                 "bad_weather_storms": {},
@@ -547,6 +548,8 @@ class FrameArchive:
                     }
                 if isinstance(raw.get("archived_days"), list):
                     out["archived_days"] = sorted({str(x)[:10] for x in raw["archived_days"] if x})
+                if isinstance(raw.get("archived_storm_days"), list):
+                    out["archived_storm_days"] = sorted({str(x)[:10] for x in raw["archived_storm_days"] if x})
                 if isinstance(raw.get("archived_causal"), dict):
                     for ck in out["archived_causal"]:
                         val = raw["archived_causal"].get(ck)
@@ -637,11 +640,19 @@ class FrameArchive:
             data = self.load()
             changed = False
             done_days = set(data.get("archived_days") or ())
+            storm_days = set(data.get("archived_storm_days") or ())
             for d_str in sorted(set(str(d)[:10] for d in dates if d)):
                 entries = [e for e in (world.entries(d_str) or []) if isinstance(e, dict)]
-                if d_str not in done_days:
-                    done_days.add(d_str)
+                already_done = d_str in done_days
+                if weather_of is not None and home and d_str not in storm_days:
+                    storm_days.add(d_str)
                     changed = True
+                    if _day_had_bad_weather(d_str, weather_of, home):
+                        data["archived_causal"]["bad_weather_storms"][d_str] = 1
+                if already_done:
+                    continue
+                done_days.add(d_str)
+                changed = True
                 if not entries:
                     continue
                 # 1) 归档一次性项、维护锚点与地点摘要
@@ -709,12 +720,9 @@ class FrameArchive:
                         b_dict = data["archived_causal"]["rough_outing_by_bot"].setdefault(b_id, {})
                         b_dict[d_str] = cnt
                         changed = True
-                if weather_of is not None and home:
-                    if _day_had_bad_weather(d_str, weather_of, home):
-                        data["archived_causal"]["bad_weather_storms"][d_str] = 1
-                        changed = True
             if changed:
                 data["archived_days"] = sorted(done_days)
+                data["archived_storm_days"] = sorted(storm_days)
                 self._save(data)
             return 1 if changed else 0
 
@@ -898,8 +906,13 @@ def _merge_minute_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return out
 
 
-def _day_stove_union_hours(entries: list[dict], date_text: str, after_dt: datetime.datetime | None = None) -> float:
-    """单日柴炉燃烧并集时长（跨全员合并重叠分钟，防双倍计时）。"""
+def _day_stove_union_hours(
+    entries: list[dict],
+    date_text: str,
+    after_dt: datetime.datetime | None = None,
+    before_dt: datetime.datetime | None = None,
+) -> float:
+    """单日柴炉燃烧并集时长（跨全员合并重叠分钟，防双倍计时；支持 before_dt 截断今日未来预排段）。"""
     from .world import is_event as _is_event, parse_time as _parse_time, real_stop as _real_stop
 
     spans: list[tuple[int, int]] = []
@@ -912,6 +925,12 @@ def _day_stove_union_hours(entries: list[dict], date_text: str, after_dt: dateti
         en = _parse_time(e.get("end"))
         if st is None or en is None or en <= st:
             continue
+        if before_dt is not None:
+            if st >= before_dt:
+                continue
+            en = min(en, before_dt)
+            if en <= st:
+                continue
         if after_dt is not None:
             if en <= after_dt:
                 continue
@@ -952,8 +971,9 @@ def _day_sea_trips(
     i_map: dict[str, dict],
     t2i: dict[str, tuple[str, str]],
     after_dt: datetime.datetime | None = None,
+    before_dt: datetime.datetime | None = None,
 ) -> int:
-    """按「趟（相邻段间隔 >3h 算新趟）」统计单日出海/下水打捞趟数。"""
+    """按「趟（相邻段间隔 >3h 算新趟）」统计单日出海/下水打捞趟数（支持 before_dt 截断未来预排段）。"""
     from .world import parse_time as _parse_time
 
     times: list[tuple[datetime.datetime, datetime.datetime]] = []
@@ -963,6 +983,8 @@ def _day_sea_trips(
         st = _parse_time(e.get("start"))
         en = _parse_time(e.get("end")) or st
         if st is None:
+            continue
+        if before_dt is not None and en is not None and en > before_dt:
             continue
         if after_dt is not None and en is not None and en <= after_dt:
             continue
@@ -985,13 +1007,15 @@ def _day_rough_outings(
     t2i: dict[str, tuple[str, str]],
     after_dt: datetime.datetime | None = None,
     after_by_bot: dict[str, datetime.datetime | None] | None = None,
+    before_dt: datetime.datetime | None = None,
 ) -> dict[str, int]:
-    """按人统计实穿冬衣干劈柴/废楼/礁石粗活次数（严格校验 outfit 穿着冬衣，支持按角色独立锚点）。"""
+    """按人统计实穿冬衣干劈柴/废楼/礁石粗活次数（严格校验 outfit 穿着冬衣，支持按角色独立锚点与 before_dt 截断）。"""
     from .world import is_event as _is_event, parse_time as _parse_time, real_stop as _real_stop
 
     counts: dict[str, int] = collections.Counter()
     seen_trip: dict[str, datetime.datetime] = {}
     ordered = sorted(entries, key=lambda x: str(x.get("start") or ""))
+    has_per_bot = isinstance(after_by_bot, dict) and bool(after_by_bot)
     for e in ordered:
         who = str(e.get("who") or "")
         if who == "master" or _is_event(e) or _real_stop(e):
@@ -1000,7 +1024,10 @@ def _day_rough_outings(
         en = _parse_time(e.get("end")) or st
         if st is None:
             continue
-        bot_anchor = after_by_bot.get(who, after_dt) if isinstance(after_by_bot, dict) else after_dt
+        if before_dt is not None and en is not None and en > before_dt:
+            continue
+        # 只要已有按角色独立锚点，未命中角色的锚点为 None，绝不回退到另一人的全局补衣时间
+        bot_anchor = after_by_bot.get(who) if has_per_bot else after_dt
         if bot_anchor is not None and en is not None and en <= bot_anchor:
             continue
         outfit = str(e.get("outfit") or "")
@@ -1109,6 +1136,8 @@ def scan_world_history(
     archive: FrameArchive | None = None,
     lookback_days: int = HISTORY_LOOKBACK_DAYS,
     now_dt: datetime.datetime | None = None,
+    weather_of=None,
+    home: str = "",
 ) -> dict:
     """一次扫描近 30 天世界线，产出双层冷却、位置/手艺进度摘要、维护锚点与当日已发生记录。"""
     from .world import is_event as _is_event, parse_time as _parse_time, real_stop as _real_stop
@@ -1124,19 +1153,24 @@ def scan_world_history(
         today = datetime.date.today()
 
     # 若磁盘上留有超过 lookback_days 的更早历史日文件且尚未归档，自动沉淀进 frame_archive.json，
-    # 确保无论 world_keep_days 设为多少，超过 30 天的一次性剧情、手艺笔记与因果基线永不复活或失忆
+    # 确保无论 world_keep_days 设为多少，超过 30 天的一次性剧情、手艺笔记与因果基线永不复活或失忆；
+    # 若本次传入了 weather_of/home 且先前归档漏了风暴记录，也会自动补齐 bad_weather_storms
     if world is not None and archive is not None and getattr(world, "root", None) is not None:
         try:
             cut_str = (today - datetime.timedelta(days=lookback_days)).isoformat()
             w_dir = Path(world.root) / "world"
             if w_dir.exists():
                 already = set(arc_data.get("archived_days") or ())
+                storm_done = set(arc_data.get("archived_storm_days") or ())
+                want_storm = weather_of is not None and bool(home)
                 older_to_arc = [
                     p.stem for p in sorted(w_dir.glob("*.json"))
-                    if len(p.stem) == 10 and p.stem < cut_str and p.stem not in already
+                    if len(p.stem) == 10 and p.stem < cut_str and (
+                        p.stem not in already or (want_storm and p.stem not in storm_done)
+                    )
                 ]
                 if older_to_arc:
-                    archive.archive_days(world, older_to_arc, frames, labels=lbl)
+                    archive.archive_days(world, older_to_arc, frames, labels=lbl, weather_of=weather_of, home=home)
                     arc_data = archive.load()
         except Exception:
             pass
@@ -1268,6 +1302,7 @@ def scan_world_history(
 
 
 _CHAT_PROG_CACHE: collections.OrderedDict = collections.OrderedDict()
+_CHAT_PROG_LOCK = threading.Lock()
 
 
 def chat_progress_summary(
@@ -1279,7 +1314,7 @@ def chat_progress_summary(
     max_lines: int = 10,
     now_dt: datetime.datetime | None = None,
 ) -> str:
-    """给聊天 view.py 慢变块常驻注入的精简进度摘要（地点与手艺均衡配额，附轻量缓存避免每轮重扫 31 天）。"""
+    """给聊天 view.py 慢变块常驻注入的精简进度摘要（地点与手艺均衡配额，附线程安全缓存避免每轮重扫 31 天）。"""
     world_rev = world.revision() if (world is not None and hasattr(world, "revision")) else 0
     arc_ver = 0
     if archive is not None and getattr(archive, "path", None) is not None:
@@ -1287,7 +1322,7 @@ def chat_progress_summary(
             arc_ver = archive.path.stat().st_mtime_ns if archive.path.exists() else 0
         except Exception:
             arc_ver = 0
-    # 只要世界线版本与今日已结束段边界不变，进度摘要完全一致
+    # 只要世界线版本、今日已结束段边界与框架追踪配置不变，进度摘要完全一致
     now_flat = now_dt.replace(tzinfo=None) if now_dt is not None else None
     today_done_cnt = 0
     if world is not None and now_flat is not None:
@@ -1298,10 +1333,27 @@ def chat_progress_summary(
             _en = _parse_time(_e.get("end")) or _parse_time(_e.get("start"))
             if _en is not None and _en <= now_flat:
                 today_done_cnt += 1
-    cache_key = (id(world), world_rev, arc_ver, str(date_text)[:10], today_done_cnt, int(max_lines), len(frames or ()))
-    if world is not None and cache_key in _CHAT_PROG_CACHE:
-        _CHAT_PROG_CACHE.move_to_end(cache_key)
-        return _CHAT_PROG_CACHE[cache_key]
+    frames_sig = tuple(
+        (
+            str(fr.get("id") or ""),
+            str(fr.get("name") or ""),
+            str(fr.get("category") or ""),
+            bool(fr.get("track_progress")),
+            tuple(
+                str(it.get("id") or "")
+                for it in (fr.get("items") or ())
+                if isinstance(it, dict) and "track_skill" in (it.get("tags") or ())
+            ),
+        )
+        for fr in (frames or ())
+        if isinstance(fr, dict)
+    )
+    cache_key = (id(world), world_rev, arc_ver, str(date_text)[:10], today_done_cnt, int(max_lines), frames_sig)
+    if world is not None:
+        with _CHAT_PROG_LOCK:
+            if cache_key in _CHAT_PROG_CACHE:
+                _CHAT_PROG_CACHE.move_to_end(cache_key)
+                return _CHAT_PROG_CACHE[cache_key]
 
     hist = scan_world_history(world, frames, date_text, labels=labels, archive=archive, now_dt=now_dt)
     f_notes = hist["frame_notes"]
@@ -1369,9 +1421,10 @@ def chat_progress_summary(
         if lines else ""
     )
     if world is not None:
-        _CHAT_PROG_CACHE[cache_key] = result
-        while len(_CHAT_PROG_CACHE) > 24:
-            _CHAT_PROG_CACHE.popitem(last=False)
+        with _CHAT_PROG_LOCK:
+            _CHAT_PROG_CACHE[cache_key] = result
+            while len(_CHAT_PROG_CACHE) > 24:
+                _CHAT_PROG_CACHE.popitem(last=False)
     return result
 
 
@@ -1796,7 +1849,11 @@ def build_live_context(
     f_list = frames if frames is not None else default_frames()
     _, i_map, _ = index_frames(f_list)
     t2i = text_to_item_map(f_list)
-    hist = scan_world_history(world, f_list, flat_start.date().isoformat(), labels=labels, archive=archive, now_dt=flat_start)
+    hist = scan_world_history(
+        world, f_list, flat_start.date().isoformat(),
+        labels=labels, archive=archive, now_dt=flat_start,
+        weather_of=weather_of, home=ctx["home"],
+    )
     maint_at = hist["maint_last_at"]
     arc_causal = hist["archive_data"].get("archived_causal") or {}
 
@@ -1827,13 +1884,14 @@ def build_live_context(
             if not entries:
                 continue
             scanned_disk_days.add(d_str)
-            net_trips += _day_sea_trips(entries, i_map, t2i, after_dt=net_anchor)
-            gear_trips += _day_sea_trips(entries, i_map, t2i, after_dt=gear_anchor)
-            if _day_sea_trips(entries, i_map, t2i, after_dt=None) > 0:
+            day_before = flat_start if back == 0 else None
+            net_trips += _day_sea_trips(entries, i_map, t2i, after_dt=net_anchor, before_dt=day_before)
+            gear_trips += _day_sea_trips(entries, i_map, t2i, after_dt=gear_anchor, before_dt=day_before)
+            if _day_sea_trips(entries, i_map, t2i, after_dt=None, before_dt=day_before) > 0:
                 latest_salvage_date = d_obj
-            stove_hours += _day_stove_union_hours(entries, d_str, after_dt=stove_anchor)
+            stove_hours += _day_stove_union_hours(entries, d_str, after_dt=stove_anchor, before_dt=day_before)
             r_map = _day_rough_outings(
-                entries, i_map, t2i, after_dt=coat_anchor_global, after_by_bot=coat_anchor_by_bot
+                entries, i_map, t2i, after_dt=coat_anchor_global, after_by_bot=coat_anchor_by_bot, before_dt=day_before
             )
             for b_id, c_val in r_map.items():
                 rough_by_bot[b_id] += c_val
@@ -1851,7 +1909,7 @@ def build_live_context(
             stove_hours += float(hrs or 0.0)
     for b_id, d_map in (arc_causal.get("rough_outing_by_bot") or {}).items():
         if isinstance(d_map, dict):
-            b_anc = coat_anchor_by_bot.get(b_id, coat_anchor_global)
+            b_anc = coat_anchor_by_bot.get(b_id) if coat_anchor_by_bot else coat_anchor_global
             for d_s, cnt in d_map.items():
                 if d_s not in scanned_disk_days and (b_anc is None or d_s > b_anc.date().isoformat()):
                     rough_by_bot[b_id] += int(cnt or 0)

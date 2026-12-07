@@ -126,7 +126,7 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
    - 聊天里说了把清单上的某件端给主人、送到主人跟前、递到他手上了（清单里那件还不在主人跟前的），给那件记一步「挪地方」，place 写 {{"area": "主人", "at": "跟前", "detail": ""}}（at 一律写「跟前」，原话说递到手上、搁在手边也写跟前），by 写端过去的人。程序不会把摆在跟前的东西自动当成吃完，只有主人说开吃记了「开吃」后才开始计时；只端了一部分上去、剩下的还在原处的，不记这一步；摆在桌上大家一起吃的、留给主人还没端过去的，也不记。
 19. 家里的东西（吃的以外的：衣裳围巾、书册本子、纸条信、画和窗花、布偶摆件、工具器物、首饰小物……）：每件一个编号（p 开头），写进 items，记它从哪来、经过谁手、搁在哪、变成什么样。只记聊天里说已经发生了的，规矩和第 18 条一样。
    - 新的一件（上面「家里的东西」里没有的）：写 new（这一批里的临时代号 x1、x2……；编号由程序发）、name（叫得出区别的名字，例如「深青围巾」「兔子窗花」「压在茶壶底下的纸条」，别只写「围巾」「纸条」）、kind（它是什么，一个词：围巾、窗花、纸条、布偶、书……；炉柴只准写 燃柴 / 薪柴 / 引火料，闷炭写 燃料，待卖废铜旧铁写 废铜 / 废铁 / 废金属 且可附 purpose="scrap"）、look（样子：颜色、材料、大小、上面有什么，能和同一种的别的那件分清；纸条、信、便笺这种写了字的，聊天里说了写的是什么，就把原话用「」写进 look）、owner（最终归谁所有/谁穿谁用：napcat / napcat2 / master，大家一起用的填「共用」或留空；替主人或别人买的、做给谁穿用的，填实际拥有者或受赠人，别把跑腿买回来的人误填为 owner）、origin（哪来的）、from（用清单里哪几件做的，比如自家柴炉烧硬木后拿火钳夹红炭闷出闷炭，from 写所烧硬柴编号），再加上它的第一步。若是新入库炉柴，amount/used/left 请按重量填「公斤」（如 `15公斤`、`1.5公斤`，勿写「捆」），并附上 `weather: {{"fuel_source": "land_deadwood|pruning|workshop|reclaimed|supplier|drift_unknown", "fuel_size": "kindling|split|log", "fuel_state": "ready|wet|drying"}}`（仅 `fuel_size="log"` 整段原木需加 `"split": false`，劈好可进炉改 `"fuel_size": "split", "split": true`；`kindling` 细枯枝引火料省略 `split`）；若是封口未拆的旧物/上锁铁盒/封口药瓶，请附上 `weather: {{"sealed": true}}`（聊天里当面拆开时再记一步 `weather: {{"sealed": false}}`）。第一步只能是「买回来」「收到」「换回来」「捡到」「开始做」（起了个头、还没做完）「做好了」「原来就有」（家里本来就有、清单里还没记的）。
-   - 已有的那件又发生了一步：写 id（清单里的编号）和这一步，what 从这几样挑：挪地方 / 交给（交到谁手上）/ 用了 / 清点 / 做了一截（没做完的接着做）/ 做好了（没做完的那件做完了）/ 变了样（修好了、弄脏了、洗干净了）/ 卖了 / 换出去了 / 送人了 / 丢了 / 坏了扔了 / 用完了 / 记错了。
+   - 已有的那件又发生了一步：写 id（清单里的编号）和这一步，what 从这几样挑：挪地方 / 交给（交到谁手上）/ 用了 / 清点 / 做了一截（没做完的接着做）/ 做好了（没做完的那件做完了）/ 变了样（修好了、弄脏了、洗干净了）/ 收进（收进纸匣/画册/杂物箱/针线盒，须同时填 `into` 为目标容器编号）/ 取出（从容器里拿出来摆上或使用）/ 卖了 / 换出去了 / 送人了 / 丢了 / 坏了扔了 / 用完了 / 记错了。
    - 每一步写：at、what、place（搁在哪，和第 18 条一样拆开写，例如 {{"area": "卧房", "at": "针线笸箩", "detail": ""}}、{{"area": "堂屋", "at": "书架", "detail": "第二格"}}）、holder（在谁手上、身上：napcat / napcat2 / master，别人写名字；放下搁着就留空）、state（这一步之后它什么样，例如「织到一半」「织好了」「补上了耳朵」）、amount / used / left / into（消耗品或做东西用到的材料可顺带写数量）、by（谁弄的）、owner（归属换了才写，例如送给主人了写 master）、quote。跟上一步一样的不用写。
    - 同一种东西有好几件的（清单里标着「长得像，认准编号」），看清是谁做的、什么样、在哪再记；对不上是哪一件就不记，别记到别的那件上，也别为它另建一件。
    - 清单里写着「按天气算，此刻：……」（淋湿了、生锈了、被风吹进海里了）的是程序照天气算的现在的样子：聊天里她说把它晾干了、擦干了、除了锈、洗了、收进来了、下水捞回来了，给那件记一步，state 写成处理后的样子（「晾干了」「锈擦掉了」），place 写现在搁在哪。
@@ -2773,7 +2773,19 @@ class Recorder:
                 logger.debug("[super_enhance/things] 跳过时间不对的物品变化：%s (%s)", tid, stage.get("at"))
                 continue
             into = resolve(raw.get("into")) if raw.get("into") else ""
+            step_what_norm = norm_step(stage.get("what"), cat)
             if into and into != tid:
+                if cat == CAT_ITEM and step_what_norm == "收进":
+                    if store.would_cycle_container(tid, into, view):
+                        logger.debug("[super_enhance/things] 跳过循环套娃收进 %s -> %s", tid, into)
+                        continue
+                    c_obj = view.find(into) or store.get(into)
+                    if c_obj is not None and not stage.get("place"):
+                        c_sts = c_obj.get("stages") or []
+                        c_plc = str((c_sts[-1] if c_sts else {}).get("place") or "").strip()
+                        if c_plc:
+                            stage["place"] = c_plc
+                            stage["holder"] = ""
                 stage["into"] = into
             existing = view.find(tid) or store.get(tid)
             if existing is None:
@@ -2787,11 +2799,11 @@ class Recorder:
                     logger.debug("[super_enhance/things] 跳过物品变化 %s：%s", tid, why)
                 continue
             view[tid] = trial
-            if stage.get("into"):
+            # 收进物理容器不是制作原料，绝不把被收纳物写入容器的 from 材料表
+            if stage.get("into") and step_what_norm != "收进":
                 store.link_source(into, tid)
-            step_what_norm = norm_step(stage.get("what"), cat)
             logger.info("[super_enhance/things] %s 记一步：%s %s%s", tid, stage["at"][5:], step_what_norm,
-                        "（做进了 %s）" % into if stage.get("into") else "")
+                        ("（收进了 %s）" if step_what_norm == "收进" else "（做进了 %s）") % into if stage.get("into") else "")
             # 主人明确把食物吃完了时，若世界线里主人正挂着未填 end 的进食 activity，顺手补上 end 防挂数小时「正在吃晚饭」
             if cat == CAT_FOOD and str(stage.get("by") or "").strip().lower() == "master" and step_what_norm in ("吃完了", "吃光了"):
                 self._close_master_eating(stage.get("at") or "", flat)

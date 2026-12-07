@@ -1735,6 +1735,19 @@ class ThingStore:
             cleaned = clean_stage(stage, cat_of(item))
             if not cleaned["what"]:
                 cleaned["what"] = _infer_what(stage, cat_of(item))
+            if cat_of(item) == CAT_ITEM and cleaned.get("what") == "收进":
+                into_cid = str(cleaned.get("into") or "").strip()
+                if not into_cid or into_cid == item["id"]:
+                    return "「收进」必须指定有效的目标容器编号"
+                if self.would_cycle_container(item["id"], into_cid):
+                    return "不能循环套娃收进彼此（%s ↔ %s）" % (item["id"], into_cid)
+                cont_obj = self.get(into_cid)
+                if cont_obj is not None and not cleaned.get("place"):
+                    c_sts = cont_obj.get("stages") or []
+                    c_plc = str((c_sts[-1] if c_sts else {}).get("place") or "").strip()
+                    if c_plc:
+                        cleaned["place"] = c_plc
+                        cleaned["holder"] = ""
             why = insert_stage(item, cleaned)
             if not why:
                 if cat_of(item) == CAT_FOOD and str(cleaned.get("at") or "") >= "2026-11-16 09:00":
@@ -1910,6 +1923,16 @@ class ThingStore:
                 new.pop("into", None)
             elif not self.get(new["into"]) or new["into"] == item["id"]:
                 return "做进了哪件：没有 %s 这一件" % new["into"]
+            elif cat_of(item) == CAT_ITEM and new.get("what") == "收进":
+                if self.would_cycle_container(item["id"], new["into"]):
+                    return "不能循环套娃收进彼此（%s ↔ %s）" % (item["id"], new["into"])
+                if not new.get("place"):
+                    c_obj = self.get(new["into"])
+                    c_sts = (c_obj.get("stages") or []) if c_obj else []
+                    c_plc = str((c_sts[-1] if c_sts else {}).get("place") or "").strip()
+                    if c_plc:
+                        new["place"] = c_plc
+                        new["holder"] = ""
             if new["what"] in steps_of(cat_of(item))[2]:
                 new["left"] = ""
             if now:
@@ -1921,7 +1944,8 @@ class ThingStore:
                 return why
             item["stages"] = trial
             item["created"] = trial[0]["at"]
-            if new.get("into") and item["id"] not in (self.get(new["into"]).get("from") or []):
+            # 收进容器绝不写入容器的 from 材料表
+            if new.get("into") and new.get("what") != "收进" and item["id"] not in (self.get(new["into"]).get("from") or []):
                 self.get(new["into"]).setdefault("from", []).append(item["id"])
             self._save()
             return ""
@@ -2348,6 +2372,9 @@ class ThingStore:
                 continue
             into = resolve(step.get("into")) or str(step.get("into") or "").strip()
             if into and into != tid and self.can_touch(items.get(into) or {}, by):
+                if stage.get("what") == "收进" and self.would_cycle_container(tid, into, items):
+                    logger.debug("[super_enhance/things] 拒绝循环套娃收进 %s -> %s (%s)", tid, into, ref)
+                    continue
                 stage["into"] = into
                 if stage.get("what") == "收进" and into in items:
                     cont_stages = items[into].get("stages") or []
@@ -3476,13 +3503,32 @@ class ThingStore:
                 continue
             if here and self.where_of(item, flat) not in ("", here):
                 continue
-            # 收在室内/遮蔽物理容器里的子件不受露天风吹雨淋穿透（避免继承收纳前甲板位置被吹进海里）
+            # 收在室内/遮蔽物理容器里的子件：若历史「收进」步漏写 place 导致继承甲板位置，
+            # 仅对「收进」步（及其后仍缺室内位置的步）校正为容器位置后再正常模拟，既防风吹穿透又保留入箱前湿态自然阴干
+            sim_item = item
             cont_parent = self.container_item_of(item, items)
             if cont_parent is not None:
                 c_stages = cont_parent.get("stages") or []
-                c_place = str((c_stages[-1] if c_stages else {}).get("place") or "")
-                if weathering.exposure_of(c_place) not in ("open", "sea"):
-                    continue
+                c_place = str((c_stages[-1] if c_stages else {}).get("place") or "").strip()
+                if c_place and weathering.exposure_of(c_place) not in ("open", "sea"):
+                    raw_stages = item.get("stages") or []
+                    patched = None
+                    in_box_now = False
+                    for _si, _st in enumerate(raw_stages):
+                        if not isinstance(_st, dict):
+                            continue
+                        _sw = str(_st.get("what") or "")
+                        if _sw == "收进":
+                            in_box_now = True
+                        elif _sw in ("取出", "交给") or (_sw == "挪地方" and (_st.get("place") or _st.get("holder"))):
+                            in_box_now = False
+                        if in_box_now and weathering.exposure_of(str(_st.get("place") or "")) in ("open", "sea"):
+                            if patched is None:
+                                patched = [dict(x) if isinstance(x, dict) else x for x in raw_stages]
+                            patched[_si]["place"] = c_place
+                            patched[_si]["holder"] = ""
+                    if patched is not None:
+                        sim_item = dict(item, stages=patched)
             food = cat_of(item) == CAT_FOOD
             cached_hit = None
             if env_hour_sig is not None:
@@ -3496,7 +3542,7 @@ class ThingStore:
             else:
                 ckpt_key = (env_hour_sig, tid, food) if env_hour_sig is not None else None
                 state = weathering.simulate(
-                    item, flat, day_text, home_at, food=food, fire_lit_fn=fire_lit_fn,
+                    sim_item, flat, day_text, home_at, food=food, fire_lit_fn=fire_lit_fn,
                     _ckpt_store=ckpt_store if ckpt_key is not None else None,
                     _ckpt_key=ckpt_key,
                 )
@@ -3781,7 +3827,7 @@ class ThingStore:
                 return None, "世界线那一段里找不到这一步了，刷新一下再改"
             target = dict(old[index])
             keys = ("what", "left", "amount", "used", "place", "keep", "spot", "state", "weather", "note", "fresh_note", "taste_note") if cat == CAT_FOOD \
-                else ("what", "place", "holder", "state", "owner", "weather", "amount", "used", "left", "purpose", "note")
+                else ("what", "into", "place", "holder", "state", "owner", "weather", "amount", "used", "left", "purpose", "note")
             for key in keys:
                 if fields.get(key) is not None:
                     target[key] = fields[key]
@@ -3808,6 +3854,14 @@ class ThingStore:
                 for key, limit in (("state", MAX_ITEM_STATE), ("holder", 12), ("owner", 12), ("note", MAX_NOTE)):
                     if key in target:
                         target[key] = clean_text(target.get(key), limit)
+                if "into" in target:
+                    into_v = clean_text(target.get("into"), 24)
+                    if into_v and into_v != tid:
+                        if target["what"] == "收进" and self.would_cycle_container(tid, into_v, shelf):
+                            return None, "不能循环套娃收进彼此（%s ↔ %s）" % (tid, into_v)
+                        target["into"] = into_v
+                    else:
+                        target.pop("into", None)
                 old[index] = {k: v for k, v in target.items() if v not in ("", None)}
             return old, ""
 
@@ -4475,14 +4529,52 @@ class ThingStore:
         out.sort(key=lambda x: str(x.get("created") or ""))
         return out
 
+    def would_cycle_container(self, item_id: str, target_cid: str, view=None) -> bool:
+        """检查把 item_id 收进 target_cid 是否会形成自环或 2-环/多环循环嵌套。"""
+        tid = str(item_id or "").strip()
+        cur = str(target_cid or "").strip()
+        if not tid or not cur:
+            return False
+        if cur == tid:
+            return True
+        seen = {tid}
+        for _ in range(16):
+            if cur in seen:
+                return True
+            seen.add(cur)
+            obj = (view.get(cur) if isinstance(view, dict) else None) or self.get(cur)
+            if not isinstance(obj, dict) or is_ended(obj) is not None:
+                return False
+            nxt = container_of(obj)
+            if not nxt:
+                return False
+            cur = nxt
+        return True
+
     @classmethod
     def container_item_of(cls, item: dict, view: View) -> dict | None:
+        tid = str((item or {}).get("id") or "").strip()
         cid = container_of(item)
-        if not cid or view is None:
+        if not cid or cid == tid or view is None:
             return None
         cont = view.get(cid)
         if cont is None or is_ended(cont) is not None:
             return None
+        # 环引用保护：若检测到 A↔B 历史循环，按编号字典序打破（较小编号留在明面，绝不双双消失）
+        cur = container_of(cont)
+        seen = {tid, cid}
+        for _ in range(12):
+            if not cur:
+                break
+            if cur == tid:
+                if tid < cid:
+                    return None
+                break
+            if cur in seen:
+                break
+            seen.add(cur)
+            p_obj = view.get(cur)
+            cur = container_of(p_obj) if isinstance(p_obj, dict) and is_ended(p_obj) is None else ""
         return cont
 
     def item_line(self, item: dict, view: View, label_fn=None, *, expand_container: str = "auto") -> str:
@@ -4546,10 +4638,13 @@ class ThingStore:
                             sid = str(sub.get("id") or "")
                             snm = str(sub.get("name") or "")
                             sdate = str(sub.get("created") or "")[5:10]
-                            slook = str(sub.get("look") or "").strip()
-                            if len(slook) > 26:
-                                slook = slook[:26] + "…"
-                            meta = "；".join(x for x in (sdate, slook) if x)
+                            if self.is_secret(sub):
+                                meta = "；".join(x for x in (sdate, "私人物品，内容不可见") if x)
+                            else:
+                                slook = str(sub.get("look") or "").strip()
+                                if len(slook) > 26:
+                                    slook = slook[:26] + "…"
+                                meta = "；".join(x for x in (sdate, slook) if x)
                             sub_lines.append(f"    · {sid} {snm}" + (f"（{meta}）" if meta else ""))
                     else:
                         chunks = [
@@ -4713,9 +4808,12 @@ class ThingStore:
                 lines.append("容器内收纳（%s）：" % cap_txt)
                 if contained:
                     for sub in contained:
-                        slook = str(sub.get("look") or "").strip()
                         sdate = str(sub.get("created") or "")[5:10]
-                        sdesc = ("：" + slook) if slook else ""
+                        if self.is_secret(sub):
+                            sdesc = "：私人物品，内容不可见"
+                        else:
+                            slook = str(sub.get("look") or "").strip()
+                            sdesc = ("：" + slook) if slook else ""
                         lines.append("  - %s %s〔%s%s〕%s" % (
                             sub.get("id"), sub.get("name"), sub.get("kind") or "东西",
                             (" · " + sdate) if sdate else "", sdesc,

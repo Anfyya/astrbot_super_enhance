@@ -2114,7 +2114,7 @@ def clean_origin(value) -> dict | None:
     """溯源：{"kind": 种类, "text": 原文, 可选 "frame": 框架id, "item": 子项id}；没有返回 None。"""
     if not isinstance(value, dict):
         return None
-    out = {"kind": str(value.get("kind") or "")[:20], "text": clean_text(value.get("text"), 80)}
+    out = {"kind": str(value.get("kind") or "")[:20], "text": clean_text(value.get("text"), 120)}
     frame_id = str(value.get("frame") or "").strip()[:40]
     item_id = str(value.get("item") or "").strip()[:60]
     if frame_id:

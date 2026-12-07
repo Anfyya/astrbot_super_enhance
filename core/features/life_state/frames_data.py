@@ -113,6 +113,7 @@ CABIN_BOUND_WORDS = (
     "砖炕", "地铺", "吊床", "铁桶柴炉", "柴炉", "舷窗", "船篷", "船舱", "矮桌", "船屋", "桅杆",
     "被窝", "灶台", "灶边", "锅边", "储物舱", "杂物箱", "旧纸匣", "针线盒", "油灯", "煤油灯",
     "屋里", "炕边", "米袋", "窗花", "抽屉", "舱壁", "床底",
+    "舱顶", "舱缝", "舱门", "舱底", "仓棚", "甲板", "船上",
 )
 
 
@@ -196,7 +197,7 @@ def _fr(
         if (
             not explicit
             and home == "海边小镇"
-            and category in ("cabin", "interaction", "maintenance", "idle")
+            and category in ("cabin", "interaction", "maintenance", "idle", "weather")
             and not it.get("outdoor")
         ):
             it["cabin_bound"] = True
@@ -843,8 +844,16 @@ DEFAULT_FRAMES_RAW: tuple[dict, ...] = (
                 "就着油灯拧开旧收音机调频道，居然撞上一段大陆深夜电台节目或老歌，听得入了神",
                 0.75, 0.8, time_slot="night", hard_cool=12, full_cool=24,
                 playful=1),
+            _it("night_pier_walk",
+                "夜里沿着码头防波堤慢悠悠晃一圈，借着月光和远处港灯看看夜潮涨到哪级石阶",
+                0.75, 0.75, time_slot="night", hard_cool=10, full_cool=20,
+                wx="dry", outdoor=True, cabin_bound=False, playful=1),
+            _it("night_seawall_breeze",
+                "坐在海堤石阶上吹一阵清冷夜风，听远处沉海旧城方向隐约传来的浪回声",
+                0.75, 0.75, time_slot="night", hard_cool=10, full_cool=20,
+                wx="dry", outdoor=True, cabin_bound=False, playful=1),
         ),
-        hard_cool=2, full_cool=10, track_progress=True,
+        hard_cool=1, full_cool=10, shared=False, track_progress=True,
     ),
 
     _fr(
@@ -954,7 +963,7 @@ DEFAULT_FRAMES_RAW: tuple[dict, ...] = (
                 0.8, 0.75, time_slot="night", hard_cool=10, full_cool=20,
                 playful=0),
         ),
-        hard_cool=2, full_cool=10, track_progress=True,
+        hard_cool=1, full_cool=10, track_progress=True,
     ),
 
     _fr(
@@ -1196,6 +1205,12 @@ DEFAULT_FRAMES_RAW: tuple[dict, ...] = (
             _it("idle_night_snow_shadow",
                 "夜里落着细雪，靠在圆舷窗边看码头微光映出飘飘扬扬的雪影，安静得连浪声都闷了半拍",
                 0.85, 0.8, time_slot="night", hard_cool=0, full_cool=3, wx="snow"),
+            _it("idle_night_breakwater",
+                "蹲在防波堤石阶上抱着膝盖吹海风，数着远处港湾一明一灭的浮标灯影发呆",
+                0.7, 0.7, time_slot="night", hard_cool=0, full_cool=3, outdoor=True, cabin_bound=False),
+            _it("idle_night_pier_lantern",
+                "靠在码头旧木桩旁安静听夜浪拍岸，望着漆黑水面发了一会儿呆",
+                0.7, 0.7, time_slot="night", hard_cool=0, full_cool=3, outdoor=True, cabin_bound=False),
         ),
         hard_cool=0, full_cool=1, shared=False, no_quota=True,
     ),

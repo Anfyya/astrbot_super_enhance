@@ -84,6 +84,7 @@ if __package__ in (None, ""):
     from core.common import jsonio  # type: ignore
     from core.features.life_state.things import (  # type: ignore
         CAT_ITEM,
+        SEQ_KEY,
         ThingStore,
         capacity_of,
         cat_of,
@@ -97,6 +98,7 @@ else:
     from ...common import jsonio
     from .things import (
         CAT_ITEM,
+        SEQ_KEY,
         ThingStore,
         capacity_of,
         cat_of,
@@ -169,7 +171,8 @@ def organize_cabin(
     album = alive_by_id.get("p142") or _find_by_name("旧画册")
     sewing = alive_by_id.get("p167") or _find_by_name("针线盒")
 
-    # 预分配新 ID（dry-run 不落盘）
+    # 预分配新 ID（dry-run 不落盘；严格对齐 ThingStore 真发号键 seq_item）
+    seq_key = SEQ_KEY[CAT_ITEM]
     max_p = 0
     raw_book = jsonio.load(store.path, {}) if store.path.exists() else {}
     stored_items = list((raw_book or {}).get("items") or [])
@@ -177,7 +180,7 @@ def organize_cabin(
         tid = str((it or {}).get("id") or "")
         if tid.startswith("p") and tid[1:].isdigit():
             max_p = max(max_p, int(tid[1:]))
-    next_id_num = max(max_p, int((raw_book or {}).get("next_item") or 0)) + 1
+    next_id_num = max(max_p, int((raw_book or {}).get(seq_key) or 0)) + 1
 
     def _alloc_id() -> str:
         nonlocal next_id_num
@@ -252,12 +255,13 @@ def organize_cabin(
     if sewing is not None and capacity_of(sewing) == 0:
         cap_updates.append((str(sewing["id"]), 12))
 
-    # 规划「收进」动作（按类别，绝不删除任何物品）
+    # 规划「收进」动作（按类别，绝不删除任何物品，且绝不把私密物品装进公用容器）
     moves: list[tuple[str, str, str]] = []  # (item_id, container_id, reason)
+    non_secret_alive = [it for it in alive if not store.is_secret(it)]
 
     # 1) 纸条：保留最新 1 张压在矮桌明面，其余全部收进旧纸匣
     notes = sorted(
-        [it for it in alive if str(it.get("kind") or "") == "纸条" and not container_of(it)],
+        [it for it in non_secret_alive if str(it.get("kind") or "") == "纸条" and not container_of(it)],
         key=lambda x: str(x.get("created") or ""),
     )
     if len(notes) > 1:
@@ -268,7 +272,7 @@ def organize_cabin(
     if album is not None:
         drawings = sorted(
             [
-                it for it in alive
+                it for it in non_secret_alive
                 if str(it.get("kind") or "") == "画"
                 and str(it["id"]) not in KEEP_ON_SURFACE_IDS
                 and not container_of(it)
@@ -281,7 +285,7 @@ def organize_cabin(
     # 3) 绣花布片：全部收进针线盒
     if sewing is not None:
         cloths = sorted(
-            [it for it in alive if str(it.get("kind") or "") == "布片" and not container_of(it)],
+            [it for it in non_secret_alive if str(it.get("kind") or "") == "布片" and not container_of(it)],
             key=lambda x: str(x.get("created") or ""),
         )
         for it in cloths:
@@ -290,7 +294,7 @@ def organize_cabin(
     # 4) 多余挂饰与零碎杂物：保留最新 1 件挂饰挂在明面，其余零碎收进储物舱杂物木箱
     pendants = sorted(
         [
-            it for it in alive
+            it for it in non_secret_alive
             if str(it.get("kind") or "") in ("挂饰", "挂件")
             and str(it["id"]) not in KEEP_ON_SURFACE_IDS
             and not container_of(it)
@@ -298,7 +302,7 @@ def organize_cabin(
         key=lambda x: str(x.get("created") or ""),
     )
     keep_pendant_id = str(pendants[-1]["id"]) if pendants else ""
-    for it in alive:
+    for it in non_secret_alive:
         tid = str(it["id"])
         if tid in KEEP_ON_SURFACE_IDS or tid == keep_pendant_id or container_of(it):
             continue
@@ -319,11 +323,8 @@ def organize_cabin(
             v_item = shelf.get(tid)
             if v_item is None:
                 return None
-            rec = json.loads(json.dumps(v_item, ensure_ascii=False))
-            rec.pop("virtual", None)
-            rec.pop("_opened", None)
-            rec.pop("_weather", None)
-            book.setdefault("items", []).append(rec)
+            # 复用 ThingStore.materialize 彻底剥离 _ended_cache/_i/_auto/virtual 等私有运行态键
+            rec = store.materialize(v_item, shelf)
             stored_map[tid] = rec
             return rec
 
@@ -364,7 +365,8 @@ def organize_cabin(
             if why:
                 rec.setdefault("stages", []).append(st)
 
-        book["next_item"] = max(int(book.get("next_item") or 0), next_id_num)
+        book[seq_key] = max(int(book.get(seq_key) or 0), next_id_num - 1)
+        book.pop("next_item", None)
         store._save()
 
     by_container: dict[str, int] = {}

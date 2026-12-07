@@ -4679,6 +4679,7 @@ class LifeStep:
                                 _st_no = 1
                             timeline_ops.append((_c_s, _c_e, _st_no, _b_ord, _i_ord, f"{_c_lbl} 第{_c_idx + 1}段", _i_ord, _eff))
                 timeline_ops.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4]))
+                ended_boxes: set[str] = set()
                 for _c_s, _c_e, _st_no, _b_ord, _i_ord, _ctag, _orig_i, _eff in timeline_ops:
                     _tid = str(_eff.get("id") or "").strip()
                     if not _tid:
@@ -4690,8 +4691,33 @@ class LifeStep:
                         _old_c = item_in_box.pop(_tid, "")
                         if _old_c and _old_c in box_members:
                             box_members[_old_c].discard(_tid)
+                        # 容器本体在本批被结单（丢了/卖了/用完了）后，立即标失效，拦住后续段再往里收进
+                        if _pw in ITEM_END_STEPS and _tid in box_caps:
+                            ended_boxes.add(_tid)
+                            box_caps.pop(_tid, None)
+                            for _sub_id in list(box_members.pop(_tid, ())):
+                                if item_in_box.get(_sub_id) == _tid:
+                                    item_in_box.pop(_sub_id, None)
                     elif _pw == "收进":
                         _into = str(_eff.get("into") or "").strip()
+                        if _into in ended_boxes:
+                            errors.append(f"{_ctag} items[{_orig_i}]（{_tid}）：目标容器 {_into} 在本轮前面已结单失效，不能再往里收进")
+                            continue
+                        # 防同轮/跨轮形成容器循环套娃（A 收进 B 且 B 收进 A）
+                        _walk = _into
+                        _cycled = False
+                        _seen_w = {_tid}
+                        for _ in range(16):
+                            if not _walk:
+                                break
+                            if _walk in _seen_w:
+                                _cycled = True
+                                break
+                            _seen_w.add(_walk)
+                            _walk = item_in_box.get(_walk, "")
+                        if _cycled:
+                            errors.append(f"{_ctag} items[{_orig_i}]（{_tid}）：不能循环套娃收进彼此（{_tid} ↔ {_into}）")
+                            continue
                         if _into in box_caps:
                             _cur_c = item_in_box.get(_tid, "")
                             if _cur_c == _into:

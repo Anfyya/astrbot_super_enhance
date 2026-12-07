@@ -10528,7 +10528,7 @@
     } else if (thingWlStep(st)) {
       acts.appendChild(h("button", { class: "btn quiet sm", type: "button", title: "改这一步（改的是世界线那一段里标的）", onclick: function () {
         var draft = objectMode
-          ? { what: st.what, place: st.place || "", holder: st.holder || "", state: st.state || "", owner: st.owner || "" }
+          ? { what: st.what, into: st.into ? st.into.id : "", place: st.place || "", holder: st.holder || "", state: st.state || "", owner: st.owner || "" }
           : { what: st.what, left: st.left || "", amount: st.amount || "", used: st.used || "",
               place: st.place || "", keep: st.keep || "", spot: st.spot || "", state: st.state || "" };
         thingOpenForm(thingStageKey(it, st, pos, objectMode), draft);

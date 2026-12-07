@@ -215,6 +215,10 @@ def migrate_data_dir(
                 if meta.get("causal") and at_s:
                     if not found_maint.get(iid) or at_s > found_maint[iid]:
                         found_maint[iid] = at_s
+                    if who:
+                        who_key = f"{iid}::{who}"
+                        if not found_maint.get(who_key) or at_s > found_maint[who_key]:
+                            found_maint[who_key] = at_s
 
             # 2b) 历史自由文本补认一次性剧情（仅匹配明确一次性关键词）
             for once_id, kws in _LEGACY_ONCE_HINTS:
@@ -231,6 +235,10 @@ def migrate_data_dir(
                     if any(k in body for k in kws):
                         if not found_maint.get(maint_id) or at_s > found_maint[maint_id]:
                             found_maint[maint_id] = at_s
+                        if who:
+                            who_key = f"{maint_id}::{who}"
+                            if not found_maint.get(who_key) or at_s > found_maint[who_key]:
+                                found_maint[who_key] = at_s
 
     # 3) 超过 30 天的更早日文件归档（30 天以内的文件保留给实时扫描，不重复写入 archived_causal）
     cutoff_str = (today_d - datetime.timedelta(days=HISTORY_LOOKBACK_DAYS)).isoformat()

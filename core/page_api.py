@@ -817,7 +817,7 @@ class ContextPageApi:
                 from .features.life_state.world import is_event as _is_event, parse_time as _parse_time, real_stop as _real_stop
                 world = getattr(life, "world", None)
                 if world is not None:
-                    fstore = variety_mod.FrameStore(Path(life.data_dir) / "frames.json")
+                    fstore = getattr(life, "frame_store", None) or variety_mod.FrameStore(Path(life.data_dir) / "frames.json")
                     frames = fstore.load()
                     f_map, i_map, _ = variety_mod.index_frames(frames)
                     t2i = variety_mod.text_to_item_map(frames)
@@ -1577,6 +1577,14 @@ class ContextPageApi:
                         why = "不能晚于现在"
                 if fields.get("into"):
                     fields["into"] = keep(fields["into"]) or str(fields["into"])
+                    if fields.get("what") == "收进" and not fields.get("place"):
+                        c_obj = shelf.find(fields["into"])
+                        if c_obj is not None:
+                            c_sts = c_obj.get("stages") or []
+                            c_plc = str((c_sts[-1] if c_sts else {}).get("place") or "").strip()
+                            if c_plc:
+                                fields["place"] = c_plc
+                                fields["holder"] = ""
                 if not why:
                     why = store.update_stage(tid, _as_int(body.get("index"), -1), body.get("guard") or {}, fields, stamp)
             elif action == "seal":
@@ -1903,9 +1911,16 @@ class ContextPageApi:
                 for k, v in patch.items():
                     if k != "id":
                         merged[k] = v
-                # 改了文本且前端未显式传 cabin_bound 时，让 clean_item 按新文本重算，避免卡死旧值
+                # 改了文本且前端未显式传 cabin_bound 时，结合框架类别与新文本重算，既不卡死旧值也不丢海边室内保护
                 if "text" in patch and "cabin_bound" not in patch:
-                    merged.pop("cabin_bound", None)
+                    if (
+                        str(fr.get("home") or "") == "海边小镇"
+                        and str(fr.get("category") or "") in ("cabin", "interaction", "maintenance", "idle", "weather")
+                        and not bool(merged.get("outdoor"))
+                    ):
+                        merged["cabin_bound"] = True
+                    else:
+                        merged.pop("cabin_bound", None)
                 merged["id"] = iid
                 item = variety.clean_item(merged, fallback_id=iid)
                 if any(idx != i_idx and x["text"] == item["text"] for idx, x in enumerate(items)):
