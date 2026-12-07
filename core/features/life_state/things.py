@@ -3476,12 +3476,12 @@ class ThingStore:
                 continue
             if here and self.where_of(item, flat) not in ("", here):
                 continue
-            # 收在室内物理容器里的子件不受露天风吹雨淋穿透（避免继承收纳前甲板位置被吹进海里）
+            # 收在室内/遮蔽物理容器里的子件不受露天风吹雨淋穿透（避免继承收纳前甲板位置被吹进海里）
             cont_parent = self.container_item_of(item, items)
             if cont_parent is not None:
                 c_stages = cont_parent.get("stages") or []
                 c_place = str((c_stages[-1] if c_stages else {}).get("place") or "")
-                if not weathering.outdoor(c_place):
+                if weathering.exposure_of(c_place) not in ("open", "sea"):
                     continue
             food = cat_of(item) == CAT_FOOD
             cached_hit = None
