@@ -147,7 +147,7 @@
             "daily": {
                 "description": "每日自动压缩",
                 "type": "object",
-                "hint": "每天 0 点自动执行一次 /compact v2：直接写入，写入前整份备份，可用 /compact v2 undo 撤销；错过的会在启动后补执行。",
+                "hint": "每晚主人睡下稳定 5 分钟后自动执行一次 /compact v2（21:00–次日 09:00，按睡觉周期去重，不再在 0 点打断熬夜聊天）：直接写入，写入前整份备份，可用 /compact v2 undo 撤销。",
                 "items": {
                     "v2_daily": {
                         "description": "启用",

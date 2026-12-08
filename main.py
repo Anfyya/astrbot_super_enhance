@@ -129,6 +129,9 @@ class SuperEnhance(Star):
         )
         # 裁判/记录员情绪变档时实时推送 WebUI 胶囊刷新（未开网页时 notify 自动静默空操作）
         self.life.on_mood_notify = lambda: common_live.notify("master_mood")
+        # 每日自动 /compact v2 改为夜间主人睡下后触发（而非 0 点打断熬夜聊天）
+        self.context_tools.daily.sleep_check = self.life.is_master_sleeping
+        self.life.on_master_sleep = self.context_tools.daily.on_master_sleep
         # 发给模型时把历史写成一段「最近的聊天记录」（存档不动）；两个机器人私聊时对面写对方的名字，前面带上她和主人最近 20 条
         self.transcript = HistoryTranscriptFeature(
             SectionConfig(raw, "history_transcript"), life=self.life,

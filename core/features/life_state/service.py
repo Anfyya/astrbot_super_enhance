@@ -141,6 +141,7 @@ class LifeStateService:
         # 共用一份有来源的互动记录；失败只少一段上下文，不阻断原有生活。
         self._mood_revision: int = 0
         self.on_mood_notify = None
+        self.on_master_sleep = None
         self.companionship = Companionship(self.world, cfg, self.raw_log, self.bots.label_for)
         self.recorder.companionship = self.companionship
         self.recorder.on_mood_transition = self.handle_mood_transition
@@ -473,6 +474,32 @@ class LifeStateService:
 
     # ---------- 主人睡眠入世界线闭环 ----------
 
+    def is_master_sleeping(self, now: datetime.datetime | None = None) -> bool:
+        """统一判断主人此刻是否处于睡眠状态（复用陪伴状态 + 世界线 master 睡眠段）。"""
+        if now is None:
+            moment = self._now()
+            flat = moment.astimezone(self.timezone).replace(tzinfo=None)
+        elif now.tzinfo is None:
+            flat = now
+            moment = now.replace(tzinfo=self.timezone)
+        else:
+            moment = now.astimezone(self.timezone)
+            flat = moment.replace(tzinfo=None)
+        companion = getattr(self, "companionship", None)
+        if companion is not None:
+            try:
+                if companion.resting(moment):
+                    return True
+            except Exception:
+                pass
+        try:
+            cur = self.world.current("master", flat)
+            if cur is not None and is_sleep(cur):
+                return True
+        except Exception:
+            pass
+        return False
+
     async def apply_master_sleep(self, target: str, now: datetime.datetime | None = None) -> dict:
         """统一收口 /sleep 与 /wake：同步陪伴状态、世界线 master 段、打断/重排补写与醒来自然招呼。"""
         moment = now or self._now()
@@ -636,6 +663,12 @@ class LifeStateService:
             except Exception:
                 logger.warning("[super_enhance/life] 主人睡醒后排问候失败", exc_info=True)
         state_val = after.get("state", target)
+        cb = getattr(self, "on_master_sleep", None)
+        if callable(cb):
+            try:
+                cb(target, flat)
+            except Exception:
+                logger.warning("[super_enhance/life] 通知睡眠回调失败", exc_info=True)
         return {
             "ok": True,
             "previous": before,
