@@ -1761,6 +1761,11 @@ def build_live_context(
                     if ("衣" in nm or "衣" in kd) and any(w in st_txt for w in ("湿", "潮", "晾", "未干")):
                         has_wet_laundry = True
 
+            has_water_room = True
+            if hasattr(store, "water_summary"):
+                wsum_v = store.water_summary(shelf, flat_start)
+                if wsum_v.get("vessels"):
+                    has_water_room = float(wsum_v.get("has_room_l") or 0.0) >= 5.0
             ctx.update({
                 "has_inventory": True,
                 "charcoal_g": charcoal_g,
@@ -1789,6 +1794,7 @@ def build_live_context(
                 "has_wood_stove_item": has_wood_stove_item,
                 "has_winter_coat_by_person": has_winter_coat_by_person,
                 "outdoor_metal_rusted": outdoor_metal_rusted,
+                "has_water_room": has_water_room,
             })
         except Exception:
             pass
@@ -2037,6 +2043,8 @@ def _eval_wx_only(item: dict, wx_ctx: dict) -> tuple[list[tuple[str, str, str]],
         gates.append(("temp_cold", "hard", "天寒水冷不宜下水或露甲板吹冷风"))
     if item.get("link") == "laundry" and min_temp < 3.0:
         gates.append(("temp_freeze_laundry", "hard", "天寒近冰点，甲板晾衣会冻硬"))
+    if "water_collect" in (item.get("tags") or ()) and max_wind >= 6:
+        gates.append(("wind_salty_rain", "hard", "海风≥6级会卷咸浪沫进桶，不宜接雨水"))
 
     if wx == "sunny":
         if soon_rain >= 0.05:
@@ -2590,9 +2598,8 @@ def _eval_item_gates(
             mult *= wm
             notes.extend(wn)
 
-    if "water_collect" in (item.get("tags") or ()) and ctx.get("has_weather"):
-        if int(ctx.get("max_wind") or 0) >= 6:
-            gates.append(("wind_salty_rain", "hard", "海风≥6级会卷咸浪沫进桶，不宜接雨水"))
+    if "water_collect" in (item.get("tags") or ()) and ctx.get("has_water_room") is False:
+        gates.append(("water_vessels_full", "hard", "家里储水桶已满，无空桶可接雨水"))
 
     # ⑥ 库存/金钱/船长联动
     if ctx.get("has_inventory"):

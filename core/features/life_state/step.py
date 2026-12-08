@@ -193,7 +193,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
      · **源头减废与换新收旧**：在旧作业本/旧画册里画画时优先直接画在本子里更新 `state`（或画完立刻 `收进` 旧画册），不让散画堆满矮桌；贴新窗花/挂新挂饰时先撤掉受潮旧窗花或把旧挂饰收进杂物箱，不一层叠一层乱挂；同类干硬木柴、海漂木料、废铁尽量往现有批次里更新重量合并记账，不越拆越碎。
    - 接着做没做完的那件（比如接着织那条围巾），就是清单里那一件，写「做了一截」或「做好了」，不要另建一件。清单里标着「已做好」的已经做完了，不要再排接着做它，也别给它写「做了一截」「做好了」；想再做一样的，就另起一件新的。**卖掉或寄卖成交的填「卖了」，以物易物换给别人的填「换出去了」，彻底送给外人带走的填「送人了」结单**（勿只填「交给」让它一直挂在家里）；**卖空后的脏空筐、看完的广告传单、用烂的旧报纸、彻底修不好的坏件等无用杂物**，日常收拾或大扫除时直接写「丢了」或「坏了扔了」清掉，不必样样供在桌上。
    - **新物件写了 `from` 必须同步消耗旧料**：凡用已有旧物拼装/改造成新成品（`new` 填了 `from` 如 `from: ["p118", "p119"]`），同段（或前序段）`items` 里必须对 `from` 中每个编号写一条消耗动作——整件合入成品或用光的填 `what: "用完了"`，只取走一部分材料的填 `what: "用了"`，严禁只建新成品却把原铁罐/碎料留在桌上重复占位。
-   - 新做出来的、买回来的、捡到的写 new（临时代号 x1、x2……，这一次里每件一个，两个人、几段之间也不重复：丛雨那段用了 x1，亚托莉那段的新东西就从 x2 起）、name（叫得出区别的名字，例如「兔子窗花」）、kind（它是什么，一个词：窗花、围巾、鱼漂……；捡/劈来烧柴炉的木柴 kind 必须填 `"燃柴"` / `"薪柴"` / `"引火料"`，修船/手工木料填 `"漂流木料"` / `"木料"`，仅闷炭/木炭填 `"燃料"`，严禁把木柴写成模糊的 `"燃料"`；打捞或捡来准备过秤卖钱的废金属 kind 填 `"废铜"` / `"废铁"` / `"废金属"` 并可附 `"purpose": "scrap"`，铜顶针/怀表等旧物纪念品勿写废金属；现金收支一律记在 `money` 里，严禁把钱当成新 `items`（`kind="钱"`）新建）、look（样子）、owner（最终归谁所有/谁穿谁用：填 "master" / "napcat" / "napcat2" / "共用"；替主人或别人买回来、做给谁穿用的衣物或物品，owner 一律填实际拥有者或受赠人如 "master"，严禁只因是谁跑腿买回或暂时拿着就误填成跑腿人）、origin（哪来的，如「杂货铺」「废铁站」「海滩漂流物」）、from（用哪几件原料做的，没有留空）、what（开始做 / 做好了 / 买回来 / 收到 / 换回来 / 捡到）、amount（凡炉柴一律按重量写阿拉伯数字+`公斤`，严禁再写 `"捆"` 或模糊量词——参考真实体量：散步随手拾的细枯枝引火料 `2~5公斤`、船坞换一抱硬木边料或菜地帮剪 `12~25公斤`、帮清倒树或「囤柴大活」集中拉回劈码 `60~150公斤`；闷炭按 `"克"` 如 `"400克"`，严禁写中文数字或模糊词）、place、state。严禁凭空编造旧东西或写「原来就有」。
+   - 新做出来的、买回来的、捡到的写 new（临时代号 x1、x2……，这一次里每件一个，两个人、几段之间也不重复：丛雨那段用了 x1，亚托莉那段的新东西就从 x2 起）、name（叫得出区别的名字，例如「兔子窗花」）、kind（它是什么，一个词：窗花、围巾、鱼漂……；捡/劈来烧柴炉的木柴 kind 必须填 `"燃柴"` / `"薪柴"` / `"引火料"`，修船/手工木料填 `"漂流木料"` / `"木料"`，仅闷炭/木炭填 `"燃料"`，严禁把木柴写成模糊的 `"燃料"`；打捞或捡来准备过秤卖钱的废金属 kind 填 `"废铜"` / `"废铁"` / `"废金属"` 并可附 `"purpose": "scrap"`，铜顶针/怀表等旧物纪念品勿写废金属；储水容器（大淡水桶、水缸、接水桶）kind 须填 `"储水桶"` / `"淡水桶"` / `"水缸"` / `"接水桶"` 并可附 `"water_capacity_l"`（满容升数，如 `30`、`50`）；现金收支一律记在 `money` 里，严禁把钱当成新 `items`（`kind="钱"`）新建）、look（样子）、owner（最终归谁所有/谁穿谁用：填 "master" / "napcat" / "napcat2" / "共用"；替主人或别人买回来、做给谁穿用的衣物或物品，owner 一律填实际拥有者或受赠人如 "master"，严禁只因是谁跑腿买回或暂时拿着就误填成跑腿人）、origin（哪来的，如「杂货铺」「废铁站」「海滩漂流物」）、from（用哪几件原料做的，没有留空）、what（开始做 / 做好了 / 买回来 / 收到 / 换回来 / 捡到）、amount（凡炉柴一律按重量写阿拉伯数字+`公斤`，严禁再写 `"捆"` 或模糊量词——参考真实体量：散步随手拾的细枯枝引火料 `2~5公斤`、船坞换一抱硬木边料或菜地帮剪 `12~25公斤`、帮清倒树或「囤柴大活」集中拉回劈码 `60~150公斤`；闷炭按 `"克"` 如 `"400克"`，严禁写中文数字或模糊词）、place、state。严禁凭空编造旧东西或写「原来就有」。
    - 已有燃柴/闷炭消耗或清点时，填的 `used` / `left` / `amount` 同样必须为阿拉伯数字+重量单位（炉柴用 `"公斤"` 如 `"1.5公斤"`、`"28.5公斤"`，闷炭用 `"克"` 如 `"200克"`；`"用完了"` 时 `left` 填 `""`），严禁写 `"捆"`、`"小半抱"`、`"约五分之一"` 等模糊说法。
    - 上面写了字、画了东西的（给主人留的纸条、信、便笺、清单、贺卡、画）：look 里把上面写的原话一字不差地写出来，用「」括起来；画的写清楚画了什么。例如 look 写「黄纸条，铅笔写的：『主人，粥在灶上温着，亚托莉去码头了，中午前回来』」，别只写「一张写给主人的纸条」。这段的 steps 里写到她写纸条时也用这句原话。后来谁拿起来看、念给主人听，都照这句说，不能另编。
    - 封着送来的或捞上来的封口战利品（寄来的信、没拆的包裹、捆好的箱子、上锁小铁箱、封口药瓶）：look 写外面看得到的（信封、邮戳、外观大小），新建时必须在 `weather` 写 `{{"sealed": true}}`（信/已知包裹还可把内容写进 inside；未知战利品 inside 可留空）；state 写「封着没拆」。这段的 doing、steps、result 里写到它时，照外面的样子写。等主人拍板同意拆看后，才把该 `id` 的 `weather` 改为 `{{"sealed": false}}`（或在聊天里当面拆开）。
@@ -236,7 +236,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 - `"stove"`: 字符串三选一必填 `""` | `"charcoal"` | `"wood"`（海边船屋：小炭炉点火做热食/烧水/回锅热菜/炭烤填 `"charcoal"`；铁桶柴炉点火烧柴暖舱/炉烘/烟熏填 `"wood"`；**人在船屋里吃饭、炉边烤火闲着或睡前封炉押火时，只要炉火客观上还在烧就如实填对应炉种，人物动作不影响炉火燃烧的客观事实**；只有确实没点火、人外出（`at_home=false`）或住在穗织时填 `""`；家里闷炭为 0 时严禁填 `"charcoal"`，干柴为 0 时严禁填 `"wood"`）。
 - `"lamp"`: 布尔值必填 `true` | `false`（海边船屋天黑后点着煤油灯做细活或提灯外出填 `true`；靠炉火微光吃饭闲聊、摸黑、白天或睡觉一律填 `false`；煤油耗尽时严禁填 `true`）。
 - `"kerosene"`: 布尔值必填 `true` | `false`（海边补给船到港日去码头签领含煤油的配给，或去坡上杂货铺打回煤油的那一段填 `true`，其余段一律填 `false`）。
-- `"water"`: 布尔值必填 `true` | `false`（海边去蓄水塔/老井/半淹车站打回淡水，或趁小风落雨摆桶接存雨水的那一段填 `true`，其余段一律填 `false`；同时若存货里有储水桶如 `p608`，搬桶去甲板/拎回船舱/倒掉咸水/滤净烧开/倒满淡水时也在 `items` 里给它写对应一步）。
+- `"water"`: 布尔值必填 `true` | `false`（海边去蓄水塔/老井/半淹车站打回淡水，或趁小风落雨摆空桶接存雨水的那一段填 `true`，其余段一律填 `false`；同时若存货里有储水桶，搬桶去甲板/拎回船舱/倒掉咸水/滤净烧开/倒满淡水或扶起吹翻的桶时也在 `items` 里给对应编号写一步）。
 - `"send_msg"`: 布尔值必填 `true` | `false`；为 `true` 时 `"msg_at"` 必填 `"start"` 或 `"end"`（睡觉段晚安必为 `"start"`）、`"msg_purpose"` 必填非空句，并可附可选字段 `"msg_kind"`（`"routine"` 日常节点/早晚安/叫吃饭/出门回家、`"casual"` 轻松闲聊/分享炫耀、`"repair"` 反思道歉/破冰沟通/外头受气关心）；为 `false` 时 `"msg_at"` 和 `"msg_purpose"` 均填 `""`。
 - `"public"`: 字符串（同住人可见的粗粒度动向，可填 `""`）；`"with"`: 数组（如 `[]`、`["napcat2"]`、`["napcat", "master"]`）。
 - `"training"`: 字符串（练在练的事填 `"#编号"`，否则 `""`）；`"intent"`: 字符串（做各自的打算填 `"i编号"`，否则 `""`）。
@@ -1592,6 +1592,13 @@ class LifeStep:
                         "inside": clean_text(raw.get("inside"), MAX_INSIDE),
                         "origin": origin,
                         "from": [x for x in dict.fromkeys(resolve(t) for t in raw.get("from") or []) if x]}
+                if raw.get("water_capacity_l") is not None:
+                    try:
+                        wcap_v = float(raw.get("water_capacity_l"))
+                        if 2.0 <= wcap_v <= 500.0:
+                            step["water_capacity_l"] = round(wcap_v, 1)
+                    except (TypeError, ValueError):
+                        pass
             else:
                 tid = resolve(raw.get("id"))
                 if not tid or what not in ITEM_MID_STEPS + ITEM_END_STEPS:
@@ -3735,12 +3742,22 @@ class LifeStep:
         first_oil_at = None
         first_charcoal_at = None
         first_wood_at = None
+        first_water_at = None
+        water_sum_init = (
+            store.water_summary(shelf, flat)
+            if (seaside and store is not None and shelf is not None and hasattr(store, "water_summary"))
+            else None
+        )
+        no_usable_water_init = bool(water_sum_init and water_sum_init.get("vessels") and float(water_sum_init.get("usable_l") or 0.0) <= 0.5)
         for _b_id, (b_kept, _, _) in kept_by_bot.items():
             for p_i, (_idx, raw, _s, seg_end, st_code) in enumerate(b_kept):
                 arr = _home_arrival_of(b_kept, p_i)
                 if raw.get("kerosene") is True and arr is not None:
                     if first_kerosene_at is None or arr < first_kerosene_at:
                         first_kerosene_at = arr
+                if raw.get("water") is True and arr is not None:
+                    if first_water_at is None or arr < first_water_at:
+                        first_water_at = arr
                 if st_code not in ("do", "idle"):
                     continue
                 for eff in raw.get("things") or []:
@@ -3750,6 +3767,14 @@ class LifeStep:
                                 first_oil_at = arr
                 for eff in raw.get("items") or []:
                     if isinstance(eff, dict):
+                        if not eff.get("new"):
+                            eff_id = str(eff.get("id") or "").strip()
+                            hit_wv = shelf.find(eff_id) if (shelf is not None and eff_id) else None
+                            if hit_wv is not None and weathering.water_vessel_item(hit_wv):
+                                st_txt = "%s %s" % (eff.get("what") or "", eff.get("state") or "")
+                                if weathering.stage_triggers_water_refill(eff) or weathering.asserted(st_txt, weathering.WATER_THAW_WORDS):
+                                    if arr is not None and (first_water_at is None or arr < first_water_at):
+                                        first_water_at = arr
                         if eff.get("new"):
                             kd_str = clean_text(eff.get("kind"), 10)
                             purp_str = str(eff.get("purpose") or "").strip()
@@ -4353,6 +4378,10 @@ class LifeStep:
                                 )
                                 if ck == "fry" and not has_oil_now:
                                     errors.append(f"{tag} things[{t_i}]（{nm}）：家里食用油现余 0 毫升且在此之前未把油带回船屋，cook 严禁填 \"fry\"")
+                                if seaside and raw.get("at_home") is True and ck in ("boil", "steam") and no_usable_water_init:
+                                    has_water_now = (first_water_at is not None and first_water_at <= seg_start)
+                                    if not has_water_now:
+                                        errors.append(f"{tag} things[{t_i}]（{nm}）：船屋此刻没有可直接舀用的液态淡水（已耗空或全冻实）且在此之前未打水/化冻，cook 严禁填 \"{ck}\"")
                                 if seaside and raw.get("at_home") is True and ck in ("boil", "fry", "steam", "roast") and stove_val not in ("charcoal", "wood"):
                                     # 若紧挨着的前一段是已开火的 chat 做菜段（记录员未建菜品、由本段盛盘入库），放行不强逼重复填 stove
                                     prev_chat_cooked = False
@@ -5532,10 +5561,10 @@ class LifeStep:
             near_meal_prep = bool(hours_spanned & {9, 10, 11, 15, 16, 17})
             if fresh_cnt == 0 and cooked_cnt < 2 and near_meal_prep:
                 nudges.append(
-                    "- 菜篮断鲜转折：眼下家里除了米面干货调料，已没有半点鲜鱼鲜菜鲜蛋了——别凭空下锅或顿顿干啃咸鱼，写成备饭前掀开菜篮/水桶发现没鲜菜了，临时挎上篮子先去集市挑鱼买菜、趁退潮去礁石滩撬牡蛎海螺、或拉蟹笼收货（必须在 things 里写 new 入库），回来再开火做饭（对外买菜必须排给外人看得见的亚托莉单独立段出门，place 写外头地点、at_home 填 false，不排丛雨独自去集市）。"
+                    "- 菜篮断鲜转折：眼下家里除了米面干货调料，已没有半点鲜鱼鲜菜鲜蛋了——别凭空下锅或顿顿干啃咸鱼，写成备饭前掀开菜篮发现没鲜菜了，临时挎上篮子先去集市挑鱼买菜、趁退潮去礁石滩撬牡蛎海螺、或拉蟹笼收货（必须在 things 里写 new 入库），回来再开火做饭（对外买菜必须排给外人看得见的亚托莉单独立段出门，place 写外头地点、at_home 填 false，不排丛雨独自去集市）。"
                 )
 
-        # 3. 真实储水桶物理感知闭环（直接读取 things + weathering 现算的水量/水质/结冰/露天暴露，彻底替代死板 36h 打卡）
+        # 3. 真实储水桶物理感知闭环（直接读取 things + weathering 现算的水量/水质/结冰/翻倒/露天暴露）
         hours_day = {(win_start + datetime.timedelta(hours=h)).hour for h in range(int(HORIZON_HOURS) + 1)}
         wsum = store.water_summary(shelf, win_start) if (store is not None and shelf is not None and hasattr(store, "water_summary")) else None
         if wsum and wsum.get("vessels"):
@@ -5543,25 +5572,48 @@ class LifeStep:
             max_liq_rain_w = float(ctx["max_liquid_rain"]) if ctx.get("max_liquid_rain") is not None else max_rain_w
             max_wind_w = float(ctx.get("max_wind") or 0.0)
             min_temp_w = float(ctx.get("min_temp")) if ctx.get("min_temp") is not None else 18.0
-            # 3a. 仅当存货里真的有储水桶摆在露天/甲板时，才按未来天气触发真实防护提示
+            # 3a 露天桶风险与 warnings 同口径看未来 5 小时
+            text_of_w = self._weather_text_of()
+            risk_min_t, risk_max_wind, risk_max_liq, risk_max_rain = min_temp_w, max_wind_w, max_liq_rain_w, max_rain_w
+            if wsum["outdoor_vessels"]:
+                cur_h = win_start.replace(minute=0, second=0, microsecond=0)
+                end_h = win_start + datetime.timedelta(hours=5)
+                while cur_h < end_h:
+                    hh = weather_mod.day_hours(cur_h.date().isoformat(), text_of_w(cur_h.date()), self.home)[cur_h.hour]
+                    risk_min_t = min(risk_min_t, float(hh.get("temp", risk_min_t)))
+                    risk_max_wind = max(risk_max_wind, float(hh.get("wind", 0)))
+                    r_mm = float(hh.get("rain", 0.0))
+                    risk_max_rain = max(risk_max_rain, r_mm)
+                    if not hh.get("snow"):
+                        risk_max_liq = max(risk_max_liq, r_mm)
+                    cur_h += datetime.timedelta(hours=1)
+            # 3a. 仅当存货里真的有储水桶摆在露天/甲板时，才按未来 5h 天气触发真实防护提示
             for ov in wsum["outdoor_vessels"]:
                 risks: list[str] = []
-                if ov["liters"] > 0.05 and min_temp_w <= -0.5:
-                    risks.append("气温将跌破零度，露天桶里的水会结冰")
-                if ov["open_lid"] and max_wind_w >= 6.0:
-                    risks.append("海风大（≥6级），敞口会灌进咸浪沫毁掉整桶水")
-                elif ov["open_lid"] and ov["quality"] == "clean" and max_liq_rain_w >= 0.3:
+                freeze_pt = -2.0 if ov["quality"] == "salty" else -0.5
+                if ov["liters"] > 0.05 and risk_min_t <= freeze_pt:
+                    risks.append("气温将跌破冰点，露天桶里的水会结冰")
+                if ov["open_lid"] and risk_max_wind >= 6.0 and (ov["liters"] > 0.05 or risk_max_rain >= 0.3):
+                    risks.append("海风大（≥6级），敞口会灌进咸浪沫毁掉桶里的水")
+                elif ov["open_lid"] and ov["quality"] == "clean" and risk_max_liq >= 0.3:
                     risks.append("外头要下雨，敞口干净水淋雨会混进生雨水降级，须盖严或拎回船舱")
-                elif ov["open_lid"] and ov["quality"] == "clean" and max_rain_w >= 0.3:
+                elif ov["open_lid"] and ov["quality"] == "clean" and risk_max_rain >= 0.3:
                     risks.append("外头要落雪，敞口干净水会飘进雪花杂物并结冰碴，须盖严或拎回船舱")
-                if ov["liters"] < 8.0 and max_wind_w >= 8.0:
-                    risks.append("浅/空桶在 8 级大风下未系牢会被吹翻")
+                eff_w = 12 if ov["liters"] >= 8.0 else 8
+                wind_gate = eff_w + int(ov.get("tied") or 0) + (2 if ov["exposure"] == "semi" else 0)
+                if risk_max_wind >= wind_gate:
+                    risks.append("风力达到 %d 级，露天桶有被吹翻吹走的风险" % int(risk_max_wind))
                 if risks:
                     nudges.append(
                         "- 露天水桶实况：%s（%s，此刻真摆在%s）——%s；要防护就在 items 里写挪地方拎进船舱或盖严（别凭空变出别的桶）。"
                         % (ov["name"], ov["id"], ov["place"] or "甲板", "；".join(risks))
                     )
-            # 3b. 返咸变浑的桶（不可饮用，烧开也去不了盐）
+            # 3b. 返咸 / 落海 / 吹翻的桶
+            for tv in wsum.get("tipped_vessels") or []:
+                nudges.append(
+                    "- 水桶吹翻：%s（%s）被大风吹翻滚到角落了，须先扶起挪回（在 items 里写挪地方）才能继续装水或接雨。"
+                    % (tv["name"], tv["id"])
+                )
             for sv in wsum["salty_vessels"]:
                 if sv.get("moved") and sv["moved"].get("sea"):
                     nudges.append(
@@ -5580,7 +5632,7 @@ class LifeStep:
                         "- 水桶冻实：%s（%s）里的水已经冻得厚实没法舀，得搬回船舱/炉边化冻后再用。"
                         % (fv["name"], fv["id"])
                     )
-            # 3d. 真实断水 / 缺水闭环
+            # 3d. 真实断水 / 全冻实 / 缺水闭环
             if wsum["empty_all"]:
                 if bool(hours_day & set(range(7, 19))):
                     if max_liq_rain_w >= 0.3 and max_wind_w < 6.0:
@@ -5595,9 +5647,14 @@ class LifeStep:
                     nudges.append(
                         "- 夜间淡水已空：眼下家里可饮用做饭的淡水已经空了，今夜严禁凭空熬粥、煮汤或泡茶，只能先吃不用水的干粮，记着明早头一件事去打水。"
                     )
+            elif wsum.get("all_frozen"):
+                nudges.append(
+                    "- 淡水全都冻实：桶里还有约 %.0f 升水但全都冻硬没法直接舀，化冻前严禁凭空熬粥、煮汤或泡茶——先搬回船舱/炉边化冻再做热食。"
+                    % wsum["frozen_usable_l"]
+                )
             elif wsum["clean_l"] <= 0.5 and wsum["raw_rain_l"] > 0.5:
                 nudges.append(
-                    "- 仅剩生雨水：眼下桶里只剩混了生雨水/落灰的水（约 %.0f 升），不能直接生喝，必须先沉淀滤净并烧开/煮沸后再饮用或做饭（烧开存好后在 items 里给储水桶写变了样：滤净烧开）。"
+                    "- 仅剩生雨水：眼下桶里只剩混了生雨水/落灰/久置的水（约 %.0f 升），不能直接生喝，必须先沉淀滤净并烧开/煮沸后再饮用或做饭（烧开存好后在 items 里给储水桶写变了样：滤净烧开）。"
                     % wsum["raw_rain_l"]
                 )
             elif wsum["low_clean"] and bool(hours_day & set(range(7, 19))):
@@ -5612,7 +5669,8 @@ class LifeStep:
                         % wsum["clean_l"]
                     )
         elif not fetched_water_36h and bool(hours_day & set(range(7, 19))):
-            if float(ctx.get("max_rain") or 0.0) >= 0.3 and float(ctx.get("max_wind") or 0.0) < 6.0:
+            liq_fb = float(ctx["max_liquid_rain"]) if ctx.get("max_liquid_rain") is not None else float(ctx.get("max_rain") or 0.0)
+            if liq_fb >= 0.3 and float(ctx.get("max_wind") or 0.0) < 6.0:
                 nudges.append(
                     "- 淡水见底逢雨：近两天没补过淡水、水桶快见底了，正好外头风小落雨，顺手把空桶摆到甲板接雨水、滤净烧开灌进水壶存成凉白开（该段必填 \"water\": true）。"
                 )

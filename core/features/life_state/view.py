@@ -844,12 +844,12 @@ def _weather_text_of(service):
 
 def supply_now_text(service, now: datetime.datetime) -> str:
     """此刻镇上有没有电、家里煤油和淡水桶够不够、补给船哪天来（只在住海边时有；跟补写用的是同一份）。"""
-    from . import supply as supply_mod
+    from . import supply as supply_mod, weather as weather_mod
     home = str(service.cfg.get("world_home") or "").strip() or "穗织"
     base = supply_mod.chat_text(now, _weather_text_of(service), home, world=getattr(service, "world", None))
     water_line = ""
     store = getattr(service, "things", None)
-    if store is not None and hasattr(store, "water_status_text"):
+    if home in weather_mod.SEA_HOMES and store is not None and hasattr(store, "water_status_text"):
         try:
             flat = now.replace(tzinfo=None)
             shelf_now = store.here(store.view(flat), flat)

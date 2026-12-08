@@ -1118,12 +1118,18 @@ def warnings(moment: datetime.datetime, until: datetime.datetime, text_of, home:
                 "北风灌港骤冷，屋外寒风刺骨" if sea else "气温断崖下跌，屋外骤冷",
             )
         )
-    if first_freeze is not None and sea:
+    if first_freeze is not None:
         at, fz_t = first_freeze
-        lines.append(
-            "约 %s 起屋外跌破零度（低至约 %s 度）：露天水液会结冰，白天回升到 3 度以上会化冻，船舱内与港湾海水不封冻"
-            % (at.strftime("%H:%M"), _deg(fz_t))
-        )
+        if sea:
+            lines.append(
+                "约 %s 起屋外跌破零度（低至约 %s 度）：露天水液会结冰，白天气温回升到零上会逐渐化冻，船舱内与港湾海水不封冻"
+                % (at.strftime("%H:%M"), _deg(fz_t))
+            )
+        else:
+            lines.append(
+                "约 %s 起屋外跌破零度（低至约 %s 度）：露天水液会结冰，白天气温回升到零上会逐渐化冻"
+                % (at.strftime("%H:%M"), _deg(fz_t))
+            )
     if 10 in first_wind:
         at, w = first_wind[10]
         lines.append("约 %s 起风到 %d 级：%s未系牢的物件会被刮走，%s" % (

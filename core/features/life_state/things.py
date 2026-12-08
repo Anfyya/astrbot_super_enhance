@@ -1237,6 +1237,13 @@ def clean_stage(stage: dict, cat: str = CAT_FOOD) -> dict:
                     out["capacity"] = cap_v
             except (TypeError, ValueError):
                 pass
+        if stage.get("water_capacity_l") is not None:
+            try:
+                wcap = float(stage["water_capacity_l"])
+                if 2.0 <= wcap <= 500.0:
+                    out["water_capacity_l"] = round(wcap, 1)
+            except (TypeError, ValueError):
+                pass
     else:
         out["keep"], out["spot"] = split_keep(stage.get("keep"), stage.get("spot"), place_str)
         raw_state = clean_text(stage.get("state"), MAX_ITEM_STATE)
@@ -1604,7 +1611,7 @@ class ThingStore:
 
     def create(self, name, kind, origin, sources, stage: dict, recorded: str = "", cat: str = CAT_FOOD,
                look: str = "", owner: str = "", inside: str = "", secret: bool = False, secret_for=None,
-               capacity=None):
+               capacity=None, water_capacity_l=None):
         """新的一件：凡 kind 命中 food.KINDS 的自动归为 cat='food'。返回 (那件, 不收的原因)。"""
         with self._lock:
             cat = norm_cat(cat, kind)
@@ -1661,6 +1668,14 @@ class ThingStore:
                         cv = int(capacity)
                         if cv > 0:
                             item["capacity"] = min(200, cv)
+                    except (TypeError, ValueError):
+                        pass
+                wcap_raw = water_capacity_l if water_capacity_l is not None else first.get("water_capacity_l")
+                if wcap_raw is not None and str(wcap_raw).strip() != "":
+                    try:
+                        wv = float(wcap_raw)
+                        if 2.0 <= wv <= 500.0:
+                            item["water_capacity_l"] = round(wv, 1)
                     except (TypeError, ValueError):
                         pass
             else:
@@ -1808,7 +1823,7 @@ class ThingStore:
     # ---------- 网页上改（手动） ----------
 
     def update_item(self, thing_id, name=None, kind=None, origin=None, sources=None, look=None, owner=None, now: str = "",
-                    inside=None, capacity=None) -> str:
+                    inside=None, capacity=None, water_capacity_l=None) -> str:
         with self._lock:
             item = self.get(thing_id)
             if item is None:
@@ -1850,6 +1865,21 @@ class ThingStore:
                                 item.pop("capacity", None)
                         except (TypeError, ValueError):
                             return "容器容量要填 0 到 200 的整数"
+                if water_capacity_l is not None:
+                    wcap_s = str(water_capacity_l).strip()
+                    if not wcap_s:
+                        item.pop("water_capacity_l", None)
+                    else:
+                        try:
+                            wv = float(wcap_s)
+                            if 2.0 <= wv <= 500.0:
+                                item["water_capacity_l"] = round(wv, 1)
+                            elif wv <= 0:
+                                item.pop("water_capacity_l", None)
+                            else:
+                                return "储水容量要填 2 到 500 升"
+                        except (TypeError, ValueError):
+                            return "储水容量要填数字（升）"
             if sources is not None:
                 picked = []
                 for token in sources:
@@ -2328,6 +2358,13 @@ class ThingStore:
                         cap_v = int(step["capacity"])
                         if 0 < cap_v <= 200:
                             item["capacity"] = cap_v
+                    except (TypeError, ValueError):
+                        pass
+                if step.get("water_capacity_l") is not None:
+                    try:
+                        wcap_v = float(step["water_capacity_l"])
+                        if 2.0 <= wcap_v <= 500.0:
+                            item["water_capacity_l"] = round(wcap_v, 1)
                     except (TypeError, ValueError):
                         pass
             else:
@@ -3479,18 +3516,30 @@ class ThingStore:
 
         return day_text, home_at
 
-    def _water_world_events(self, flat: datetime.datetime) -> list[dict]:
-        """从 world 扫描近 LOOKBACK_DAYS 天（严格截断 <= flat）的真实居家用水消耗与 water:true 补水兜底事件。"""
+    def _water_world_events(self, flat: datetime.datetime, here: str = "", start_dt: datetime.datetime | None = None) -> list[dict]:
+        """从 world 扫描当前住处的真实用水消耗与 water:true 补水事件（严格截断 en_t <= flat，按在家人次与真实炊事洗衣计算，带缓存）。"""
         world = self.world
         if world is None:
             return []
-        cutoff = flat - datetime.timedelta(days=weathering.LOOKBACK_DAYS)
+        world_rev = world.revision() if hasattr(world, "revision") else 0
+        cutoff = start_dt if start_dt is not None else (flat - datetime.timedelta(days=weathering.LOOKBACK_DAYS))
+        if cutoff > flat:
+            return []
+        cache_key = (here, fmt_time(flat), fmt_time(cutoff), world_rev)
+        w_ev_cache = getattr(self, "_water_events_cache", None)
+        if w_ev_cache is not None and w_ev_cache[0] == cache_key:
+            return w_ev_cache[1]
+
         events: list[dict] = []
-        awake_spans: list[tuple[datetime.datetime, datetime.datetime]] = []
+        # 记录每小时居家清醒人数（按 who 去重 + 若 with 含 master 加 1 人），按实际在家人次缩放基础饮水
+        hour_people: dict[datetime.datetime, set[str]] = {}
         cook_times: list[datetime.datetime] = []
+        wash_times: list[datetime.datetime] = []
         refill_rows: list[tuple[datetime.datetime, float, str]] = []
+        wash_words = ("洗衣", "搓衣", "洗被", "洗床单", "擦甲板", "大扫除", "刷锅洗碗", "洗衣服")
         from .world import is_sleep as _is_sleep, real_stop as _real_stop
 
+        has_homes = hasattr(world, "homes") and bool(world.homes())
         cur_day = cutoff.date()
         end_day = flat.date()
         while cur_day <= end_day:
@@ -3506,47 +3555,51 @@ class ThingStore:
                 eff_end = min(en_t, flat)
                 if eff_end < cutoff:
                     continue
+                if here and has_homes and world.home_at(st_t) not in ("", here):
+                    continue
                 eff_start = max(st_t, cutoff)
                 at_home = e.get("at_home")
+                who_id = str(e.get("who") or "bot")
                 if at_home is not False and not _is_sleep(e) and eff_end > eff_start:
-                    awake_spans.append((eff_start, eff_end))
-                if at_home is not False and not _is_sleep(e):
-                    is_cook = bool(e.get("meal")) or str(e.get("stove") or "") == "charcoal"
+                    t = eff_start.replace(minute=0, second=0, microsecond=0)
+                    while t < eff_end:
+                        slot_end = t + datetime.timedelta(hours=1)
+                        ov = min(slot_end, eff_end) - max(t, eff_start)
+                        if ov.total_seconds() >= 600:
+                            s_set = hour_people.setdefault(t, set())
+                            s_set.add(who_id)
+                            if "master" in (e.get("with") or ()):
+                                s_set.add("master")
+                        t = slot_end
+                # 炊事与洗衣消耗、打水补水均严格要求段已完成（en_t <= flat），绝不提前抢跑入账
+                if en_t <= flat and at_home is not False and not _is_sleep(e):
+                    is_cook = str(e.get("stove") or "") == "charcoal"
                     if not is_cook:
                         for th in e.get("things") or []:
-                            if isinstance(th, dict) and th.get("what") == "做好了" and str(th.get("cook") or "") in ("boil", "steam", "stew", "brew"):
+                            if isinstance(th, dict) and th.get("what") == "做好了" and str(th.get("cook") or "").lower() in ("boil", "steam"):
                                 is_cook = True
                                 break
                     if is_cook:
-                        cook_times.append(eff_end)
-                if e.get("water") is True:
-                    ref_t = eff_end
+                        cook_times.append(en_t)
+                    doing_s = str(e.get("doing") or "")
+                    if any(w in doing_s for w in wash_words):
+                        wash_times.append(en_t)
+                if en_t <= flat and e.get("water") is True:
                     if at_home is False:
-                        refill_rows.append((ref_t, 20.0, "clean"))
+                        refill_rows.append((en_t, 20.0, "clean"))
                     else:
                         txt = "%s %s" % (e.get("doing") or "", e.get("result") or "")
                         q = "clean" if any(w in txt for w in weathering.WATER_BOIL_WORDS) else "raw_rain"
-                        refill_rows.append((ref_t, 15.0, q))
+                        refill_rows.append((en_t, 15.0, q))
             cur_day += datetime.timedelta(days=1)
 
-        if awake_spans:
-            awake_spans.sort(key=lambda pair: pair[0])
-            merged: list[tuple[datetime.datetime, datetime.datetime]] = [awake_spans[0]]
-            for s, e in awake_spans[1:]:
-                ps, pe = merged[-1]
-                if s <= pe:
-                    if e > pe:
-                        merged[-1] = (ps, e)
-                else:
-                    merged.append((s, e))
-            for s, e in merged:
-                t = s
-                while t < e:
-                    nxt = min(t.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(hours=1), e)
-                    hrs = (nxt - t).total_seconds() / 3600.0
-                    if hrs > 0:
-                        events.append({"at": nxt, "kind": "consume", "liters": round(hrs * 0.22, 3)})
-                    t = nxt
+        # 按每小时实际在家人次扣基础饮水洗漱：1 人 0.11L/h，2 人 0.18L/h，3 人 0.24L/h
+        for h_dt in sorted(hour_people):
+            n_ppl = len(hour_people[h_dt])
+            rate = 0.11 if n_ppl <= 1 else (0.18 if n_ppl == 2 else 0.24)
+            at_dt = min(h_dt + datetime.timedelta(hours=1), flat)
+            if at_dt >= cutoff:
+                events.append({"at": at_dt, "kind": "consume", "liters": rate})
 
         cook_times.sort()
         last_cook: datetime.datetime | None = None
@@ -3555,6 +3608,14 @@ class ThingStore:
                 continue
             last_cook = ct
             events.append({"at": ct, "kind": "consume", "liters": 1.5})
+
+        wash_times.sort()
+        last_wash: datetime.datetime | None = None
+        for wt in wash_times:
+            if last_wash is not None and (wt - last_wash).total_seconds() < 5400:
+                continue
+            last_wash = wt
+            events.append({"at": wt, "kind": "consume", "liters": 2.5})
 
         refill_rows.sort(key=lambda row: row[0])
         last_ref: datetime.datetime | None = None
@@ -3565,7 +3626,28 @@ class ThingStore:
             events.append({"at": rt, "kind": "refill", "liters": rl, "quality": rq})
 
         events.sort(key=lambda ev: ev["at"])
+        self._water_events_cache = (cache_key, events)
         return events
+
+    def _make_cabin_temp_fn(self, flat: datetime.datetime):
+        """构造统一室内温度函数：海边船屋接入真实柴炉曲线（_cabin_delta_fn），非海边复用 food.room_temp。"""
+        delta_fn = self._cabin_delta_fn(flat)
+        from . import food as food_mod
+        raw_w = self._weather_fn(flat)
+        from . import weather as weather_mod
+        text_of = lambda d: weather_mod.split(raw_w(d))[1]
+
+        def cabin_temp_at(moment: datetime.datetime, home: str, outdoor_temp: float) -> float:
+            if home in weathering.SEA_HOMES:
+                base_c = max(outdoor_temp + 4.5, 3.5)
+                d_val = float(delta_fn(moment)) if delta_fn is not None else 0.0
+                return base_c + max(0.0, d_val)
+            try:
+                return float(food_mod.room_temp(moment, text_of, home))
+            except Exception:
+                return outdoor_temp + 3.0
+
+        return cabin_temp_at
 
     def _weathering(self, items: dict, flat: datetime.datetime, *, base_sig: str = "") -> None:
         homes = self.world.homes() if self.world is not None and hasattr(self.world, "homes") else []
@@ -3586,23 +3668,70 @@ class ThingStore:
         min_tag = fmt_time(flat)
         env_hour_sig = (base_sig, world_rev, w_sig, hour_tag) if base_sig else None
 
-        water_vessels: list[tuple[int, str]] = []
+        # 1) 收集当前住处所有未结束的储水容器，统一走多桶联合时间线 simulate_water_fleet
+        vessel_pairs: list[tuple[str, dict]] = []
+        vessel_ids: set[str] = set()
+        earliest_vessel_dt: datetime.datetime | None = None
         for tid, item in items.items():
             if is_ended(item) is not None or cat_of(item) == CAT_FOOD:
                 continue
             if here and self.where_of(item, flat) not in ("", here):
                 continue
             if weathering.water_vessel_item(item):
-                last_st = (item.get("stages") or [{}])[-1]
-                exp = weathering.exposure_of(str(last_st.get("place") or ""))
-                prio = 0 if exp in ("inside", "sealed") else 1
-                water_vessels.append((prio, tid))
-        water_vessels.sort(key=lambda row: (row[0], row[1]))
-        primary_water_tid = water_vessels[0][1] if water_vessels else ""
-        water_events = self._water_world_events(flat) if primary_water_tid else None
+                vessel_pairs.append((tid, item))
+                vessel_ids.add(tid)
+                for st_row in item.get("stages") or []:
+                    sdt = parse_time(st_row.get("at"))
+                    if sdt is not None and (earliest_vessel_dt is None or sdt < earliest_vessel_dt):
+                        earliest_vessel_dt = sdt
 
+        if vessel_pairs:
+            fleet_key = ("wfleet", base_sig, world_rev, w_sig, min_tag, tuple(sorted(vessel_ids)))
+            fleet_cached = w_cache.get(fleet_key) if base_sig else None
+            if fleet_cached is None:
+                cabin_temp_fn = self._make_cabin_temp_fn(flat)
+                w_events = self._water_world_events(flat, here=here, start_dt=earliest_vessel_dt)
+                fleet_states = weathering.simulate_water_fleet(
+                    vessel_pairs, flat, day_text, home_at,
+                    fire_lit_fn=fire_lit_fn,
+                    cabin_temp_fn=cabin_temp_fn,
+                    water_events=w_events,
+                )
+                fleet_cached = {
+                    tid: (
+                        weathering.describe(st, food=False),
+                        st.get("moved") if isinstance(st, dict) else None,
+                        st.get("water") if isinstance(st, dict) else None,
+                    )
+                    for tid, st in fleet_states.items()
+                }
+                if base_sig:
+                    w_cache[fleet_key] = fleet_cached
+                    if len(w_cache) > 2048:
+                        w_cache.popitem(last=False)
+            for tid, item in vessel_pairs:
+                row = fleet_cached.get(tid)
+                if not row:
+                    continue
+                text, moved, water_st = row
+                if isinstance(water_st, dict):
+                    item["_water"] = water_st
+                if text:
+                    item["_weather"] = text
+                if moved:
+                    stages = list(item.get("stages") or [])
+                    item["stages"] = stages
+                    at = fmt_time(moved["at"])
+                    note = "%d 级风把它吹%s（程序按天气算的）" % (moved["wind"], "进海里了" if moved["sea"] else "到角落里了")
+                    last = stages[-1] if stages else {}
+                    place = "海里（被风吹落的）" if moved["sea"] else "%s·角落（被风吹过去的）" % str(last.get("place") or "外头").split("·")[0]
+                    stages.append({"at": at, "what": "挪地方", "place": place, "holder": "", "by": "",
+                                   "state": "被 %d 级风吹%s" % (moved["wind"], "进海里了" if moved["sea"] else "到角落里了"),
+                                   "note": note, "_auto": True})
+
+        # 2) 其余非储水桶物品走原逐件高速缓存通道
         for tid, item in items.items():
-            if is_ended(item) is not None:
+            if tid in vessel_ids or is_ended(item) is not None:
                 continue
             if here and self.where_of(item, flat) not in ("", here):
                 continue
@@ -3633,42 +3762,36 @@ class ThingStore:
                     if patched is not None:
                         sim_item = dict(item, stages=patched)
             food = cat_of(item) == CAT_FOOD
-            is_water_vessel = (not food) and weathering.water_vessel_item(sim_item)
             cached_hit = None
             if env_hour_sig is not None:
                 h_key = ("h", env_hour_sig, tid)
-                cached_hit = w_cache.get(h_key) if not is_water_vessel else None
+                cached_hit = w_cache.get(h_key)
                 if cached_hit is None:
                     m_key = ("m", base_sig, world_rev, w_sig, min_tag, tid)
                     cached_hit = w_cache.get(m_key)
             if cached_hit is not None:
-                text, moved, water_st = cached_hit
+                text, moved = cached_hit
             else:
-                ckpt_key = (env_hour_sig, tid, food) if (env_hour_sig is not None and not is_water_vessel) else None
+                ckpt_key = (env_hour_sig, tid, food) if env_hour_sig is not None else None
                 state = weathering.simulate(
                     sim_item, flat, day_text, home_at, food=food, fire_lit_fn=fire_lit_fn,
-                    water_events=(water_events if tid == primary_water_tid else None),
                     _ckpt_store=ckpt_store if ckpt_key is not None else None,
                     _ckpt_key=ckpt_key,
                 )
                 text = weathering.describe(state, food=food)
                 moved = state.get("moved") if isinstance(state, dict) else None
-                water_st = state.get("water") if isinstance(state, dict) else None
                 if env_hour_sig is not None:
                     is_stable_hour = (
                         not moved
-                        and not is_water_vessel
                         and isinstance(state, dict)
                         and float(state.get("wet") or 0.0) == 0.0
                         and "fuel_state" not in state
                         and not text
                     )
                     store_key = ("h", env_hour_sig, tid) if is_stable_hour else ("m", base_sig, world_rev, w_sig, min_tag, tid)
-                    w_cache[store_key] = (text, moved, water_st)
+                    w_cache[store_key] = (text, moved)
                     if len(w_cache) > 2048:
                         w_cache.popitem(last=False)
-            if isinstance(water_st, dict):
-                item["_water"] = water_st
             if not text:
                 continue
             item["_weather"] = text
@@ -3687,16 +3810,19 @@ class ThingStore:
                                    "note": note, "_auto": True})
 
     def water_summary(self, view: View | None, now: datetime.datetime) -> dict:
-        """汇总当前住处所有真实储水容器（things + weathering 现算）的水量、水质、结冰与露天暴露实况。"""
+        """汇总当前住处所有真实储水容器（things + weathering 现算）的水量、水质、结冰、翻倒与露天暴露实况。"""
         flat = now.replace(tzinfo=None)
         if view is None:
             view = self.view(flat)
         vessels: list[dict] = []
         clean_l = 0.0
         raw_rain_l = 0.0
+        frozen_usable_l = 0.0
         total_cap = 0.0
+        has_room_l = 0.0
         salty_vessels: list[dict] = []
         frozen_vessels: list[dict] = []
+        tipped_vessels: list[dict] = []
         outdoor_vessels: list[dict] = []
         for item in self._local_items(view.values(), flat):
             if is_ended(item) is not None or cat_of(item) == CAT_FOOD:
@@ -3723,11 +3849,15 @@ class ThingStore:
                 "open_lid": bool(wst.get("open_lid")),
                 "exposure": str(wst.get("exposure") or "inside"),
                 "moved": wst.get("moved"),
+                "tied": int(wst.get("tied") or 0),
             }
             vessels.append(row)
             total_cap += row["cap"]
             if row["moved"] and row["moved"].get("sea"):
                 salty_vessels.append(row)
+                continue
+            if row["moved"]:
+                tipped_vessels.append(row)
                 continue
             if row["exposure"] in ("open", "semi", "covered"):
                 outdoor_vessels.append(row)
@@ -3735,8 +3865,11 @@ class ThingStore:
                 frozen_vessels.append(row)
             if row["quality"] == "salty" and row["liters"] > 0.05:
                 salty_vessels.append(row)
-            elif row["ice"] < 0.7:
-                if row["quality"] == "clean":
+            else:
+                has_room_l += max(0.0, row["cap"] - row["liters"])
+                if row["ice"] >= 0.7 and row["liters"] > 0.05:
+                    frozen_usable_l += row["liters"]
+                elif row["quality"] == "clean":
                     clean_l += row["liters"]
                 elif row["quality"] == "raw_rain":
                     raw_rain_l += row["liters"]
@@ -3746,17 +3879,21 @@ class ThingStore:
             "vessels": vessels,
             "clean_l": round(clean_l, 1),
             "raw_rain_l": round(raw_rain_l, 1),
+            "frozen_usable_l": round(frozen_usable_l, 1),
             "usable_l": round(usable_l, 1),
             "total_cap_l": round(total_cap, 1),
+            "has_room_l": round(has_room_l, 1),
             "salty_vessels": salty_vessels,
             "frozen_vessels": frozen_vessels,
+            "tipped_vessels": tipped_vessels,
             "outdoor_vessels": outdoor_vessels,
-            "empty_all": has_v and usable_l <= 0.5,
+            "empty_all": has_v and (usable_l + frozen_usable_l) <= 0.5,
+            "all_frozen": has_v and usable_l <= 0.5 and frozen_usable_l > 0.5,
             "low_clean": has_v and clean_l <= 6.0,
         }
 
     def water_status_text(self, view: View | None, now: datetime.datetime, *, for_step: bool = False) -> str:
-        """聊天与补写共用的淡水桶实况一句话（纯源于真实储水物品，无储水桶时返回空）。"""
+        """聊天与补写共用的淡水桶实况一句话：聊天不给精确升数（自然手感），补写保留精确升数。"""
         s = self.water_summary(view, now)
         if not s["vessels"]:
             return ""
@@ -3765,6 +3902,9 @@ class ThingStore:
             tag = "%s（%s，在%s）" % (v["name"], v["id"], v["place"] or "船舱")
             if v["moved"] and v["moved"].get("sea"):
                 parts.append("%s被狂风刮进海里灌满海水了" % tag)
+                continue
+            if v["moved"]:
+                parts.append("%s被大风吹翻滚到角落了，须先扶起挪回" % tag)
                 continue
             lit = v["liters"]
             cap = max(1.0, v["cap"])
@@ -3790,10 +3930,15 @@ class ThingStore:
                 ice_s = "，已冻实须搬回化冻"
             elif v["ice"] >= 0.25:
                 ice_s = "，桶面结了薄冰"
-            parts.append("%s现余约 %.0f 升（%s，%s%s）" % (tag, lit, amt, q, ice_s))
+            if for_step:
+                parts.append("%s现余约 %.0f 升（%s，%s%s）" % (tag, lit, amt, q, ice_s))
+            else:
+                parts.append("%s里还有%s%s%s" % (tag, amt, q, ice_s))
         tail = ""
         if s["empty_all"]:
             tail = "；眼下家里已经彻底没有可饮用做饭的淡水了，不能直接熬粥、煮汤或泡茶，得先啃不用水的干粮或去打水"
+        elif s["all_frozen"]:
+            tail = "；眼下桶里的淡水全都冻实了，化开前暂不能直接舀水熬粥或泡茶，得先搬回船舱/炉边化冻"
         elif s["clean_l"] <= 0.5 and s["raw_rain_l"] > 0.5:
             tail = "；眼下没有可直接生喝的干净淡水，生雨水必须先滤净烧开再用"
         elif s["low_clean"] and for_step:

@@ -912,7 +912,7 @@ class ContextPageApi:
                     fields = {}
                     for key in (
                         "place", "doing", "public", "start", "end", "training", "steps",
-                        "importance", "send_msg", "msg_at", "msg_purpose", "result", "mood",
+                        "importance", "send_msg", "msg_at", "msg_purpose", "result", "mood", "water",
                     ):
                         if body.get(key) is not None:
                             fields[key] = body.get(key)
@@ -944,6 +944,7 @@ class ContextPageApi:
                         "training": body.get("training"),
                         "seen_by": body.get("seen_by") or [],
                         "things": things,
+                        **({"water": True} if body.get("water") is True else {}),
                         "source": "manual",
                     }))
                     world.note_manual()
@@ -1402,6 +1403,20 @@ class ContextPageApi:
                         cont_parent = store.container_item_of(item, shelf) if end is None else None
                         cap = things_mod.capacity_of(item)
                         contained_items = children_by_cont.get(str(item.get("id") or ""), []) if end is None else []
+                        raw_water = item.get("_water") if isinstance(item.get("_water"), dict) else None
+                        water_out = None
+                        if raw_water is not None:
+                            mv_w = raw_water.get("moved")
+                            water_out = {
+                                "cap": raw_water.get("cap"),
+                                "liters": raw_water.get("liters"),
+                                "quality": raw_water.get("quality"),
+                                "ice": raw_water.get("ice"),
+                                "ice_from": raw_water["ice_from"].strftime("%Y-%m-%d %H:%M") if hasattr(raw_water.get("ice_from"), "strftime") else (raw_water.get("ice_from") or ""),
+                                "open_lid": bool(raw_water.get("open_lid")),
+                                "exposure": raw_water.get("exposure") or "",
+                                "moved": ({"at": mv_w["at"].strftime("%Y-%m-%d %H:%M") if hasattr(mv_w.get("at"), "strftime") else str(mv_w.get("at") or ""), "wind": mv_w.get("wind"), "sea": bool(mv_w.get("sea"))} if isinstance(mv_w, dict) else None),
+                            }
                         obj_rows.append({
                             "id": item.get("id"),
                             "name": item.get("name"),
@@ -1412,6 +1427,8 @@ class ContextPageApi:
                             "opened": item.get("_opened") or None,
                             "secret": store.is_secret(item),
                             "weather": item.get("_weather") or "",
+                            "water_capacity_l": item.get("water_capacity_l"),
+                            "water": water_out,
                             "owner": owner,
                             "owner_label": self._thing_who(life, owner) if owner else "",
                             "origin": item.get("origin") or "",
@@ -1446,12 +1463,26 @@ class ContextPageApi:
                     obj_rows.sort(key=lambda x: str(x.get("created") or ""))
                     future = self._things_future(life, store, shelf, now)
                     bots = list(life.enabled_bots() or [])
+                    w_sum_raw = store.water_summary(shelf, now) if hasattr(store, "water_summary") else None
+                    w_sum_out = None
+                    if isinstance(w_sum_raw, dict) and w_sum_raw.get("vessels"):
+                        w_sum_out = {
+                            "clean_l": w_sum_raw.get("clean_l"),
+                            "raw_rain_l": w_sum_raw.get("raw_rain_l"),
+                            "frozen_usable_l": w_sum_raw.get("frozen_usable_l"),
+                            "usable_l": w_sum_raw.get("usable_l"),
+                            "total_cap_l": w_sum_raw.get("total_cap_l"),
+                            "empty_all": bool(w_sum_raw.get("empty_all")),
+                            "all_frozen": bool(w_sum_raw.get("all_frozen")),
+                            "low_clean": bool(w_sum_raw.get("low_clean")),
+                        }
                     return {
                         "now": now.strftime("%Y-%m-%d %H:%M:%S"),
                         "home": here_home,
                         "homes": list(dict.fromkeys(str(r["home"]) for r in home_rows)),
                         "items": items,
                         "future": future,
+                        "water_summary": w_sum_out,
                         "kinds": [{"key": k, "hours": v[0], "word": v[1]} for k, v in things_mod.KINDS.items()],
                         "keeps": list(things_mod.KEEPS),
                         "spots": list(things_mod.SPOTS),
@@ -1528,7 +1559,8 @@ class ContextPageApi:
                     cat = things_mod.CAT_ITEM if body.get("cat") == things_mod.CAT_ITEM else things_mod.CAT_FOOD
                     item, why = store.create(body.get("name"), body.get("kind"), body.get("origin"), sources, stage, stamp,
                                              cat=cat, look=body.get("look") or "", owner=body.get("owner") or "",
-                                             inside=body.get("inside") or "", capacity=body.get("capacity"))
+                                             inside=body.get("inside") or "", capacity=body.get("capacity"),
+                                             water_capacity_l=body.get("water_capacity_l"))
                     if item is not None:
                         tid = item["id"]
                         # 网页上加的菜：用料各补一步用掉（东西用什么做的只是来历，不补）
@@ -1566,7 +1598,8 @@ class ContextPageApi:
                     sources = [x for x in (keep(t) for t in body["from"]) if x]
                 why = store.update_item(tid, name=body.get("name"), kind=body.get("kind"), origin=body.get("origin"),
                                         sources=sources, look=body.get("look"), owner=body.get("owner"), now=stamp,
-                                        inside=body.get("inside"), capacity=body.get("capacity")) if tid else "没有这一件"
+                                        inside=body.get("inside"), capacity=body.get("capacity"),
+                                        water_capacity_l=body.get("water_capacity_l")) if tid else "没有这一件"
             elif action == "update_stage":
                 fields = dict(body.get("fields") or {})
                 if fields.get("at"):
