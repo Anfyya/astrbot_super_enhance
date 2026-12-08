@@ -31,6 +31,12 @@ import re
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlparse
+
+try:
+    import httpx
+except Exception:  # pragma: no cover
+    httpx = None
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
@@ -47,8 +53,11 @@ DATA_IMAGE = re.compile(
     re.IGNORECASE,
 )
 RAW_DATA_IMAGE = re.compile(r"data:(image/[\w.+-]+);base64,([A-Za-z0-9+/=]+)", re.IGNORECASE)
-URL_IMAGE = re.compile(r"!\[" + _MD_ALT + r"\]\(\s*(https?://[^)\s]+)\s*\)")
+URL_IMAGE = re.compile(r"!\[" + _MD_ALT + r"\]\(\s*<?(https?://[^)\s>]+)>?(?:\s+[^)]*)?\s*\)", re.IGNORECASE)
+BARE_URL_IMAGE = re.compile(r"^https?://\S+$", re.IGNORECASE)
 ANY_IMAGE = re.compile(r"!\[" + _MD_ALT + r"\]\([^)]*\)")
+MAX_URL_IMAGES = 4
+MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
 ID_RE = re.compile(r"img\d+", re.IGNORECASE)
 SENT_KEEP_SECONDS = 30 * 60  # 主人发过的图，半小时内还算「刚发的」
 SENT_MAX = 4  # 每个会话记最近几张
@@ -376,6 +385,107 @@ class ImageGenFeature:
                 found.append((m.group(1).lower(), re.sub(r"\s+", "", m.group(2))))
         return found
 
+    @staticmethod
+    def image_urls_in(message) -> list[str]:
+        """回复里的 HTTP(S) 图片链接：覆盖正文 markdown 图片、整段裸图片链接、多模态 image_url 及 message.images。"""
+        urls: list[str] = []
+        seen: set[str] = set()
+
+        def _add(raw_url) -> None:
+            u = str(raw_url or "").strip()
+            if u.startswith("<") and u.endswith(">"):
+                u = u[1:-1].strip()
+            if not re.match(r"^https?://\S+$", u, re.IGNORECASE):
+                return
+            if u not in seen and len(urls) < MAX_URL_IMAGES:
+                seen.add(u)
+                urls.append(u)
+
+        raw_content = getattr(message, "content", None)
+        parts: list[str] = []
+        if isinstance(raw_content, list):
+            for part in raw_content:
+                if isinstance(part, dict):
+                    ptype = part.get("type")
+                    if ptype == "text":
+                        parts.append(str(part.get("text") or ""))
+                    elif ptype == "image_url":
+                        u = part.get("image_url")
+                        u = u.get("url") if isinstance(u, dict) else u
+                        _add(u)
+                elif isinstance(part, str):
+                    parts.append(part)
+        elif raw_content:
+            parts.append(str(raw_content))
+
+        text = "\n".join(parts)
+        for m in URL_IMAGE.finditer(text):
+            _add(m.group(1))
+        stripped = text.strip()
+        if not urls and stripped and BARE_URL_IMAGE.match(stripped):
+            _add(stripped)
+
+        extra = getattr(message, "images", None) or (getattr(message, "model_extra", None) or {}).get("images") or []
+        for item in extra if isinstance(extra, list) else []:
+            if isinstance(item, str):
+                _add(item)
+                continue
+            url = item.get("image_url") if isinstance(item, dict) else getattr(item, "image_url", None)
+            if url is None:
+                url = item.get("url") if isinstance(item, dict) else getattr(item, "url", None)
+            url = url.get("url") if isinstance(url, dict) else (getattr(url, "url", None) or url)
+            _add(url)
+        return urls
+
+    @staticmethod
+    def _same_origin(url: str, base_url) -> bool:
+        try:
+            a = urlparse(str(url or ""))
+            b = urlparse(str(base_url or ""))
+            return bool(a.scheme and a.netloc and a.scheme.lower() == b.scheme.lower() and a.netloc.lower() == b.netloc.lower())
+        except Exception:
+            return False
+
+    async def _download_image_url(self, url: str, client, timeout: float,
+                                  fmt_mime: str = "") -> tuple[tuple[str, str] | None, str]:
+        """下载 HTTP(S) 图片链接并校验二进制图片魔数；默认不带上游 API Key，仅同源 401/403 时回退使用 client._client。"""
+        dl_timeout = max(5.0, min(30.0, float(timeout or 20.0)))
+
+        async def _fetch(http_client) -> tuple[int, bytes, str, str]:
+            async with http_client.stream("GET", url, timeout=dl_timeout, follow_redirects=True) as r:
+                ctype = str(r.headers.get("content-type") or "").split(";")[0].strip().lower()
+                clen = str(r.headers.get("content-length") or "").strip()
+                if clen.isdigit() and int(clen) > MAX_DOWNLOAD_BYTES:
+                    return r.status_code, b"", ctype, "图片体积超过上限（>%dMB）" % (MAX_DOWNLOAD_BYTES // (1024 * 1024))
+                buf = bytearray()
+                async for chunk in r.aiter_bytes():
+                    buf.extend(chunk)
+                    if len(buf) > MAX_DOWNLOAD_BYTES:
+                        return r.status_code, b"", ctype, "图片体积超过上限（>%dMB）" % (MAX_DOWNLOAD_BYTES // (1024 * 1024))
+                return r.status_code, bytes(buf), ctype, ""
+
+        try:
+            if httpx is not None:
+                async with httpx.AsyncClient(follow_redirects=True) as clean_http:
+                    status, data, ctype, size_err = await asyncio.wait_for(_fetch(clean_http), timeout=dl_timeout + 2.0)
+                if status in (401, 403) and hasattr(client, "_client") and self._same_origin(url, getattr(client, "base_url", "")):
+                    status, data, ctype, size_err = await asyncio.wait_for(_fetch(client._client), timeout=dl_timeout + 2.0)
+            elif hasattr(client, "_client"):
+                status, data, ctype, size_err = await asyncio.wait_for(_fetch(client._client), timeout=dl_timeout + 2.0)
+            else:
+                return None, "缺少 httpx 客户端，无法拉取图片链接"
+        except Exception as e:
+            return None, "下载图片链接失败（%s）" % (str(e)[:80] or type(e).__name__)
+
+        if size_err:
+            return None, size_err
+        if status != 200 or not data:
+            return None, "下载图片链接失败（HTTP %s）" % status
+        mime = mime_of(data)
+        if not mime:
+            return None, "链接内容不是有效图片（content-type=%s，%d 字节）" % (ctype or "未知", len(data))
+        return (mime or fmt_mime, base64.b64encode(data).decode()), ""
+
     # ---------- 工具 ----------
 
     @staticmethod
@@ -420,12 +530,12 @@ class ImageGenFeature:
             if m:
                 out.append((m.group(1).lower(), re.sub(r"\s+", "", m.group(2))))
                 continue
-            if url.startswith("http") and hasattr(client, "_client"):
-                dl_timeout = min(30.0, max(1.0, left))
-                r = await asyncio.wait_for(client._client.get(url, timeout=dl_timeout), timeout=dl_timeout)
-                if r.status_code == 200 and r.content:
-                    mime = mime_of(r.content) or fmt_mime or "image/png"
-                    out.append((mime, base64.b64encode(r.content).decode()))
+            if url.lower().startswith(("http://", "https://")):
+                item_img, err = await self._download_image_url(url, client, left, fmt_mime=fmt_mime)
+                if item_img is not None:
+                    out.append(item_img)
+                elif err:
+                    logger.warning("[super_enhance/image] Images API 图片链接拉取失败（%s）：%s", url[:120], err)
         return out
 
     @staticmethod
@@ -454,7 +564,7 @@ class ImageGenFeature:
         )
 
     async def _ask_chat(self, client, model: str, prompt_text: str, refs: list, want: str, left: float,
-                        extra_body: dict) -> tuple[list, str, dict]:
+                        extra_body: dict) -> tuple[list, str, dict, list[str]]:
         content = [{"type": "text", "text": prompt_text}] + [
             {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mime, b64)}} for mime, b64 in refs
         ]
@@ -465,9 +575,22 @@ class ImageGenFeature:
             eb["size"] = want
         if eb:
             kwargs["extra_body"] = eb
+        t_req = time.time()
         resp = await asyncio.wait_for(client.chat.completions.create(**kwargs), timeout=left)
         message = resp.choices[0].message
-        return self.images_in(message), str(message.content or ""), self._usage_dict(resp)
+        found = self.images_in(message)
+        dl_errs: list[str] = []
+        if not found:
+            urls = self.image_urls_in(message)
+            for u in urls:
+                rem = max(5.0, min(30.0, left - (time.time() - t_req)))
+                got, err = await self._download_image_url(u, client, rem)
+                if got is not None:
+                    found.append(got)
+                elif err:
+                    dl_errs.append(err)
+                    logger.warning("[super_enhance/image] Chat 接口图片链接拉取失败（%s）：%s", u[:120], err)
+        return found, str(message.content or ""), self._usage_dict(resp), dl_errs
 
     async def _call_images(self, client, model: str, prompt_text: str, refs: list, img_size: str,
                            quality: str, left: float, extra_body: dict) -> tuple[list, str, dict]:
@@ -558,6 +681,7 @@ class ImageGenFeature:
             extra_body = self._extra_body_of(provider)
             sent_extra = dict(extra_body)
             t0 = time.time()
+            dl_errs: list[str] = []
             try:
                 if pid in self._images_api_pids:
                     found, text, usage, sent_extra = await self._ask_images_compat(
@@ -565,7 +689,7 @@ class ImageGenFeature:
                     )
                 else:
                     try:
-                        found, text, usage = await self._ask_chat(client, model, prompt_text, refs, want, left, extra_body)
+                        found, text, usage, dl_errs = await self._ask_chat(client, model, prompt_text, refs, want, left, extra_body)
                     except Exception as e:
                         if self._needs_images_api(e) and hasattr(client, "images"):
                             self._images_api_pids.add(pid)
@@ -588,9 +712,12 @@ class ImageGenFeature:
                     logger.info("[super_enhance/image] [%s] 主模型没呈现出来，用备用的 %s 呈现好了", bot, pid)
                 return found, pid, why, usage, sent_extra
             said = " ".join(ANY_IMAGE.sub("", text).split())[:120]
-            logger.info("[super_enhance/image] [%s] %s 没给图（usage=%s）：%s", bot, pid, usage or "none", said or "（空）")
-            if URL_IMAGE.search(text):
-                why.append("%s 给的是图片链接，这个工具只认直接给出的图" % pid)
+            detail = said or (("图片链接拉取失败：" + "；".join(dl_errs[:2])) if dl_errs else "（空）")
+            logger.info("[super_enhance/image] [%s] %s 没给图（usage=%s）：%s", bot, pid, usage or "none", detail)
+            if dl_errs:
+                why.append("%s 返回了图片链接但拉取失败（%s）" % (pid, dl_errs[0]))
+            elif URL_IMAGE.search(text):
+                why.append("%s 给的是图片链接但未能拉取" % pid)
             else:
                 why.append("%s 没给图%s" % (pid, "，它说：%s" % said if said else "（多半是提示词被拦了）"))
         return [], "", why, {}, {}
