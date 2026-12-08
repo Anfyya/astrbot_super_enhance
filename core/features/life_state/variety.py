@@ -2590,6 +2590,10 @@ def _eval_item_gates(
             mult *= wm
             notes.extend(wn)
 
+    if "water_collect" in (item.get("tags") or ()) and ctx.get("has_weather"):
+        if int(ctx.get("max_wind") or 0) >= 6:
+            gates.append(("wind_salty_rain", "hard", "海风≥6级会卷咸浪沫进桶，不宜接雨水"))
+
     # ⑥ 库存/金钱/船长联动
     if ctx.get("has_inventory"):
         wood_kg = float(ctx.get("wood_kg") or 0.0)

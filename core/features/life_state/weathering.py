@@ -75,6 +75,14 @@ RESET_WASH = ("洗", "冲干净", "冲了", "雨水冲刷", "淡水冲")
 RESET_ALL = ("买回来", "收到", "做好了", "开始做", "原来就有")
 CONDITION_FLAGS = ("rain_cover", "ventilated", "off_ground", "split", "fuel_safe", "saltwater", "treated", "rotten", "sealed")
 STOVE_WOOD_KINDS = ("燃柴", "薪柴", "引火料")
+WATER_VESSEL_KINDS = ("储水桶", "淡水桶", "水缸", "储水缸", "接水桶", "水桶")
+WATER_LID_CLOSED_WORDS = ("盖严", "盖好", "盖着", "盖上", "扣盖", "扣严", "加盖", "拧紧", "密封", "苫盖", "遮严", "盖紧")
+WATER_LID_OPEN_WORDS = ("敞着", "敞口", "掀盖", "揭盖", "打开盖", "没盖", "未盖", "无盖", "接雨", "接雨水", "接雪")
+WATER_EMPTY_WORDS = ("倒掉", "倒空", "倒进海", "泼掉", "清空", "涮净", "刷净", "刷干净", "洗净桶", "空桶", "已空", "见底了", "用光了", "用完了")
+WATER_REFILL_WORDS = ("打满", "装满", "灌满", "倒满", "添满", "补满", "盛满", "倒进", "新打", "打回", "拎回", "装了", "添了", "补了", "灌了")
+WATER_BOIL_WORDS = ("烧开", "煮沸", "滚开", "滤净烧开", "凉白开", "煮开")
+WATER_THAW_WORDS = ("化冻", "化开", "融化", "浇化")
+_WATER_LITERS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:升|L\b)", re.IGNORECASE)
 STRUCTURED_FUEL_CUTOFF = "2026-11-18 12:00"
 FUEL_WORDS = ("柴火", "干柴", "湿柴", "薪柴", "木柴", "主柴", "细柴", "碎柴", "柴料", "漂流木", "海漂木", "浮木", "引火料", "引火柴", "引火细料", "枯枝", "修枝木", "实木边料")
 CONDITION_VALUES = {
@@ -191,6 +199,153 @@ def fuel_item(item: dict) -> bool:
             if isinstance(w, dict) and ("fuel_source" in w or "fuel_state" in w or "fuel_wet" in w):
                 return True
     return False
+
+
+def water_vessel_item(item: dict) -> bool:
+    """储水容器识别：仅认精确结构化 kind（储水桶/淡水桶/水缸等）、显式 purpose='water' 或 water_capacity_l>0，绝不误判煤油桶/铁桶柴炉/废铁桶。"""
+    if not isinstance(item, dict):
+        return False
+    cap_raw = item.get("water_capacity_l")
+    if isinstance(cap_raw, (int, float)) and not isinstance(cap_raw, bool) and cap_raw > 0:
+        return True
+    raw_kind = re.sub(r"\s+", "", str(item.get("kind") or ""))
+    if raw_kind in WATER_VESSEL_KINDS:
+        return True
+    for stage in item.get("stages") or []:
+        if isinstance(stage, dict) and str(stage.get("purpose") or "").strip() == "water":
+            return True
+    return False
+
+
+def water_capacity_of(item: dict) -> float:
+    """储水容器满容（升）：优先读取 water_capacity_l，水缸默认 50L，标准储水桶默认 30L。"""
+    cap_raw = item.get("water_capacity_l") if isinstance(item, dict) else None
+    if isinstance(cap_raw, (int, float)) and not isinstance(cap_raw, bool) and cap_raw > 0:
+        return float(max(2.0, min(500.0, cap_raw)))
+    label = "%s %s" % (item.get("name") or "", item.get("kind") or "")
+    if "缸" in label:
+        return 50.0
+    if "盆" in label or "小桶" in label:
+        return 15.0
+    return 30.0
+
+
+def _mix_water_quality(cur_l: float, cur_q: str, add_l: float, add_q: str) -> str:
+    """真实混水物理：任何咸水混入或未倒空咸桶续水仍为咸水；任何生雨水混入干净水整桶降级为生雨水。"""
+    if cur_l + add_l <= 0.05:
+        return "empty"
+    if cur_l <= 0.2:
+        return add_q
+    if add_l <= 0.05:
+        return cur_q
+    if cur_q == "salty" or add_q == "salty":
+        return "salty"
+    if cur_q == "raw_rain" or add_q == "raw_rain":
+        return "raw_rain"
+    return "clean"
+
+
+def _apply_water_stage(wst: dict, text: str, stage: dict, index: int, exposure: str, conditions: dict) -> None:
+    """将储水桶某一步 stage（装水/倒空/烧开/化冻/开关盖）应用到物理状态。"""
+    cap = wst["cap"]
+    if asserted(text, WATER_LID_OPEN_WORDS):
+        wst["open_lid"] = True
+    elif asserted(text, WATER_LID_CLOSED_WORDS) or conditions.get("sealed") or conditions.get("rain_cover"):
+        wst["open_lid"] = False
+    elif index == 1:
+        wst["open_lid"] = exposure in ("open", "semi")
+    elif exposure in ("inside", "sealed") and asserted(text, ("拎进", "搬进", "收回", "拿进", "放回")):
+        wst["open_lid"] = False
+
+    did_empty = False
+    if asserted(text, WATER_EMPTY_WORDS):
+        wst["liters"] = 0.0
+        wst["quality"] = "empty"
+        wst["ice"] = 0.0
+        wst["ice_from"] = None
+        wst["salt_in"] = 0.0
+        wst["open_dust_h"] = 0.0
+        did_empty = True
+
+    if asserted(text, WATER_BOIL_WORDS) and wst["liters"] > 0.05:
+        if wst["quality"] == "raw_rain":
+            wst["quality"] = "clean"
+            wst["open_dust_h"] = 0.0
+        wst["ice"] = 0.0
+        wst["ice_from"] = None
+
+    if asserted(text, WATER_THAW_WORDS):
+        wst["ice"] = 0.0
+        wst["ice_from"] = None
+
+    explicit_refill = asserted(text, WATER_REFILL_WORDS)
+    is_rain_fill = ("雨水" in text or "接雨" in text) and not asserted(text, WATER_BOIL_WORDS)
+    if explicit_refill:
+        m_lit = _WATER_LITERS_RE.search(text)
+        if m_lit:
+            add_l = float(m_lit.group(1))
+        elif any(w in text for w in ("满桶", "打满", "装满", "灌满", "倒满", "添满", "补满", "盛满")):
+            add_l = cap
+        elif "半桶" in text:
+            add_l = cap * 0.5
+        else:
+            add_l = min(cap, 20.0)
+        add_q = "raw_rain" if is_rain_fill else "clean"
+        if any(w in text for w in ("满桶", "打满", "装满", "灌满", "倒满", "添满", "补满", "盛满")):
+            new_l = cap
+            new_q = _mix_water_quality(wst["liters"], wst["quality"], max(0.1, cap - wst["liters"]), add_q)
+        else:
+            new_l = min(cap, wst["liters"] + add_l)
+            new_q = _mix_water_quality(wst["liters"], wst["quality"], add_l, add_q)
+        wst["liters"] = new_l
+        wst["quality"] = new_q
+        if new_q == "clean":
+            wst["salt_in"] = 0.0
+            wst["open_dust_h"] = 0.0
+    elif index == 1 and not did_empty:
+        m_lit = _WATER_LITERS_RE.search(text)
+        if "空" in text and not any(w in text for w in ("不空", "没空")):
+            wst["liters"] = 0.0
+            wst["quality"] = "empty"
+        elif m_lit:
+            wst["liters"] = min(cap, float(m_lit.group(1)))
+            wst["quality"] = "raw_rain" if is_rain_fill else ("clean" if wst["liters"] > 0.05 else "empty")
+        elif "半桶" in text:
+            wst["liters"] = cap * 0.5
+            wst["quality"] = "raw_rain" if is_rain_fill else "clean"
+        else:
+            wst["liters"] = cap
+            wst["quality"] = "raw_rain" if is_rain_fill else "clean"
+
+
+def _apply_water_world_event(wst: dict, ev: dict, exposure: str, moved) -> None:
+    """将来自 world 时间线的用水消耗或 water:true 补水事件应用到主储水桶。"""
+    kind = ev.get("kind")
+    if kind == "consume":
+        if moved or exposure == "sea":
+            return
+        if wst["liters"] <= 0.05 or wst["quality"] not in ("clean", "raw_rain") or wst["ice"] >= 0.7:
+            return
+        use_l = max(0.0, float(ev.get("liters") or 0.0))
+        wst["liters"] = max(0.0, wst["liters"] - use_l)
+        if wst["liters"] <= 0.05:
+            wst["liters"] = 0.0
+            wst["quality"] = "empty"
+            wst["ice"] = 0.0
+            wst["ice_from"] = None
+            wst["salt_in"] = 0.0
+            wst["open_dust_h"] = 0.0
+    elif kind == "refill":
+        if moved and moved.get("sea"):
+            return
+        add_l = max(0.0, float(ev.get("liters") or 20.0))
+        add_q = str(ev.get("quality") or "clean")
+        new_q = _mix_water_quality(wst["liters"], wst["quality"], add_l, add_q)
+        wst["liters"] = min(wst["cap"], wst["liters"] + add_l)
+        wst["quality"] = new_q
+        if new_q == "clean":
+            wst["salt_in"] = 0.0
+            wst["open_dust_h"] = 0.0
 
 
 def wood_candidate(item: dict) -> bool:
@@ -521,6 +676,7 @@ def simulate(
     food: bool = False,
     fire_lit_fn=None,
     *,
+    water_events: list[dict] | None = None,
     _ckpt_store: dict | None = None,
     _ckpt_key=None,
 ) -> dict | None:
@@ -541,6 +697,7 @@ def simulate(
     look_text = str(item.get("look") or "")
     material = material_of(name, kind, food)
     fuel = not food and fuel_item(item)
+    water_vessel = not food and not fuel and water_vessel_item(item)
     if fuel:
         material = "木"
     weight = weight_of(name, kind, food)
@@ -549,7 +706,7 @@ def simulate(
     is_cookware = not food and _has(name + " " + kind, COOKWARE_WORDS)
     start = stage_dts[0] if fuel else max(stage_dts[0], flat - datetime.timedelta(days=LOOKBACK_DAYS))
     exposures = {exposure_of(s.get("place"), s.get("spot"), s.get("keep"), s.get("holder"), food=food) for s in stages}
-    if (not fuel and not any(s.get("weather") for s in stages) and exposures <= {"inside", "sealed", "carried"}
+    if (not fuel and not water_vessel and not any(s.get("weather") for s in stages) and exposures <= {"inside", "sealed", "carried"}
             and not any(home_at(dt) in SEA_HOMES for dt in stage_dts) and home_at(flat) not in SEA_HOMES):
         return None
     st = {"wet": 0.0, "wet_from": None, "rust": 0.0, "mold": 0.0, "salt": 0.0, "fade": 0.0, "soaked": False,
@@ -559,6 +716,32 @@ def simulate(
         st["fuel_wet"] = None
         st["seasoning"] = "seasoned"
         st.update(fuel_properties(item, stages))
+    wst: dict | None = None
+    w_ev_list: list[tuple[datetime.datetime, dict]] = []
+    w_ev_idx = 0
+    if water_vessel:
+        wst = {
+            "cap": water_capacity_of(item),
+            "liters": 0.0,
+            "quality": "empty",
+            "ice": 0.0,
+            "ice_from": None,
+            "open_lid": False,
+            "salt_in": 0.0,
+            "open_dust_h": 0.0,
+        }
+        if water_events:
+            for ev in water_events:
+                ev_dt = ev.get("at")
+                if isinstance(ev_dt, str):
+                    ev_dt = _parse(ev_dt)
+                if ev_dt is None or ev_dt < start or ev_dt > flat:
+                    continue
+                if ev.get("kind") == "refill":
+                    if any(abs((sdt - ev_dt).total_seconds()) <= 2700 for sdt in stage_dts):
+                        continue
+                w_ev_list.append((ev_dt, ev))
+            w_ev_list.sort(key=lambda row: row[0])
     place, spot, keep, holder, tied, near_stove, previous_state = "", "", "", "", 0, False, None
     base_exposure = "inside"
     oil_protected_until: datetime.datetime | None = None
@@ -568,7 +751,7 @@ def simulate(
     n_stages = len(stages)
     cur = start
     hour_floor = flat.replace(minute=0, second=0, microsecond=0)
-    can_ckpt = (_ckpt_store is not None and _ckpt_key is not None and stage_dts[-1] <= hour_floor and start <= hour_floor)
+    can_ckpt = (not water_vessel and _ckpt_store is not None and _ckpt_key is not None and stage_dts[-1] <= hour_floor and start <= hour_floor)
     ckpt_saved = False
     if can_ckpt:
         saved = _ckpt_store.get(_ckpt_key)
@@ -678,8 +861,16 @@ def simulate(
                     oil_protected_until = max(oil_protected_until or stage_at, stage_at + datetime.timedelta(days=14))
             if asserted(hold_text, OIL_CARE_WORDS) and stage_at is not None:
                 oil_protected_until = max(oil_protected_until or stage_at, stage_at + datetime.timedelta(days=30))
+            if water_vessel and wst is not None:
+                stage_exp = exposure_of(place, spot, keep, holder, food=food)
+                _apply_water_stage(wst, text, stage, index, stage_exp, conditions)
         if stage_changed:
             base_exposure = exposure_of(place, spot, keep, holder, food=food)
+        if water_vessel and wst is not None:
+            while w_ev_idx < len(w_ev_list) and w_ev_list[w_ev_idx][0] <= cur:
+                ev_exp = "sea" if st["moved"] and st["moved"]["sea"] else base_exposure
+                _apply_water_world_event(wst, w_ev_list[w_ev_idx][1], ev_exp, st["moved"])
+                w_ev_idx += 1
         if can_ckpt and not ckpt_saved and index == n_stages and cur == hour_floor:
             if len(_ckpt_store) > 2048:
                 _ckpt_store.clear()
@@ -695,9 +886,10 @@ def simulate(
         # 若可建整点检查点且尚未到达 hour_floor，保证跳跃停靠在 hour_floor 以便跨分钟 0 误差复用
         stop_cap = hour_floor if (can_ckpt and not ckpt_saved and cur < hour_floor) else flat
         # 0 误差 O(1) 恒静跳跃：
-        # 1) sealed 且干态且非燃料：所有物理量均恒为 0 变化，一步跳至下一个 stage 或 stop_cap
+        # 1) sealed 且干态且非燃料非储水桶：所有物理量均恒为 0 变化，一步跳至下一个 stage 或 stop_cap
         if (
             not fuel
+            and not water_vessel
             and st["wet"] == 0.0
             and st["wet_hours"] == 0.0
             and not st["moved"]
@@ -705,9 +897,10 @@ def simulate(
         ):
             cur = min(next_stage_dt, stop_cap)
             continue
-        # 2) inside 且干态且非燃料：无极端台风（wind>=10 & rain>=8）时按天闭式推进，结果与逐小时循环严格一致
+        # 2) inside 且干态且非燃料非储水桶：无极端台风（wind>=10 & rain>=8）时按天闭式推进，结果与逐小时循环严格一致
         if (
             not fuel
+            and not water_vessel
             and st["wet"] == 0.0
             and st["wet_hours"] == 0.0
             and not st["moved"]
@@ -736,6 +929,8 @@ def simulate(
         nxt = min(cur.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(hours=1), flat)
         if index < n_stages and stage_dts[index] < nxt:
             nxt = stage_dts[index]
+        if water_vessel and w_ev_idx < len(w_ev_list) and w_ev_list[w_ev_idx][0] < nxt:
+            nxt = w_ev_list[w_ev_idx][0]
         dt = (nxt - cur).total_seconds() / 3600.0
         if dt <= 0:
             cur = nxt
@@ -779,6 +974,12 @@ def simulate(
             if fuel:
                 st["fuel_wet"] = 0.85
                 st["saltwater"] = True
+            if water_vessel and wst is not None:
+                wst["liters"] = wst["cap"]
+                wst["quality"] = "salty"
+                wst["salt_in"] = 5.0
+                wst["ice"] = 0.0
+                wst["ice_from"] = None
             st["wet_from"] = st["wet_from"] or cur
             st["salt"] = min(4.0, st["salt"] + 0.3 * dt)
             if material == "铁" and not inherently_rust_free:
@@ -899,18 +1100,103 @@ def simulate(
                 st["swollen"] = True
             if sunny and exposure == "open":
                 st["fade"] += 0.01 * dt
-        # 被风吹走：晾衣绳衣物默认夹牢（gate = 6 + 2 = 8），大件木柴/重物至少 12 级强台风才吹得动
+        # 储水桶逐小时真实物理：降雨/降雪接水与水质降级、海风咸浪沫灌入、露天落灰、微蒸发、零下结冰与入舱/炉边化冻
+        if water_vessel and wst is not None:
+            open_lid = bool(wst["open_lid"])
+            w_catch = 0.0
+            if open_lid:
+                if exposure == "open":
+                    w_catch = 1.0
+                elif exposure == "semi" and wind >= 6:
+                    w_catch = 0.55
+            if rain > 0 and w_catch > 0:
+                gain = (min(rain * 0.9, 6.0) if not is_snow else rain * 0.25) * w_catch * dt
+                if gain > 0.005:
+                    if sea and wind >= 6:
+                        add_q = "salty"
+                        wst["salt_in"] = max(wst["salt_in"], 1.0)
+                    else:
+                        add_q = "raw_rain"
+                    wst["quality"] = _mix_water_quality(wst["liters"], wst["quality"], gain, add_q)
+                    wst["liters"] = min(wst["cap"], wst["liters"] + gain)
+                    if is_snow and temp <= 0.0:
+                        if wst["ice"] < 0.25 and (wst["ice"] + 0.08 * w_catch * dt) >= 0.25 and wst["ice_from"] is None:
+                            wst["ice_from"] = cur
+                        wst["ice"] = min(1.0, wst["ice"] + 0.08 * w_catch * dt)
+            if exposure in ("open", "semi") and open_lid and wst["liters"] > 0.05:
+                if sea and wind >= 6:
+                    spray_fac = 1.0 if exposure == "open" else 0.45
+                    wst["salt_in"] += 0.30 * max(1.0, wind - 4.0) * spray_fac * dt
+                    if wst["salt_in"] >= 0.5:
+                        wst["quality"] = "salty"
+                if exposure == "open" and rain <= 0:
+                    wst["open_dust_h"] += dt
+                    if wst["open_dust_h"] >= 8.0 and wst["quality"] == "clean":
+                        wst["quality"] = "raw_rain"
+                if rain <= 0 and wst["ice"] < 0.25:
+                    evap = (0.04 if sunny else 0.015) * (1.0 + 0.06 * wind) * max(0.3, (temp + 5.0) / 20.0) * dt
+                    wst["liters"] = max(0.0, wst["liters"] - evap)
+                    if wst["liters"] <= 0.05:
+                        wst["liters"] = 0.0
+                        wst["quality"] = "empty"
+                        wst["ice"] = 0.0
+                        wst["ice_from"] = None
+                        wst["salt_in"] = 0.0
+                        wst["open_dust_h"] = 0.0
+            if exposure in ("open", "semi", "covered"):
+                t_env = temp
+            elif stove_active:
+                t_env = max(temp + 14.0, 18.0)
+            else:
+                t_env = max(temp + 4.5, 3.5) if sea else max(temp + 3.0, 2.0)
+            if wst["liters"] > 0.05 and t_env <= -0.5:
+                lid_fac = 0.65 if not open_lid else 1.0
+                fz_rate = max(0.04, (-t_env) * 0.08) * lid_fac
+                if wst["ice"] < 0.25 and (wst["ice"] + fz_rate * dt) >= 0.25 and wst["ice_from"] is None:
+                    wst["ice_from"] = cur
+                wst["ice"] = min(1.0, wst["ice"] + fz_rate * dt)
+            elif wst["ice"] > 0.0 and t_env > 0.5:
+                thaw_rate = 0.55 if stove_active else max(0.05, t_env * 0.06)
+                wst["ice"] = max(0.0, wst["ice"] - thaw_rate * dt)
+                if wst["ice"] < 0.1:
+                    wst["ice"] = 0.0
+                    wst["ice_from"] = None
+        # 被风吹走：晾衣绳衣物默认夹牢（gate = 6 + 2 = 8），大件木柴/重物与装满水的桶至少 12 级强台风才吹得动
         if exposure in ("open", "semi") and not st["moved"]:
-            eff_weight = max(weight, 12) if fuel else weight
+            if fuel:
+                eff_weight = max(weight, 12)
+            elif water_vessel and wst is not None:
+                eff_weight = 12 if wst["liters"] >= 8.0 else 8
+            else:
+                eff_weight = weight
             gate = eff_weight + tied + (2 if exposure == "semi" else 0)
             if wind >= gate:
                 chance = min(0.95, 0.15 * (2.2 ** (wind - gate)))
                 if _hash01(item.get("id"), cur.isoformat()) < chance:
                     into_sea = sea and wind >= 8 and _has(place, ("甲板", "船", "码头", "防波堤", "栏", "木台", "岸边"))
                     st["moved"] = {"at": cur + datetime.timedelta(minutes=30), "wind": wind, "sea": into_sea}
+                    if water_vessel and wst is not None and not into_sea and wst["liters"] > 0.05:
+                        wst["liters"] = 0.0
+                        wst["quality"] = "empty"
+                        wst["ice"] = 0.0
+                        wst["ice_from"] = None
         cur = nxt
     st["material"] = material
     st["rusty_look"] = rusty_look
+    if water_vessel and wst is not None:
+        final_exp = "sea" if st["moved"] and st["moved"]["sea"] else base_exposure
+        if conditions.get("rain_cover") and final_exp in ("open", "semi"):
+            final_exp = "covered"
+        st["water"] = {
+            "cap": round(wst["cap"], 1),
+            "liters": round(wst["liters"], 1),
+            "quality": wst["quality"],
+            "ice": round(wst["ice"], 2),
+            "ice_from": wst["ice_from"],
+            "open_lid": bool(wst["open_lid"]),
+            "exposure": final_exp,
+            "moved": st["moved"],
+        }
     if fuel:
         moisture = st.get("fuel_wet")
         st["fuel_state"] = (
@@ -927,6 +1213,41 @@ def describe(st: dict | None, food: bool = False) -> str:
     if not st:
         return ""
     bits = []
+    water = st.get("water")
+    if isinstance(water, dict):
+        lit = float(water.get("liters") or 0.0)
+        cap = float(water.get("cap") or 30.0)
+        qual = str(water.get("quality") or "empty")
+        ice = float(water.get("ice") or 0.0)
+        open_lid = bool(water.get("open_lid"))
+        moved_w = water.get("moved")
+        if moved_w and moved_w.get("sea"):
+            bits.append("掉海里灌进海水了，捞回来刷净重打前不能用")
+        elif lit <= 0.05 or qual == "empty":
+            bits.append("空桶（没水了）%s" % ("，敞着口" if open_lid else "，盖着盖"))
+        else:
+            ratio = lit / max(1.0, cap)
+            amt_word = (
+                "满桶" if ratio >= 0.85 else
+                "大半桶" if ratio >= 0.55 else
+                "约半桶" if ratio >= 0.35 else
+                "小半桶" if ratio >= 0.2 else
+                "快见底了"
+            )
+            if qual == "clean":
+                q_word = "干净淡水"
+            elif qual == "raw_rain":
+                q_word = "混了生雨水/落灰（须滤净烧开才能喝和做饭）"
+            else:
+                q_word = "灌进海风咸浪沫，发咸变浑（不能喝也不能做饭，只可杂用或倒掉刷净重打）"
+            lid_word = "敞着口" if open_lid else "盖严着"
+            bits.append("现余约 %.0f 升（%s，%s，%s）" % (lit, amt_word, q_word, lid_word))
+            if ice >= 0.7:
+                bits.append("整桶水已冻得厚实，得搬回炉边/舱里化冻才能舀")
+            elif ice >= 0.25:
+                since_ice = water.get("ice_from")
+                tag_ice = "（%s 起低温结冰）" % since_ice.strftime("%m-%d %H:%M") if since_ice else ""
+                bits.append("桶面结了一层薄冰%s" % tag_ice)
     if "fuel_state" in st:
         if st.get("fuel_safe") is False and st.get("fuel_reason"):
             bits.append("木料%s，不宜直接烧火" % st["fuel_reason"])

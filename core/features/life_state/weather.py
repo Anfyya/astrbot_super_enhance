@@ -1081,10 +1081,9 @@ def cabin_temp_info(moment: datetime.datetime, world, text_of, home: str) -> dic
 
 
 def warnings(moment: datetime.datetime, until: datetime.datetime, text_of, home: str) -> list:
-    """这段时间里要提前防着的：起大风、下大雨。"""
+    """未来几小时的客观显著气象变化（纯物理播报，不下达具体家务指令）。"""
     sea = home in SEA_HOMES
-    out_place = "甲板、码头上" if sea else "院子里、屋外"
-    inside = "舱里" if sea else "屋里"
+    out_place = "甲板、码头等露天处" if sea else "院子、屋外等露天处"
     first_wind = {}
     first_rain = None
     first_freeze = None
@@ -1116,31 +1115,29 @@ def warnings(moment: datetime.datetime, until: datetime.datetime, text_of, home:
                 max_plunge,
                 at.strftime("%H:%M"),
                 _deg(low_t),
-                "北风灌港骤冷入冬，得赶紧塞紧船舱漏风板缝、把铁桶柴炉生起来暖舱（stove=\"wood\"）；若还没置办过冬厚衣棉被，就先裹紧现有的薄被毛毯抗寒、白天去旧衣铺或集市淘换御寒衣物铺盖"
-                if sea else "气温断崖下跌，屋里注意取暖",
+                "北风灌港骤冷，屋外寒风刺骨" if sea else "气温断崖下跌，屋外骤冷",
             )
         )
     if first_freeze is not None and sea:
         at, fz_t = first_freeze
         lines.append(
-            "约 %s 起屋外跌破零度（低至约 %s 度）：甲板上敞放的淡水桶盆夜里会结冰，饮用淡水记得趁早拎进船舱；晚间人在舱里活动时正常添柴烧着铁桶柴炉暖舱，等夜深准备歇下时再添柴压小封火门留余温（白天回升到 3 度以上会化冻，港湾海水不封冻）"
+            "约 %s 起屋外跌破零度（低至约 %s 度）：露天水液会结冰，白天回升到 3 度以上会化冻，船舱内与港湾海水不封冻"
             % (at.strftime("%H:%M"), _deg(fz_t))
         )
     if 10 in first_wind:
         at, w = first_wind[10]
-        lines.append("约 %s 起风到 %d 级：%s没系住的东西基本都留不住，%s" % (
+        lines.append("约 %s 起风到 %d 级：%s未系牢的物件会被刮走，%s" % (
             at.strftime("%H:%M"), w, out_place,
-            "船屋会晃得厉害、窗和篷子可能被刮坏，缆绳得加固、得有人盯着；别出海、别下水" if sea else "门窗要关好"))
+            "船屋晃动剧烈、浪大不宜出海下水" if sea else "室外风力危险"))
     elif 8 in first_wind:
         at, w = first_wind[8]
-        lines.append("约 %s 起风到 %d 级：%s没系住的桶、凳子、木箱也会被吹走，%s" % (
-            at.strftime("%H:%M"), w, out_place, "船屋晃得站不稳，柜格里的东西会掉，缆绳要加固；别下水" if sea else "门窗要关好"))
+        lines.append("约 %s 起风到 %d 级：%s未系牢的轻中物件会被吹翻吹走，%s" % (
+            at.strftime("%H:%M"), w, out_place, "船屋晃动明显、不宜下水" if sea else "室外风势很强"))
     elif 6 in first_wind:
         at, w = first_wind[6]
-        lines.append("约 %s 起风到 %d 级：%s晾着没夹好的衣裳、布、纸、空罐会被吹走" % (at.strftime("%H:%M"), w, out_place))
+        lines.append("约 %s 起风到 %d 级：%s未压牢的轻物件会被吹动，海风浪沫易溅上甲板" % (at.strftime("%H:%M"), w, out_place)
+                     if sea else "约 %s 起风到 %d 级：%s未压牢的轻物件会被吹动" % (at.strftime("%H:%M"), w, out_place))
     if first_rain is not None:
         at, word = first_rain
-        lines.append("约 %s 起下%s：晾着的衣裳、晒着的东西、%s没盖的要收进%s" % (at.strftime("%H:%M"), word, out_place, inside))
-    if lines:
-        lines.append("提前收进来、压住、系牢的，程序就不算它被吹走、淋湿；放着没收的，程序照天气算它被吹走、淋湿了")
+        lines.append("约 %s 起下%s：%s无遮盖的物件会被淋湿" % (at.strftime("%H:%M"), word, out_place))
     return lines

@@ -843,10 +843,22 @@ def _weather_text_of(service):
 
 
 def supply_now_text(service, now: datetime.datetime) -> str:
-    """此刻镇上有没有电、家里煤油够不够、补给船哪天来（只在住海边时有；跟补写用的是同一份）。"""
+    """此刻镇上有没有电、家里煤油和淡水桶够不够、补给船哪天来（只在住海边时有；跟补写用的是同一份）。"""
     from . import supply as supply_mod
     home = str(service.cfg.get("world_home") or "").strip() or "穗织"
-    return supply_mod.chat_text(now, _weather_text_of(service), home, world=getattr(service, "world", None))
+    base = supply_mod.chat_text(now, _weather_text_of(service), home, world=getattr(service, "world", None))
+    water_line = ""
+    store = getattr(service, "things", None)
+    if store is not None and hasattr(store, "water_status_text"):
+        try:
+            flat = now.replace(tzinfo=None)
+            shelf_now = store.here(store.view(flat), flat)
+            water_line = store.water_status_text(shelf_now, flat, for_step=False)
+        except Exception:
+            water_line = ""
+    if base and water_line:
+        return base + "\n" + water_line
+    return base or water_line
 
 
 _HOORI_ATRI_RE = re.compile(r"- \*\*穗织（另一处地方）\*\*：.*?(?=\n\s*\n\s*---)", re.S)
