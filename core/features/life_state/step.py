@@ -123,6 +123,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
      · 标着「短事·5~10分钟」的，以及近路短跑腿/传话/热菜取物/穿脱换衣：1~2 步、总计 **3~12 分钟**利索收工；
      · 标着「大活·可干半天~一整天」的（如拉圆木劈满柴垛、出海深潜打捞、全屋大扫除、集中检修、煮盐棚帮大半天工）：**单段 ≥45 分钟（可 1.5~3.5 小时）**，允许跨多段中间吃饭歇息后 `from` 填 `"continue:前段事"` 干透，绝不被零碎小插曲打断、不受「一天只做一次」限制；
      · 未标短事的插曲候选按常理写足 **≥15 分钟**；其余日常活动和顺手小动作均按真实耗时如实写。上面今天已经做完的普通事，别再原样做一遍。
+   - **做完即翻篇，绝不单开无意义收尾段或反复盘算**：写完日志合本子放抽屉、清完抽屉抹桌子洗抹布这类收尾一律留在同一段最后一步（1~2 分钟），严禁下一段再单开十几分钟去合本子、洗抹布或摆螺壳；明天的打算（比如明早去码头/礁石滩）晚上备好东西就翻篇，严禁备完袋子过会儿又单开一段「把明早的事在心里过一遍」或反复拿出来检查。
 3. **每段写 state，三选一**：「做事」「闲着」「睡觉」。
    - **没事就写闲着，可以很久（最长 3 小时 / 180 分钟），不用把时间填满**：她手上没有打算、约定、规矩要做的事，也没什么想做的，或者在养病躺着、炉边发呆、等人回来，就写一段闲着，state 填「闲着」；可以照上面「闲着的样子」写（同一条闲着编号本轮允许重复用），也可以 `from` 填 `"self"` 按当下实况自己写。
    - **「闲着」也支持可选分步 `steps`**：纯安静歇着时 `steps` 填 `[]`；如果闲着期间穿插 1~5 分钟顺手小动作（比如躺被窝歇 60 分钟 → 抿口温水 2 分钟 → 闭眼打盹 90 分钟），直接写进闲着段的 `steps` 里（**注意：一旦写了 `steps`，各步 `minutes` 加起来必须等于这段闲着的总时长，别只写一个 2 分钟小动作把剩下歇着的时间漏掉**），需要记账的 `things`/`items` 照常按 `step` 挂上去（`money` 填 `[]`，`result` 填 `""`），不用为了喝口水、掖被角把闲着劈碎单开做事段！
@@ -4286,7 +4287,8 @@ class LifeStep:
                 elif orig["kind"] == "training" and not training_id:
                     errors.append(f"{tag}：from 填了 training，但 training 字段未填有效的在练编号")
                 elif cand_entry is not None and cand_key in bot_used_cands and orig["kind"] not in V2_IDLE_ORIGIN_KINDS:
-                    errors.append(f"{tag}：同一人在本轮补写里不能重复使用候选编号 {raw_from!r}（第二段请填 \"continue:前段事\"）")
+                    # 同一件事分段推进（如外出走路段 + 到达办事段同标 T3）直接放行，不再整篇打回重写
+                    pass
                 else:
                     if cand_entry is not None:
                         bot_used_cands.add(cand_key)
@@ -4451,8 +4453,6 @@ class LifeStep:
                         if what == "热了一下" and seaside and raw.get("at_home") is True and stove_val not in ("charcoal", "wood"):
                             errors.append(f"{tag} things[{t_i}]（{tid}）：船屋回锅热食（what=\"热了一下\"）时该段 stove 必须填 \"charcoal\" 或 \"wood\"")
                     used_txt = str(eff.get("used") or "").strip()
-                    if used_txt and not is_strict_qty(used_txt):
-                        errors.append(f"{tag} things[{t_i}]：used={used_txt!r} 必须为纯数字+单位（如 \"15毫升\"、\"200克\"），严禁模糊中文或分数")
                     is_measured_food = (
                         (eff.get("new") and str(eff["new"]).strip() in batch_measured_food_keys)
                         or (not eff.get("new") and (
@@ -4460,11 +4460,14 @@ class LifeStep:
                             or (shelf_food is not None and staple_of(shelf_food) is not None)
                         ))
                     )
-                    if is_measured_food and what not in ("用完了", "吃完了", "丢了", "坏了扔了"):
-                        for qk in ("amount", "left"):
-                            qv = str(eff.get(qk) or "").strip()
-                            if qv and not is_strict_qty(qv):
-                                errors.append(f"{tag} things[{t_i}]：按量记食材 {qk}={qv!r} 必须为纯数字+单位（如 \"500克\"、\"15毫升\"），严禁模糊中文或分数")
+                    if is_measured_food:
+                        if used_txt and not is_strict_qty(used_txt):
+                            errors.append(f"{tag} things[{t_i}]：按量记食材 used={used_txt!r} 必须为纯数字+单位（如 \"15毫升\"、\"200克\"），严禁模糊中文或分数")
+                        if what not in ("用完了", "吃完了", "丢了", "坏了扔了"):
+                            for qk in ("amount", "left"):
+                                qv = str(eff.get(qk) or "").strip()
+                                if qv and not is_strict_qty(qv):
+                                    errors.append(f"{tag} things[{t_i}]：按量记食材 {qk}={qv!r} 必须为纯数字+单位（如 \"500克\"、\"15毫升\"），严禁模糊中文或分数")
 
                 for i_i, eff in enumerate(raw.get("items") or [], 1):
                     if not isinstance(eff, dict):
@@ -4473,7 +4476,24 @@ class LifeStep:
                     what = norm_step(eff.get("what"), CAT_ITEM)
                     used_txt = str(eff.get("used") or "").strip()
                     if used_txt and not is_strict_qty(used_txt):
-                        errors.append(f"{tag} items[{i_i}]：used={used_txt!r} 必须为纯数字+单位（如 \"1.5公斤\"、\"200克\"），严禁模糊中文或分数")
+                        eff_kd = clean_text(eff.get("kind"), 10)
+                        eff_nm = clean_text(eff.get("name"), 30)
+                        eff_purp = str(eff.get("purpose") or "").strip()
+                        s_hit_item = None
+                        if not eff.get("new") and shelf is not None and eff.get("id"):
+                            s_hit_item = shelf.find(str(eff.get("id") or "").strip())
+                        is_fuel_item = (
+                            eff_kd in weathering.STOVE_WOOD_KINDS
+                            or eff_purp == "fuel"
+                            or (eff.get("new") and is_charcoal({"cat": CAT_ITEM, "name": eff_nm, "kind": eff_kd}))
+                            or (s_hit_item is not None and (
+                                str(s_hit_item.get("kind") or "") in weathering.STOVE_WOOD_KINDS
+                                or str(s_hit_item.get("purpose") or "") == "fuel"
+                                or is_charcoal(s_hit_item)
+                            ))
+                        )
+                        if is_fuel_item:
+                            errors.append(f"{tag} items[{i_i}]：燃柴/闷炭 used={used_txt!r} 必须为纯数字+单位（如 \"1.5公斤\"、\"200克\"），严禁模糊中文或分数")
                     if eff.get("new"):
                         bot_has_new_item = True
                         nm = clean_text(eff.get("name"), 30)
@@ -5005,13 +5025,23 @@ class LifeStep:
                 if raw_start is not None and raw_start > cursor:
                     gap_end = min(raw_start, until) if until is not None else raw_start
                     gap_mins = (gap_end - cursor).total_seconds() / 60.0
-                    if bot_plan and 2 <= gap_mins <= MAX_IDLE_MINUTES:
+                    if bot_plan and 0 < gap_mins <= 15:
+                        # 小缝隙（如 steps 少算 2~15 分钟）直接顺延前一段吃掉，绝不硬插垃圾「在原地歇了一会儿」
+                        p_raw, p_st, _p_en, p_state, p_idle, p_sleep, p_texts, p_steps = bot_plan[-1]
+                        if not p_sleep:
+                            if p_steps and isinstance(p_steps[-1], dict) and isinstance(p_steps[-1].get("minutes"), (int, float)):
+                                p_steps[-1] = dict(p_steps[-1], minutes=int(p_steps[-1]["minutes"]) + int(round(gap_mins)))
+                            bot_plan[-1] = (p_raw, p_st, gap_end, p_state, p_idle, p_sleep, p_texts, p_steps)
+                            cursor = gap_end
+                        else:
+                            cursor = raw_start
+                    elif bot_plan and 15 < gap_mins <= MAX_IDLE_MINUTES:
                         prev_raw = bot_plan[-1][0]
                         gap_raw = {
                             "start": fmt_time(cursor),
                             "end": fmt_time(gap_end),
                             "place": prev_raw.get("place") or raw.get("place") or "",
-                            "doing": "在原地歇了一会儿",
+                            "doing": "在屋里安静歇着" if prev_raw.get("at_home") else "在原地歇了一会儿",
                             "state": "闲着",
                             "steps": [],
                             "result": "",
@@ -5037,7 +5067,9 @@ class LifeStep:
                             "money": [],
                         }
                         bot_plan.append((gap_raw, cursor, gap_end, "idle", True, False, [], []))
-                    cursor = raw_start
+                        cursor = raw_start
+                    else:
+                        cursor = raw_start
                 if not sleep and cursor >= horizon and cursor > flat:
                     break  # 写得够远了，后面的下次再写
                 if until is not None and cursor >= until:
@@ -5333,19 +5365,20 @@ class LifeStep:
             if until is not None and rows and cursor < until <= cursor + datetime.timedelta(minutes=FILL_STRETCH_MINUTES):
                 last = rows[-1]
                 last_start = parse_time(last.get("start"))
-                if last.get("idle") and last_start is not None and (until - last_start).total_seconds() <= MAX_IDLE_MINUTES * 60:
+                tail_gap_mins = (until - cursor).total_seconds() / 60.0
+                if (last.get("idle") and last_start is not None and (until - last_start).total_seconds() <= MAX_IDLE_MINUTES * 60) or (not last.get("sleep") and tail_gap_mins <= 15):
                     self.world.update(str(last.get("start"))[:10], last.get("id"), end=fmt_time(until))
                     last["end"] = fmt_time(until)
                     cursor = until
                 else:
-                    # 不强行拉长做事收尾段，改为补一段简短的「闲着」接到空档终点
+                    # 超过 15 分钟的大空档才补一段「闲着」接到空档终点
                     pad_entry = {
                         "who": bot,
                         "kind": "activity",
                         "start": fmt_time(cursor),
                         "end": fmt_time(until),
                         "place": last.get("place") or "",
-                        "doing": "在原地歇了一会儿",
+                        "doing": "在屋里安静歇着" if last.get("at_home") else "在原地歇了一会儿",
                         "steps": None,
                         "result": "",
                         "idle": True,

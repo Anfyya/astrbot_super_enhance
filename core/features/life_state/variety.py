@@ -1203,12 +1203,55 @@ def scan_world_history(
                 item_notes[iid_arc].append(dict(one))
 
     now_flat = now_dt.replace(tzinfo=None) if now_dt is not None else None
+    sleep_fallback_hour = 5
+
+    def _day_morning_sleep_starts(day_entries: list[dict]) -> tuple[dict[str, datetime.datetime], datetime.datetime | None]:
+        """提取该自然日凌晨/早间（00:00–09:00 开始、时长 >=2h）各角色大睡入睡时刻及全屋最早入睡时刻。"""
+        by_who: dict[str, datetime.datetime] = {}
+        earliest_all: datetime.datetime | None = None
+        for row in day_entries:
+            w = str(row.get("who") or "")
+            if w == "master" or _is_event(row) or _real_stop(row):
+                continue
+            if not (row.get("sleep") or str(row.get("state") or "") == "睡觉"):
+                continue
+            s_t = _parse_time(row.get("start"))
+            e_t = _parse_time(row.get("end"))
+            if s_t is None or s_t.hour >= 9:
+                continue
+            if e_t is not None and (e_t - s_t).total_seconds() < 2 * 3600:
+                continue
+            if w and (w not in by_who or s_t < by_who[w]):
+                by_who[w] = s_t
+            if earliest_all is None or s_t < earliest_all:
+                earliest_all = s_t
+        return by_who, earliest_all
+
+    def _entry_wake_shift(st_t: datetime.datetime | None, who: str, by_who: dict, earliest_all: datetime.datetime | None) -> int:
+        """凌晨入睡前的活动归回上一个清醒日（shift=1）；整晚无睡段则兜底按 05:00 切日。"""
+        if st_t is None or st_t.hour >= 9:
+            return 0
+        s_start = by_who.get(who) or earliest_all
+        if s_start is not None:
+            return 1 if st_t < s_start else 0
+        return 1 if st_t.hour < sleep_fallback_hour else 0
+
+    now_shift = 0
+    if world is not None and now_flat is not None and now_flat.hour < 9:
+        today_entries_for_now = [e for e in (world.entries(today.isoformat()) or []) if isinstance(e, dict)]
+        now_by_who, now_earliest = _day_morning_sleep_starts(today_entries_for_now)
+        if now_earliest is not None:
+            now_shift = 1 if now_flat < now_earliest else 0
+        elif now_flat.hour < sleep_fallback_hour:
+            now_shift = 1
+
     if world is not None:
         for back in range(lookback_days, -1, -1):
             d_str = (today - datetime.timedelta(days=back)).isoformat()
             entries = [e for e in (world.entries(d_str) or []) if isinstance(e, dict)]
             if not entries:
                 continue
+            sleep_by_who, sleep_earliest = _day_morning_sleep_starts(entries)
             # 1) 进度摘要（按天提取合并双人与串接 continue；当天严格过滤未结束的未来预排段，杜绝聊天剧透）
             d_notes = _extract_day_notes(entries, d_str, frames, f_map, i_map, t2i, lbl, now_dt=now_flat if back == 0 else None)
             for fid, rows in d_notes.items():
@@ -1217,7 +1260,7 @@ def scan_world_history(
                     if r.get("item_id"):
                         item_notes[r["item_id"]].append(r)
 
-            # 2) 冷却天数、一次性项、维护锚点、今日已发生
+            # 2) 冷却天数（按睡觉切清醒日）、一次性项、维护锚点、今日已发生
             for e in entries:
                 who = str(e.get("who") or "")
                 if who == "master" or _is_event(e) or _real_stop(e):
@@ -1227,6 +1270,8 @@ def scan_world_history(
                 if now_flat is not None and back == 0:
                     if st_t is not None and st_t > now_flat:
                         continue
+                e_shift = _entry_wake_shift(st_t, who, sleep_by_who, sleep_earliest)
+                eff_back = max(0, (back + e_shift) - now_shift)
                 is_finished = (back > 0) or (now_flat is None) or (en_t is None) or (en_t <= now_flat)
                 orig = e.get("origin") if isinstance(e.get("origin"), dict) else {}
                 okind = str(orig.get("kind") or "")
@@ -1237,18 +1282,18 @@ def scan_world_history(
                     fid = _match_place_frame(e.get("place"), frames)
 
                 if fid:
-                    frame_days_all[fid].add(back)
-                    frame_days_bot[(who, fid)].add(back)
+                    frame_days_all[fid].add(eff_back)
+                    frame_days_bot[(who, fid)].add(eff_back)
                     for peer in (e.get("with") or ()):
                         if peer and peer != "master":
-                            frame_days_bot[(str(peer), fid)].add(back)
+                            frame_days_bot[(str(peer), fid)].add(eff_back)
 
                 if iid:
-                    item_days_all[iid].add(back)
-                    item_days_bot[(who, iid)].add(back)
+                    item_days_all[iid].add(eff_back)
+                    item_days_bot[(who, iid)].add(eff_back)
                     for peer in (e.get("with") or ()):
                         if peer and peer != "master":
-                            item_days_bot[(str(peer), iid)].add(back)
+                            item_days_bot[(str(peer), iid)].add(eff_back)
                     it_meta = i_map.get(iid)
                     if it_meta and is_finished:
                         if it_meta.get("once"):
@@ -1262,18 +1307,20 @@ def scan_world_history(
                                 if who_key not in maint_last_at or en_t > maint_last_at[who_key]:
                                     maint_last_at[who_key] = en_t
 
-                if back == 0 and (fid or iid) and okind in DRAWN_ORIGIN_KINDS:
+                if eff_back == 0 and (fid or iid) and okind in DRAWN_ORIGIN_KINDS:
                     tk = (who, fid, iid or str(orig.get("text") or ""))
                     if tk not in seen_today_key:
                         seen_today_key.add(tk)
                         fr_obj = f_map.get(fid) or {}
                         it_obj = i_map.get(iid) or {}
+                        is_night_seg = bool(st_t is not None and (st_t.hour >= 18 or st_t.hour < sleep_fallback_hour))
                         today_used[who].append({
                             "frame_id": fid,
                             "frame_name": fr_obj.get("name") or fid,
                             "item_id": iid,
                             "text": it_obj.get("text") or str(orig.get("text") or ""),
                             "kind": okind,
+                            "night": is_night_seg,
                         })
 
     # 裁剪每个框架/子项笔记保留最新去重 6 条
@@ -2727,15 +2774,24 @@ def _days_info(days_set: set[int] | None) -> tuple[int | None, int]:
     return min(days_set), sum(1 for d in days_set if d <= 14)
 
 
-def _cool_curve(days_ago: int | None, hard_cool: int, full_cool: int) -> tuple[float, bool]:
+def _cool_curve(days_ago: int | None, hard_cool: int, full_cool: int, *, is_item: bool = False) -> tuple[float, bool]:
     """返回 (冷却系数, 是否被硬冷剔除)。
-    语义：hard_cool<=0 不硬锁（允许同日，如 day_idle/night_idle/master_mood_response）；
-    hard_cool=N(>0) 表示距上次 < N 天硬冷剔除（如 N=1 禁同日、N=2 禁今昨两天）。
+    全部采用纯概率降权软冷却（绝不硬清零导致 0 候选）：
+    - hard_cool<=0：不压权（1.0）；
+    - days_ago<=0（同清醒日刚做过）：极低权重（大类 0.0005 / 具体子项 0.0001），新鲜项高出 2000~10000 倍；
+    - 0 < days_ago < hard_cool：按进度温和压权（大类 0.005~0.03 / 具体子项 0.0005~0.005），平时优先新鲜项、枯竭时不断流；
+    - hard_cool <= days_ago < full_cool：线性恢复 0.12~1.0；
+    - days_ago >= full_cool：满权 1.0。
     """
-    if days_ago is None:
+    if days_ago is None or hard_cool <= 0:
         return 1.0, False
-    if hard_cool > 0 and days_ago < hard_cool:
-        return 0.0, True
+    if days_ago <= 0:
+        return (0.0001 if is_item else 0.0005), False
+    if days_ago < hard_cool:
+        ratio = days_ago / float(hard_cool)
+        if is_item:
+            return round(0.0005 + 0.0045 * (ratio ** 2), 6), False
+        return round(0.005 + 0.025 * (ratio ** 2), 5), False
     if days_ago >= full_cool or full_cool <= hard_cool:
         return 1.0, False
     return max(0.12, (days_ago - hard_cool) / float(full_cool - hard_cool)), False
@@ -2791,20 +2847,18 @@ def _evaluate_frame_candidates(
         if fw <= 0:
             continue
 
-        # 外层框架冷却（默认全家共享；shared=False 按人算，但若 hard_cool>=1 则全家同日不重复进同一框架）
+        # 外层框架冷却（纯概率降权，不再硬清零封死；同清醒日全家已用过压到极低权重）
         f_hc = int(fr.get("hard_cool") or 0)
         f_sh = bool(fr.get("shared", True)) or for_together
         f_dset = f_days_all.get(fid) if f_sh else f_days_bot.get((bot, fid))
         f_ago, f_cnt14 = _days_info(f_dset)
-        f_cool, f_hard_blocked = _cool_curve(f_ago, f_hc, int(fr.get("full_cool") or 1))
-        if not f_hard_blocked and f_hc >= 1 and not f_sh:
+        f_cool, _f_hard_blocked = _cool_curve(f_ago, f_hc, int(fr.get("full_cool") or 1))
+        if f_hc >= 1 and not f_sh:
             f_ago_all, _ = _days_info(f_days_all.get(fid))
             if f_ago_all == 0:
-                f_hard_blocked = True
-        if f_hard_blocked:
-            continue
+                f_cool = min(f_cool, 0.0005)
 
-        # 内层子项筛选与计权（非 idle 类的具体子项默认全家共享长冷却，防止隔两天两人重复同一具体事件）
+        # 内层子项筛选与计权（非 idle 类的具体子项默认全家共享长软冷却，极低权重防重抽但绝不清空池子）
         live_items: list[tuple[dict, float]] = []
         max_item_boost = 1.0
         for it in fr.get("items") or ():
@@ -2821,12 +2875,10 @@ def _evaluate_frame_candidates(
             i_sh = bool(it["shared"]) if it.get("shared") is not None else (True if fr.get("category") != "idle" else f_sh)
             i_dset = i_days_all.get(iid) if i_sh else i_days_bot.get((bot, iid))
             i_ago, _i_cnt14 = _days_info(i_dset)
-            # 闲着池当天同一人已用过直接禁重（保留 step.py:111 同轮复用，但跨轮不同窗不重抽已落盘项）
+            i_cool, _i_hard_blocked = _cool_curve(i_ago, int(it.get("hard_cool") or 0), int(it.get("full_cool") or 1), is_item=True)
+            # 闲着池当天同一人已用过重度降权（避免重复，不够时也不变空）
             if fr.get("category") == "idle" and i_ago == 0:
-                continue
-            i_cool, i_hard_blocked = _cool_curve(i_ago, int(it.get("hard_cool") or 0), int(it.get("full_cool") or 1))
-            if i_hard_blocked:
-                continue
+                i_cool = min(i_cool, 0.0005)
             n_off = int((offered or {}).get(iid) or 0)
             off_decay = (0.45 ** n_off) if n_off > 0 else 1.0
             i_fresh = 1.5 if (i_ago is None or i_ago >= FRESH_BONUS_DAYS) else 1.0
@@ -2989,14 +3041,14 @@ def draw_window(
     used_frames_win: set[str] = set()
     used_items_win: set[str] = set()
 
-    # 1) 双人一起（当窗最多 1 个；若今天世界线已发生过双人框架则本窗跳过）
-    had_together_today = any(
-        row.get("kind") == "together"
+    # 1) 双人一起（白天与晚上各最多 1 次；同半天已经发生过双人框架则本窗跳过）
+    had_together_slot = any(
+        row.get("kind") == "together" and bool(row.get("night")) == bool(night)
         for rows in (hist.get("today_used") or {}).values()
         for row in rows
     )
     together_cands: list[dict] = []
-    if not had_together_today:
+    if not had_together_slot:
         tog_pool = _evaluate_frame_candidates(
             f_list, "", "", home, ctx, hist,
             night=night, for_together=True,
@@ -3229,11 +3281,10 @@ def pool_outlook(
             f_dset = f_days_all.get(fid) if f_sh else f_days_bot.get((bot, fid))
             f_ago, f_cnt14 = _days_info(f_dset)
             f_cool, f_hard = _cool_curve(f_ago, f_hc, int(fr.get("full_cool") or 1))
-            if not f_hard and f_hc >= 1 and not f_sh:
+            if f_hc >= 1 and not f_sh:
                 f_ago_all, _ = _days_info(f_days_all.get(fid))
                 if f_ago_all == 0:
-                    f_hard = True
-                    f_cool = 0.0
+                    f_cool = min(f_cool, 0.0005)
             fatigue = 1.0 / (1.0 + 0.4 * f_cnt14)
             f_base = _base_w(fr.get("w"), name)
 
@@ -3251,7 +3302,7 @@ def pool_outlook(
                 i_sh = bool(it["shared"]) if it.get("shared") is not None else (True if fr.get("category") != "idle" else f_sh)
                 i_dset = i_days_all.get(iid) if i_sh else i_days_bot.get((bot, iid))
                 i_ago, _ = _days_info(i_dset)
-                i_cool, i_hard = _cool_curve(i_ago, int(it.get("hard_cool") or 0), int(it.get("full_cool") or 1))
+                i_cool, i_hard = _cool_curve(i_ago, int(it.get("hard_cool") or 0), int(it.get("full_cool") or 1), is_item=True)
                 i_fresh = 1.5 if (i_ago is None or i_ago >= FRESH_BONUS_DAYS) else 1.0
                 retired = bool(it.get("once") and iid in done_items)
                 blocked = ""
