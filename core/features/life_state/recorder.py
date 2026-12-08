@@ -140,6 +140,11 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
      · `transfer`（主人拨款、上交主人，或主人亲口指挥把钱放进/拿出铁盒）：填 `from_account`、`to_account`、`amount`、`what`、`at`、`quote`；
      · `spend`（主人亲口掏自己钱包买东西/付工费）：填 `account: "master"`、`amount`（正数元）、`counterparty`、`what`、`at`、`quote`；
      · `earn` / `debt_settle`（主人亲自当场收款进 `master` 或用 `master` 结账）：填 `account: "master"`、`amount`（正数元）及对应字段。
+21. 当前重大事态（`situation`，用于告诉补写此刻是否该暂停日常随机插曲、专心围着眼前大事转）：
+   - `action` 三选一：`"set"` / `"clear"` / `"keep"`；
+   - **何时填 `"set"`**：对话里出现了**明显打断正常日常节奏的突发大事、危急状况或重大冲突**（无论类型：重伤急病、抢救、失踪、失火漏水、剧烈争执赶人、突发变故等，**由你结合真实语境判断**；普通拌嘴、买菜做饭、轻微撒娇别开），并用一句话把当下核心局势写进 `summary`（事态有新进展时也可再次 `"set"` 更新 `summary`）；
+   - **何时填 `"clear"`**：上方「当前重大事态（生效中）」存在、且这批对话里该事态已经**明确平息、脱险收尾或翻篇回到正常日子**时，填 `"clear"` 解除（顺手把收尾原因简写进 `summary`）；
+   - 其余情况一律填 `"keep"`（`summary` 留空 `""`），不动原状。
 {world_notes}
 注：`entries` 每条请顺手填 `"at_home"`（布尔值：在住处/船屋内、甲板、储物舱填 `true`；离开住处去码头、商店街、集市、打捞船、水下或走在路上填 `false`；聊天没提地点无法判断时填 `null`）；若海边出门去打水或接雨水补水请填 `"water": true`（并在 `items` 里同步更新对应储水桶）；聊天里若明确提到她换了衣裳、穿上/脱下厚棉衣、换睡衣或换鞋袜，请在对应 entry 里填 `"outfit"`（写清换完后身上完整的实际穿着，没换衣则留空 `""`）。
 输出这个 JSON（没有的字段留空数组）：
@@ -186,7 +191,8 @@ RECORDER_SYSTEM_TEMPLATE = """{base_system}
     "owner": {{}},
     "decisions": [],
     "notes": []
-  }}
+  }},
+  "situation": {{"action": "keep", "summary": ""}}
 }}
 
 关于 promises / trainings 的 action：
@@ -530,6 +536,12 @@ class Recorder:
         if getattr(self, "things", None) is not None:
             self.things.view(now)
         parts = []
+        sit = self.world.active_situation()
+        if sit:
+            parts.append(
+                "- 【当前重大事态（生效中，%s 起）】：%s（若本批对话里这件事已明确平息/翻篇，请在 situation 里填 action=\"clear\" 解除；若有重大进展可填 \"set\" 更新 summary；仍在持续填 \"keep\"）"
+                % (str(sit.get("since") or "")[5:16], sit.get("summary"))
+            )
         home_scene = str(self.cfg.get("world_home") or "").strip()
         for item in self.world.constraints(active_only=True, scene=home_scene):
             parts.append(
@@ -1040,6 +1052,7 @@ class Recorder:
                                 len(data.get("constraints") or []), len(data.get("intentions") or []))
                 data = dict(data, constraints=[], intentions=[])
             self._apply_constraints(data, umo, now, batch)
+            self._apply_situation(data, now, batch)
             self._apply_intentions(data, umo, now, bots, flat_now, batch)
             # 改到了谁的现在：她后面补写排的全撤掉，补写从头排；最后核对两人「一起」对得上
             for who, since in sorted(state.touched.items()):
@@ -1262,6 +1275,27 @@ class Recorder:
     ) -> None:
         """已停用：记录员不再判断或改写主人情绪（由独立快裁判 mood_judge 唯一接管）。"""
         return
+
+    def _apply_situation(self, data: dict, now: datetime.datetime, batch: list) -> None:
+        raw = data.get("situation")
+        if not isinstance(raw, dict):
+            return
+        action = str(raw.get("action") or "").strip().lower()
+        summary = clean_text(raw.get("summary"), 200)
+        if not action or action in ("keep", "none", "noop"):
+            return
+        at_txt = fmt_time(now)
+        if action in ("set", "open", "start", "update", "active"):
+            # 纯她主动发消息且主人一句没说时，不凭空新开重大事态（但允许更新已有事态）
+            has_user = (not batch) or any(str(x.get("role") or "") == "user" for x in batch)
+            if not has_user and not self.world.active_situation():
+                return
+            if summary:
+                self.world.set_situation(summary, since=at_txt, updated=at_txt, source="recorder")
+                logger.info("[super_enhance/world] 记录员开启/更新重大事态：%s", summary)
+        elif action in ("clear", "end", "done", "close", "off", "lift", "resolve"):
+            if self.world.clear_situation(reason=summary, at=at_txt):
+                logger.info("[super_enhance/world] 记录员解除重大事态%s", f"：{summary}" if summary else "")
 
     def _apply_constraints(self, data: dict, umo: str, now: datetime.datetime, batch: list) -> None:
         """记新规矩、撤规矩。谁的规矩变了，两个人后面补写排的、还没开始的段都撤掉，由补写按新规矩重排

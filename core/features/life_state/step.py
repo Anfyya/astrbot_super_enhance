@@ -789,6 +789,10 @@ class LifeStep:
             ))
         cons_sig.sort()
         fp["__constraints__"] = tuple(cons_sig)
+        sit = self.world.active_situation()
+        fp["__situation__"] = (
+            (True, str(sit.get("summary") or "")) if sit else (False, "")
+        )
         # 纳入主人睡眠与外出大状态（仅比对睡眠/外出布尔态，不因普通室内聊天 event 误杀 ask_master 回话）
         companion = getattr(self, "companionship", None)
         master_cur = self.world.current("master", flat)
@@ -1325,6 +1329,7 @@ class LifeStep:
         frames_data: list[dict] | None = None,
         pools_data=None,
         crisis_active: bool = False,
+        situation: dict | None = None,
     ) -> str:
         """当天的随机起点与 V2 框架候选（含短编号 [T1]/[G1]/[I1]/[A1]/[F1] 及对应地点/手艺历史进度）。"""
         if cand_map is None:
@@ -1367,7 +1372,15 @@ class LifeStep:
                 % "；".join("%s：%s" % (labels.get(bot) or bot, mood) for bot, mood in moods.items())
             )
         names = [name for name in labels.values() if name]
-        if crisis_active:
+        if situation and situation.get("active") and str(situation.get("summary") or "").strip():
+            since_tag = str(situation.get("since") or "")[5:16]
+            since_part = f"（{since_tag} 起）" if since_tag else ""
+            lines.append(
+                f"- **【当前正处于重大事态{since_part}】：{situation.get('summary')}**——"
+                "本轮**暂停日常随机插曲、豁免强采纳**；严禁擅自切回轻松日常、抽签游玩或无关杂事，"
+                "请围绕当前事态忠实推进（照看、跑腿求助、守候、处理危机或安静守着），直到事态明确平息。"
+            )
+        elif crisis_active:
             lines.append(
                 "- **【当前正处于严令/冲突/看管局势】**：本轮**豁免强制采纳日常插曲**，严禁把主人下达的防备/制住/打晕/捆绑/看管命令脑补成开玩笑而擅自松手、倒热水赔不是或替对方掖被子，更严禁过二十分钟就切回画海图/铺被窝/互教本事等岁月静好日常；请忠实延续当前局势（如执行命令、看守警戒、晕迷/受制、等待主人后续发话），直到主人明确收场。"
             )
@@ -1376,29 +1389,38 @@ class LifeStep:
                 "- %s感情很好：不写她们之间吵架、闹别扭、冷战或互相误会。" % "和".join(names)
             )
 
+        suppress_routine_pool = bool(
+            (situation and situation.get("active") and str(situation.get("summary") or "").strip())
+            or crisis_active
+        )
         action_lines: list[str] = []
-        for bot, lbl in labels.items():
-            bot_codes = [
-                (code, meta) for code, meta in (cand_map or {}).items()
-                if code.startswith("T") and meta.get("bot") == bot
-            ]
-            if not bot_codes:
-                continue
-            action_lines.append(f"  - {lbl}：")
-            for code, meta in bot_codes:
-                for sub in _fmt_meta_cand(code, meta):
-                    action_lines.append("    " + sub)
-        tog_codes = [(code, meta) for code, meta in (cand_map or {}).items() if code.startswith("G")]
-        if tog_codes:
-            action_lines.append("  - 两人一起：")
-            for code, meta in tog_codes:
-                for sub in _fmt_meta_cand(code, meta):
-                    action_lines.append("    " + sub)
+        if not suppress_routine_pool:
+            for bot, lbl in labels.items():
+                bot_codes = [
+                    (code, meta) for code, meta in (cand_map or {}).items()
+                    if code.startswith("T") and meta.get("bot") == bot
+                ]
+                if not bot_codes:
+                    continue
+                action_lines.append(f"  - {lbl}：")
+                for code, meta in bot_codes:
+                    for sub in _fmt_meta_cand(code, meta):
+                        action_lines.append("    " + sub)
+            tog_codes = [(code, meta) for code, meta in (cand_map or {}).items() if code.startswith("G")]
+            if tog_codes:
+                action_lines.append("  - 两人一起：")
+                for code, meta in tog_codes:
+                    for sub in _fmt_meta_cand(code, meta):
+                        action_lines.append("    " + sub)
 
-        if action_lines:
+        if suppress_routine_pool:
+            lines.append(
+                "- 本轮因处于上述重大事态/局势，已暂不投放日常随机活动候选：请顺着当前事态用 `from=\"continue:...\"` 或 `state=\"闲着\"` 自然推进，不要穿插无关日常娱乐。"
+            )
+        elif action_lines:
             lines.append(
                 "- %s这阵子优先采纳的活动候选（已按天气、海温、冷却与真实因果筛过，采用时 from 填短编号如 \"T1\" / \"G1\"）：\n%s\n"
-                "  **采纳规则（二选一，顺着当下情境来）**：① 只要打算排她起身「找点事做」（`state=\"做事\"`，且非既定打算/做饭吃饭/生火补水等刚需），就**必须优先从上方候选中挑合拍的写进 segments**，严禁放着候选不用却自己填 `\"self\"` 编擦灰、数柴火、摆螺壳、拿起又放下这类空转水段；② 如果顺着她当下的状态与情境本来就适合安静待着、歇着或陪主人（直接写 `state=\"闲着\"`），就自然安静歇着即可，**绝不必为了用掉上方候选把人硬拽起来折腾出门或干不合时宜的活**（程序只在你自编空转做事水段时才要求改用候选，纯安静「闲着」完全允许）。\n"
+                "  **采纳规则（顺着当下情境来）**：① 平常无事打算排她起身「找点事做」（`state=\"做事\"`，且非既定打算/做饭吃饭/生火补水等刚需），就**必须优先从上方候选中挑合拍的写进 segments**，严禁放着候选不用却自己填 `\"self\"` 编擦灰、数柴火、摆螺壳、拿起又放下这类空转水段；② 若眼下正延续某件未完结的要紧事或突发状况（无论什么事，你自行结合聊天和世界线判断），直接顺着那件事往下演、**`from` 填 `\"continue:这件事\"`**；③ 如果顺着她当下的状态与情境本来就适合安静待着、歇着或守在主人身边（直接写 `state=\"闲着\"`），就自然安静歇着即可，**绝不必为了用掉上方候选把人硬拽起来折腾出门或干不合时宜的活**（程序只在你自编空转做事水段时才要求改用候选，`continue` 延续要紧事与纯安静「闲着」完全允许）。\n"
                 "  **时长规则**：每步按真实常识几分钟就写几分钟（严禁把 1~3 分钟小动作硬凑成 15~30 分钟）；标了「短事」的 1~2 步、总计 3~12 分钟；标了「大活」的单段至少 ≥45 分钟（可写 1.5~3.5 小时，并允许跨多段中间吃饭歇息后用 `continue:前段事` 干透）；其余未标短事的候选按常理写足 ≥15 分钟；闲着一段最长可写 3 小时（180 分钟）。\n"
                 "  **天气时段规则**：若某候选标了「仅 HH:MM–HH:MM …时可用」，采用时**必须排在标明的时间段内**（程序会按该段真实钟点天气复核）。\n"
                 "  注：采纳候选时若某处细节与真实库存略有出入，只按真实家底微调说法或改选本轮另一条候选，绝不凭空编造「之前攒的/柜底翻出的」物件。" % (
@@ -1411,24 +1433,25 @@ class LifeStep:
             )
 
         idle_rows = []
-        for bot, lbl in labels.items():
-            i_codes = [
-                (code, meta) for code, meta in (cand_map or {}).items()
-                if code.startswith("I") and meta.get("bot") == bot
-            ]
-            if not i_codes:
-                continue
-            tagged = []
-            for code, meta in i_codes:
-                wh = str(meta.get("wx_hint") or "").strip()
-                wh_tag = f"（{wh}）" if wh else ""
-                tagged.append(f"[{code}]{wh_tag} {meta.get('text') or ''}")
-            idle_rows.append("%s：%s" % (lbl, "；".join(tagged)))
+        if not suppress_routine_pool:
+            for bot, lbl in labels.items():
+                i_codes = [
+                    (code, meta) for code, meta in (cand_map or {}).items()
+                    if code.startswith("I") and meta.get("bot") == bot
+                ]
+                if not i_codes:
+                    continue
+                tagged = []
+                for code, meta in i_codes:
+                    wh = str(meta.get("wx_hint") or "").strip()
+                    wh_tag = f"（{wh}）" if wh else ""
+                    tagged.append(f"[{code}]{wh_tag} {meta.get('text') or ''}")
+                idle_rows.append("%s：%s" % (lbl, "；".join(tagged)))
         if idle_rows:
             lines.append("- %s闲着的样子（state=\"闲着\" 时按这里写，from 填短编号如 \"I1\"）：\n%s" % (
                 "今晚" if night else "今天", "\n".join("  - " + row for row in idle_rows)))
 
-        if seed.get("accident") and not night:
+        if seed.get("accident") and not night and not suppress_routine_pool:
             lines.append(
                 "- 今天会碰上一件意外：[A1] %s。上面今天的条目里还没有的话，挑个合适的时段写进去（from 填 \"A1\"），当天能收场；"
                 "已经写过就别再写。" % seed["accident"]
@@ -2443,15 +2466,34 @@ class LifeStep:
         )
         sleep_room = "船舱" if self.home == "海边小镇" else "卧房"
         table_spot = "船舱矮桌" if self.home == "海边小镇" else "堂屋矮桌"
-        sleep_tail = (
-            "\n【主人眼下正在%s睡觉（尚未醒来）】除非他主动发消息或起床，后续排程严禁把 master 写进 with，"
-            "严禁在舱内或头顶甲板敲铁凿木弄出大动静；做饭留饭轻手轻脚盖好保温，若两人都要离开住处，须留张字条压在%s上。"
-            % (sleep_room, table_spot)
-            if master_sleeping else ""
-        )
+        where = next((x for x in reversed(trail) if str(x.get("place") or "").strip() and not x.get("synthetic")), None)
+        sleep_tail = ""
+        if master_sleeping:
+            from . import view as view_mod
+
+            loc_src = None
+            if isinstance(master_latest, dict) and str(master_latest.get("place") or "").strip():
+                loc_src = master_latest
+            elif isinstance(where, dict):
+                loc_src = where
+            loc_place = str((loc_src or {}).get("place") or "").strip()
+            loc_outside = bool(
+                loc_place and view_mod._is_outside_place(loc_place, (loc_src or {}).get("at_home"), self.home)
+            )
+            if loc_outside:
+                sleep_tail = (
+                    "\n【主人眼下正在%s歇着/睡着（尚未醒来）】除非他主动发消息或醒来，后续排程严禁把 master 写进 with，"
+                    "严禁在未经交代时把主人当成已经回到%s，也不要擅自把主人挪走或替他编醒来后的反应。"
+                    % (loc_place, sleep_room)
+                )
+            else:
+                sleep_tail = (
+                    "\n【主人眼下正在%s睡觉（尚未醒来）】除非他主动发消息或起床，后续排程严禁把 master 写进 with，"
+                    "严禁在舱内或头顶甲板敲铁凿木弄出大动静；做饭留饭轻手轻脚盖好保温，若两人都要离开住处，须留张字条压在%s上。"
+                    % (sleep_room, table_spot)
+                )
         if master_latest:
             synthetic = bool(master_latest.get("synthetic"))
-            where = next((x for x in reversed(trail) if str(x.get("place") or "").strip() and not x.get("synthetic")), None)
             if synthetic:
                 live_parts.append(
                     "主人最近的动向（只作参考，不许改写、不许替他编）：%s 回到%s%s%s"
@@ -2714,10 +2756,11 @@ class LifeStep:
         labels = {bot: (self.label(bot) or bot) for bot in bots}
         win_seed, night = self._draw_window_for(tasks, now, labels)
         self._last_cand_map = self._build_candidate_catalog(win_seed, labels, night) if win_seed else {}
-        crisis_now = bool(self._crisis_context(now.replace(tzinfo=None)))
+        active_sit = self.world.active_situation()
+        crisis_now = bool(active_sit) or bool(self._crisis_context(now.replace(tzinfo=None)))
         seed_text = self._seed_text(
             win_seed, labels, night, cand_map=self._last_cand_map, frames_data=self._frames(),
-            crisis_active=crisis_now,
+            crisis_active=crisis_now, situation=active_sit,
         ) if win_seed else ""
         weather_text = ""
         try:
@@ -4721,7 +4764,7 @@ class LifeStep:
                 and _is_active_rest_or_banish_rule(str(c.get("text") or ""))
                 for c in (self.world.constraints(active_only=True, scene=self.home) or [])
             )
-            bot_crisis_exempt = bool(self._crisis_context(flat)) or any(
+            bot_crisis_exempt = bool(self.world.active_situation()) or bool(self._crisis_context(flat)) or any(
                 self._CRISIS_STATE_RE.search(
                     f"{_raw.get('doing') or ''} {_raw.get('result') or ''} {_raw.get('mood') or ''}"
                 )

@@ -1616,6 +1616,60 @@ class WorldStore:
         with self._lock:
             return dict(self._load_state().get("errors") or {})
 
+    # ---------- 当前重大事态（由记录员按语义自主开关，零词表） ----------
+
+    def active_situation(self) -> dict | None:
+        """返回当前生效中的重大事态副本；未开启或概述为空返回 None。"""
+        with self._lock:
+            sit = self._load_state().get("situation")
+            if isinstance(sit, dict) and sit.get("active") and str(sit.get("summary") or "").strip():
+                return dict(sit)
+            return None
+
+    def set_situation(
+        self,
+        summary: str,
+        *,
+        since: str = "",
+        updated: str = "",
+        source: str = "recorder",
+    ) -> dict | None:
+        """开启或更新当前重大事态；若已生效则沿用原 since、刷新 summary 与 updated。"""
+        text = clean_text(summary, 200)
+        if not text:
+            return None
+        now_txt = updated or fmt_time(self.now_local())
+        with self._lock:
+            state = self._load_state()
+            prev = state.get("situation") if isinstance(state.get("situation"), dict) else {}
+            prev_since = str(prev.get("since") or "").strip() if prev.get("active") else ""
+            rec = {
+                "active": True,
+                "summary": text,
+                "since": prev_since or since or now_txt,
+                "updated": now_txt,
+                "source": str(source or "recorder"),
+            }
+            state["situation"] = rec
+            self._save_state()
+            return dict(rec)
+
+    def clear_situation(self, reason: str = "", *, at: str = "") -> bool:
+        """解除当前重大事态；若原本就未开启返回 False。"""
+        with self._lock:
+            state = self._load_state()
+            prev = state.get("situation")
+            if not (isinstance(prev, dict) and prev.get("active")):
+                return False
+            rec = dict(prev)
+            rec["active"] = False
+            rec["cleared_at"] = at or fmt_time(self.now_local())
+            if reason:
+                rec["clear_reason"] = clean_text(reason, 120)
+            state["situation"] = rec
+            self._save_state()
+            return True
+
     # ---------- 作息骨架 ----------
 
     def _load_routine(self) -> dict:

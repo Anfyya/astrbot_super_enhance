@@ -558,6 +558,22 @@ class LifeStateService:
                             continue
                         self.world.update(day, str(item.get("id") or ""), mode="normal", end=fmt_time(flat))
                 if not already_sleeping:
+                    from . import view as view_mod
+
+                    sleep_place = ""
+                    sleep_at_home = None
+                    try:
+                        prev_where = self.world.master_where(flat)
+                        home_name = str(self.cfg.get("world_home") or "").strip()
+                        if (
+                            isinstance(prev_where, dict)
+                            and str(prev_where.get("place") or "").strip()
+                            and view_mod._is_outside_place(prev_where.get("place"), prev_where.get("at_home"), home_name)
+                        ):
+                            sleep_place = str(prev_where.get("place") or "").strip()
+                            sleep_at_home = False
+                    except Exception:
+                        pass
                     self.world.add_entry(
                         today_text,
                         {
@@ -565,11 +581,11 @@ class LifeStateService:
                             "kind": "activity",
                             "start": fmt_time(flat),
                             "end": "",
-                            "place": "",
-                            "doing": "上床睡觉",
-                            "public": "上床睡觉",
+                            "place": sleep_place,
+                            "doing": "上床睡觉" if not sleep_place else "睡着/歇着",
+                            "public": "上床睡觉" if not sleep_place else "睡着/歇着",
                             "sleep": True,
-                            "at_home": None,
+                            "at_home": sleep_at_home,
                             "source": "manual",
                         },
                     )
