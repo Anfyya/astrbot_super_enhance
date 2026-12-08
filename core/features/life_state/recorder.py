@@ -996,6 +996,9 @@ class Recorder:
                     companion.safe("observe_message", item)
                 previous = companion.safe("reply_context", umo, batch, now, default=[])
                 extra_plans = companion.safe("apply_record", umo, comp_raw, previous + batch, now, default=[])
+                cancelled_decs = companion.safe("pop_cancelled_decisions", default=[]) or []
+                if cancelled_decs:
+                    self._cancel_decision_preplans(cancelled_decs, now, bots)
                 if extra_plans:
                     orig_intents = list(data.get("intentions") or [])
                     # 防 start_doing 提议与 decisions.resolved 对同一件事双建 intentions
@@ -1569,6 +1572,70 @@ class Recorder:
         if done:
             logger.info("[super_enhance/world] 新打算 %s（%s %s）腾地方：%s", intention.get("id"),
                         self.label(who) or who, intention.get("window"), "；".join(done))
+
+    _MEAL_PREPLAN_RE = re.compile(
+        r"买海鲜|买菜|买鱼|挑鱼|买虾|买肉|备菜|备餐|洗鱼|洗虾|洗菜|切菜|"
+        r"做饭|做午饭|做晚饭|做早饭|煮海鲜|海鲜锅|熬粥|煮汤|炖鱼|炒菜|煎鱼|蒸鱼|"
+        r"开火做|烧晚饭|烧午饭|开饭|吃午饭|吃晚饭|吃早饭|热剩菜|端上桌"
+    )
+
+    def _cancel_decision_preplans(self, cancelled_decs: list[dict], now: datetime.datetime, bots: set) -> None:
+        """主人明确取消某条 d 请示后，撤掉/截断当天尚未结束的对应补写预排段，避免嘴上答应不做了世界线还照旧买菜下锅。"""
+        flat = now.replace(tzinfo=None)
+        for cd in cancelled_decs:
+            if not isinstance(cd, dict):
+                continue
+            cancel_at = parse_time(cd.get("since")) or flat
+            if cancel_at > flat:
+                cancel_at = flat
+            topic = str(cd.get("topic") or "").strip().lower()
+            reason = "主人取消：%s" % clean_text(cd.get("choice") or "不做了", 32)
+            # 1) 撤掉直接绑定在该请示上的未结束 step 段
+            b_date = str(cd.get("bound_date") or "").strip()
+            b_eid = str(cd.get("bound_entry_id") or "").strip()
+            if b_date and b_eid:
+                for item in list(self.world.entries(b_date, "")):
+                    if str(item.get("id") or "") != b_eid:
+                        continue
+                    if str(item.get("source") or "") != "step" or is_event(item) or is_sleep(item):
+                        break
+                    owner = str(item.get("who") or "")
+                    st = parse_time(item.get("start"))
+                    en = parse_time(item.get("end")) if item.get("end") else None
+                    if st is None or (en is not None and en <= cancel_at):
+                        break
+                    if st >= cancel_at:
+                        self.world.delete_entry(b_date, b_eid)
+                        self._touch(owner, st)
+                    else:
+                        self.world.interrupt(item, cancel_at, by=reason)
+                        self._touch(owner, cancel_at)
+                    logger.info("[super_enhance/world] 主人取消 %s：撤排/截断绑定段 %s/%s（%s）",
+                                cd.get("id") or "", b_date, b_eid, clean_text(item.get("doing"), 20))
+                    break
+            # 2) meal 取消：撤掉/截断当天两位 bot 尚未结束的买菜/备餐/做饭/吃饭 step 预排段
+            if topic == "meal":
+                day = cancel_at.date().isoformat()
+                for item in list(self.world.entries(day, "")):
+                    owner = str(item.get("who") or "")
+                    iid = str(item.get("id") or "")
+                    if owner not in bots or str(item.get("source") or "") != "step" or is_event(item) or is_sleep(item):
+                        continue
+                    st = parse_time(item.get("start"))
+                    en = parse_time(item.get("end")) if item.get("end") else None
+                    if st is None or (en is not None and en <= cancel_at):
+                        continue
+                    doing = str(item.get("doing") or "")
+                    if not (bool(item.get("meal")) or self._MEAL_PREPLAN_RE.search(doing)):
+                        continue
+                    if st >= cancel_at:
+                        self.world.delete_entry(day, iid)
+                        self._touch(owner, st)
+                    else:
+                        self.world.interrupt(item, cancel_at, by=reason)
+                        self._touch(owner, cancel_at)
+                    logger.info("[super_enhance/world] 主人取消饭食 %s：撤排/截断 %s 预排段 %s（%s）",
+                                cd.get("id") or "", self.label(owner) or owner, iid, clean_text(doing, 20))
 
     def _touch(self, who: str, moment) -> None:
         """记下这次改到了她的现在、从几点起（取最早的）：apply 最后据此把她后面补写排的段撤掉重排。"""

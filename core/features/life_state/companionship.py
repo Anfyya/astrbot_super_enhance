@@ -52,6 +52,8 @@ DECISION_TOPIC_LABELS = {
     "other": "其他",
 }
 DECISION_LAPSE_HOURS = 24.0
+MEAL_DECISION_LAPSE_HOURS = 3.0
+_SYSTEM_CANCEL_MARKERS = ("过时作废", "绑定世界线段已撤排", "补写在途主人情绪已变化")
 GLOBAL_DAILY_ASK_LIMIT = 4
 TOPIC_DAILY_ASK_LIMITS = {
     "meal": 2,
@@ -282,6 +284,7 @@ class Companionship:
     def __init__(self, world, cfg, raw_log, label_fn=str):
         self.world, self.cfg, self.raw_log, self.label = world, cfg, raw_log, label_fn
         self._source_keys: OrderedDict[str, tuple] = OrderedDict()
+        self._pending_cancelled_events: list[dict] = []
 
     def _data(self):
         state = self.world._load_state()
@@ -722,15 +725,16 @@ class Companionship:
         return False
 
     def _expire_decisions(self, now: datetime.datetime | None = None) -> bool:
-        """超过 24 小时未获回复的 pending / idea 自动转为 lapsed，解除同 topic 阻塞但不视作同意。"""
+        """超时未获回复的 pending / idea 自动转为 lapsed（meal 3 小时解堵默认不吃，其余 24 小时），解除同 topic 阻塞但不视作同意。"""
         moment = now or self.world.now_local()
         now_ts = self._ts(moment)
-        cutoff = DECISION_LAPSE_HOURS * 3600.0
         changed = False
         for row in self._data().get("decisions") or []:
             st = row.get("status")
             if st not in ("pending", "idea"):
                 continue
+            topic = normalize_decision_topic(row.get("topic"))
+            cutoff = (MEAL_DECISION_LAPSE_HOURS if topic == "meal" else DECISION_LAPSE_HOURS) * 3600.0
             ref_str = row.get("asked_at") if st == "pending" else row.get("created")
             ref_dt = parse_time(ref_str) or parse_time(row.get("created"))
             ref_ts = self._ts(ref_dt) if ref_dt is not None else float(row.get("created_ts") or 0.0)
@@ -844,6 +848,7 @@ class Companionship:
         for row in self._data().get("decisions") or []:
             if row.get("id") == dec_id and row.get("status") in ("idea", "pending"):
                 row["status"] = "cancelled"
+                row["cancelled_by"] = "system"
                 if reason:
                     row["choice"] = clean_text(reason, 120)
                 self._save()
@@ -918,6 +923,36 @@ class Companionship:
             if ts >= cutoff:
                 out.append(dict(row))
         return out
+
+    def recent_cancelled_decisions(self, now: datetime.datetime | None = None, *, hours: float = 24.0, bot: str = "") -> list[dict]:
+        """近期由主人明确说算了/不吃/不买而取消的 d 事项（排除系统自动作废），让补写记住别照旧去买去做。"""
+        moment = now or self.world.now_local()
+        cutoff = self._ts(moment) - hours * 3600.0
+        scene = self._scene()
+        out = []
+        for row in self._data().get("decisions") or []:
+            if row.get("scene") != scene or row.get("status") != "cancelled":
+                continue
+            if bot and row.get("bot") != bot:
+                continue
+            by = str(row.get("cancelled_by") or "").strip()
+            choice = str(row.get("choice") or "").strip()
+            if by == "system":
+                continue
+            if by != "master":
+                if not choice or any(m in choice for m in _SYSTEM_CANCEL_MARKERS):
+                    continue
+            stamp = parse_time(row.get("resolved_at")) or parse_time(row.get("asked_at")) or parse_time(row.get("created"))
+            ts = self._ts(stamp) if stamp else float(row.get("created_ts") or 0)
+            if ts >= cutoff:
+                out.append(dict(row))
+        return out
+
+    def pop_cancelled_decisions(self) -> list[dict]:
+        """取出本轮刚由主人取消的决策事件，供记录员顺手撤排对应的未发生预排段。"""
+        items = list(self._pending_cancelled_events)
+        self._pending_cancelled_events.clear()
+        return items
 
     def today_ask_count(self, now: datetime.datetime, topic: str = "") -> int:
         self._expire_decisions(now)
@@ -1020,8 +1055,21 @@ class Companionship:
                 continue
             if d_status == "cancelled":
                 target_dec["status"] = "cancelled"
+                target_dec["cancelled_by"] = "master"
                 target_dec["choice"] = clean_text(d_raw.get("choice") or d_source["quote"], 200)
+                target_dec["resolved_at"] = fmt_time(now)
+                self._data()["refresh_ts"] = max(float(self._data().get("refresh_ts") or 0), float(d_source["ts"]))
                 self._save()
+                self._pending_cancelled_events.append({
+                    "id": str(target_dec.get("id") or ""),
+                    "bot": str(target_dec.get("bot") or bot),
+                    "topic": normalize_decision_topic(target_dec.get("topic")),
+                    "choice": str(target_dec.get("choice") or ""),
+                    "question": str(target_dec.get("question") or ""),
+                    "bound_date": str(target_dec.get("bound_date") or ""),
+                    "bound_entry_id": str(target_dec.get("bound_entry_id") or ""),
+                    "since": fmt_time(datetime.datetime.fromtimestamp(d_source["ts"], self.world.tz)),
+                })
                 continue
             choice_txt = clean_text(d_raw.get("choice") or d_source["quote"], 320)
             if not choice_txt:
@@ -1116,6 +1164,11 @@ class Companionship:
                     dec.get("id"), dec.get("resolved_at") or str(dec.get("created") or ""),
                     linked, clean_text(dec.get("question"), 120), clean_text(dec.get("choice"), 120),
                     tail_note,
+                ))
+            for dec in self.recent_cancelled_decisions(now, bot=bot)[-3:]:
+                lines.append("%s 主人已明确取消（%s）：%s → 不做/不买：%s（不要照旧去买去做，也别重问！）" % (
+                    dec.get("id"), dec.get("resolved_at") or str(dec.get("created") or ""),
+                    clean_text(dec.get("question"), 120), clean_text(dec.get("choice"), 120),
                 ))
             if recorder:
                 for dec in self.recent_lapsed_decisions(now, bot=bot)[-3:]:

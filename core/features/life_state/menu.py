@@ -23,6 +23,7 @@ import random
 import re
 
 MEALS = ("早饭", "午饭", "晚饭")
+PROPOSED_MEALS = ("午饭", "晚饭")
 COUNT_WEIGHTS = {2: 0.40, 1: 0.35, 3: 0.15, 0: 0.10}
 MEAL_WEIGHTS = {"早饭": 2, "午饭": 3, "晚饭": 5}
 ONEPOT_CHANCE = 0.3
@@ -286,7 +287,8 @@ def _pick(pool: list, seen: dict, rng: random.Random, month: int, table: dict) -
 
 
 def draw_meals(date_text: str, history: dict | None = None, rng: random.Random | None = None, home: str = "") -> dict:
-    """抽今天的饭：{"count": 几顿, "menu": {"午饭": [菜, ...], ...}}（按早、午、晚的顺序）。
+    """抽今天给主人的午饭、晚饭菜谱提案：{"count": 2, "menu": {"午饭": [菜, ...], "晚饭": [菜, ...]}}。
+    保留季节加成与 10 天同组冷却，让亚托莉每次问主人吃不吃时都有不重样的具体菜名。
     home 是现在住在哪（配置 world_home）：海边小镇用 SEA_POOLS，别的用 POOLS。"""
     home_clean = str(home or "").strip()
     pools = POOLS_BY_HOME.get(home_clean, POOLS)
@@ -295,28 +297,17 @@ def draw_meals(date_text: str, history: dict | None = None, rng: random.Random |
     month = int(str(date_text)[5:7])
     if home_clean == "海边小镇" and str(date_text)[:10] >= "2026-11-17" and month == 11:
         month = 12
-    count = _choice(allowed_counts(history, date_text), rng)
-    left = dict(MEAL_WEIGHTS)
-    chosen = []
-    for _ in range(count):
-        meal = _choice(left, rng)
-        chosen.append(meal)
-        left.pop(meal)
     seen = eaten_days(history, date_text)
     menu = {}
-    for meal in MEALS:
-        if meal not in chosen:
-            continue
-        if meal == "早饭":
-            menu[meal] = [_pick(pools["breakfast"], seen, rng, month, BREAKFAST_COOLDOWN)]
-        elif rng.random() < ONEPOT_CHANCE:
+    for meal in PROPOSED_MEALS:
+        if rng.random() < ONEPOT_CHANCE:
             menu[meal] = [_pick(pools["onepot"], seen, rng, month, MAIN_COOLDOWN)]
         else:
             dishes = [_pick(pools["meat"], seen, rng, month, MAIN_COOLDOWN), _pick(pools["veg"], seen, rng, month, MAIN_COOLDOWN)]
             if rng.random() < SOUP_CHANCE:
                 dishes.append(_pick(pools["soup"], seen, rng, month, MAIN_COOLDOWN))
             menu[meal] = dishes
-    return {"count": count, "menu": menu}
+    return {"count": len(menu), "menu": menu}
 
 
 def dish_text(name: str) -> str:
@@ -328,23 +319,32 @@ def dish_text(name: str) -> str:
 
 
 def meals_text(meals: dict) -> str:
-    """给补写看的一段：今天吃哪几顿、每顿想做什么；没抽到的那几顿不排。"""
+    """给补写看的一段：今天午饭、晚饭想做给主人吃的具体菜名提案（主人说吃才去买去做）。"""
     menu = meals.get("menu") if isinstance(meals, dict) else None
     if not isinstance(menu, dict):
         return ""
-    skipped = [m for m in MEALS if m not in menu]
-    if not menu:
-        return ("- 今天的饭（系统随机抽的）：今天一顿都不开伙。不用顿顿都做饭，三餐时段不排做饭、吃饭、洗碗，该干嘛干嘛；"
-                "主人在家要吃，照样给他做。")
-    rows = ["  - %s：%s" % (meal, "、".join(dish_text(x) for x in dishes)) for meal, dishes in menu.items()]
-    return ("- 今天的饭（系统随机抽的）：今天吃%s。%s\n%s\n"
-            "  菜是这顿想做的起点：家里缺料就先排一段去买；主人点了菜、她们说过的吃饭打算、剩菜得先吃完，照那个来；"
-            "做出来的菜只能用家里清单里有的、或者这顿之前买回来的料，菜名照实际用的料写："
-            "比如抽到「蒸梭子蟹」，家里只有别的蟹、又没去买梭子蟹，菜名就照用的那种蟹写；"
-            "主人在家要吃，没抽到的那顿也照样给他做。" % (
-                "、".join(menu),
-                ("不用顿顿都做饭，%s不开伙（那段时间不排做饭、吃饭、洗碗，该干嘛干嘛）。" % "、".join(skipped)) if skipped else "",
-                "\n".join(rows)))
+    rows = [
+        "  - %s提案：%s" % (meal, "、".join(dish_text(x) for x in dishes))
+        for meal, dishes in menu.items()
+        if meal in PROPOSED_MEALS and dishes
+    ]
+    if not rows:
+        rows = [
+            "  - %s提案：%s" % (meal, "、".join(dish_text(x) for x in dishes))
+            for meal, dishes in menu.items()
+            if dishes
+        ]
+    if not rows:
+        return ""
+    return (
+        "- 今日给主人的饭菜提案（系统菜单池带冷却随机抽出，只作亚托莉想做给主人吃的具体菜名，避免天天重样）：\n"
+        "%s\n"
+        "  规矩：临近饭点用 ask_master(kind=\"decision\", topic=\"meal\") 带着上面这顿的具体菜名问主人吃不吃；"
+        "只有主人明确点头说吃、或者主人自己点了别的菜，才去买缺的料、开火做饭；"
+        "主人没说、没回复、或说不吃，都默认这顿不做不吃，不提前买菜也不单开灶糊口。"
+        "实际下锅时菜名照家里真实库存或买回来的料写。"
+        % "\n".join(rows)
+    )
 
 
 def meal_slots(meals: dict, slots: list) -> str:

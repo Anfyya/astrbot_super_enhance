@@ -3373,7 +3373,7 @@ def init_day_seed(
         "weather": _weather(date_text, prev_weather, rng, home=home),
         "tone": rng.choice(tone_pool),
         "moods": {bot: rng.choice(MOODS) for bot in labels},
-        "meals": draw_meals(date_text, history, meals_rng or rng, home=home),
+        "meals": draw_meals(date_text, history, meals_rng or random.Random(rng.randrange(1 << 63)), home=home),
         "accident": "",
         "foiled": [],
     }
