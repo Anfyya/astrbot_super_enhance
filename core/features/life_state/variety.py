@@ -2717,12 +2717,13 @@ def _days_info(days_set: set[int] | None) -> tuple[int | None, int]:
 
 
 def _cool_curve(days_ago: int | None, hard_cool: int, full_cool: int) -> tuple[float, bool]:
-    """返回 (冷却系数, 是否被硬冷剔除)。"""
+    """返回 (冷却系数, 是否被硬冷剔除)。
+    语义：hard_cool<=0 不硬锁（允许同日，如 day_idle/night_idle/master_mood_response）；
+    hard_cool=N(>0) 表示距上次 < N 天硬冷剔除（如 N=1 禁同日、N=2 禁今昨两天）。
+    """
     if days_ago is None:
         return 1.0, False
-    if days_ago == 0 and hard_cool > 0:
-        return 0.0, True
-    if days_ago <= hard_cool:
+    if hard_cool > 0 and days_ago < hard_cool:
         return 0.0, True
     if days_ago >= full_cool or full_cool <= hard_cool:
         return 1.0, False

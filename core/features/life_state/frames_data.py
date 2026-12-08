@@ -963,7 +963,7 @@ DEFAULT_FRAMES_RAW: tuple[dict, ...] = (
                 0.8, 0.75, time_slot="night", hard_cool=10, full_cool=20,
                 playful=0),
         ),
-        hard_cool=1, full_cool=10, track_progress=True,
+        hard_cool=2, full_cool=10, track_progress=True,
     ),
 
     _fr(
