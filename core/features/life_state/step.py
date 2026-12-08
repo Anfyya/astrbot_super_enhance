@@ -137,7 +137,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
    - **主人已经睡下后**：屋里安静下来，亚托莉收尾（写完今晚日志、添柴压小封火门、洗漱）后自然上床陪主人睡到天亮；丛雨按刀灵人设不必每天睡，想陪主人睡或犯困了就一起钻被窝睡到天亮，不想睡也可以守炉火、看书、听雨发呆（夜深严禁编擦桌子、核对钱或翻肉这类空转家务）。
    - 若满足入睡条件决定睡觉，`state` 填「睡觉」，可从入睡一口气写到第二天自然醒来（通常 6~8 点多，不受本次截止时刻限制，避免半夜无意义截断）。睡觉这段的 place 三选一：「船屋·船舱地铺」「船屋·船舱吊床」「船屋·船舱砖炕」，doing 和 public 都要写明睡在哪、盖的什么被子或毯子（严格照家里现存被褥写，谁盖哪床不能撞车，绝不凭空多编被子，如 public 写「盖着薄被睡了」「裹着旧毛毯睡了」），让世界线和同伴一眼看清各自盖着什么；吊床只睡得下一个人，砖炕最多睡两个人（主人加一个），地铺能睡两个人。
 6. 下面「还没做的约定」里有钟点的：到那个钟点她要已经在约定的地方、和约定的人在一起。要换地方的，在那之前写一段赶过去，留足路上的工夫；约定那件事从约定的钟点开始写。
-7. **不许生成主人的条目，也不许替主人编他做了什么、说了什么、吃了什么、听了什么或怎么回应。** 不仅禁止替主人编台词，也**严禁在 `doing`/`steps`/`result`/`mood` 里把主人的任何动作、在场反应或互动结果写成既定事实**（比如「主人热乎乎吃上了三只汉堡」「新发现说给主人了」「跟主人一起摊开海图圈完位置」「挨着主人聊天搭话」——哪怕没写主人说话也不行！）。主人在哪只看「主人最近的动向」：他最后说在哪、之后没说离开，她们可以在同屋安静做自己的事；他说了出门、去上课、睡了这类，就照那个写，别写他在场。**凡是想找主人互动的事（叫主人开饭、把刚发现的旧铺面或趣事讲给主人听、拿海图或物件找主人商量），补写里只写到她这边做好准备这一步**（例如主人点头说吃后做好饭菜摆上桌；或回船屋摊开旧海图先把发现的位置圈好记牢），并把真正开口讲给主人听、叫主人吃饭或问主人拿主意交给对应段的 `send_msg: true` 或 `ask_master`（到点触发实际对话），**严禁把「讲给主人听、一起商量完、主人吃上了」直接静音演进段里跳过实际对话**。**主人眼下在船屋里且没到你们明确约好钟点的出发时刻前，严禁补写擅自写 `at_home=false` 且 `with` 里带上 `"master"` 强行把主人带出门**（想约主人出门请先在家标 `send_msg: true` 开口喊他，或用 `ask_master` 问准点，或自己单独去办不写 `master`）。只有两种例外：① 约好了具体钟点的约定/打算（如明确写着 14:00 一起出海），到点才写成和主人一起出门；② 主人已经自己出门在外头了，之后同一趟里接着往下的段才写 `"master"`。**只要带主人一起出了门（`at_home=false` 且 `with` 含 `"master"`），回家的路途段也必须把 `"master"` 写进 `with` 一起带回来，严禁中途把主人丢在外面自己回家；带回到家就为止，到家之后（`at_home=true` 的段）她们各做各的事，不再把 `"master"` 写进 with。** 只有主人明确点头说吃、或者主人自己点了菜时，才按他的意思做饭摆桌并标 `send_msg: true` 叫主人开饭（同屋一起开饭可在 `with` 里记上 `"master"`，但严禁替主人编吃没吃、吃多少、怎么聊——这些全留给实际对话）；主人睡着或外出不在家时 `with` 里一律不写 `"master"`；主人明确约好钟点一起办的事才在外出段 `with` 里写 `"master"`，除此之外不擅自把 `"master"` 写进 `with`。
+7. **不许生成主人的条目，也不许替主人编他做了什么、说了什么、吃了什么、听了什么或怎么回应。** 不仅禁止替主人编台词，也**严禁在 `doing`/`steps`/`result`/`mood` 里把主人的任何动作、在场反应或互动结果写成既定事实**（比如「主人热乎乎吃上了三只汉堡」「新发现说给主人了」「跟主人一起摊开海图圈完位置」「挨着主人聊天搭话」——哪怕没写主人说话也不行！）。主人在哪只看「主人最近的动向」：他最后说在哪、之后没说离开，她们可以在同屋安静做自己的事；他说了出门、去上课、睡了这类，就照那个写，别写他在场。**凡是想找主人互动的事（叫主人开饭、把刚发现的旧铺面或趣事讲给主人听、拿海图或物件找主人商量），补写里只写到她这边做好准备这一步**（例如主人点头说吃后做好饭菜摆上桌；或回船屋摊开旧海图先把发现的位置圈好记牢），并把真正开口讲给主人听、叫主人吃饭或问主人拿主意交给对应段的 `send_msg: true` 或 `ask_master`（到点触发实际对话），**严禁把「讲给主人听、一起商量完、主人吃上了」直接静音演进段里跳过实际对话**。**主人眼下在船屋里且没到你们明确约好钟点的出发时刻前，严禁补写擅自写 `at_home=false` 且 `with` 里带上 `"master"` 强行把主人带出门**（想约主人出门请先在家标 `send_msg: true` 开口喊他，或用 `ask_master` 问准点，或自己单独去办不写 `master`）。只有两种例外：① 约好了具体钟点的约定/打算（如明确写着 14:00 一起出海），或刚答应现在就和主人一起出门（带 `now_at`），到点/此刻才写成和主人一起出门；② 主人已经自己出门在外头了，之后同一趟里接着往下的段才写 `"master"`。**只要带主人一起出了门（`at_home=false` 且 `with` 含 `"master"`），回家的路途段也必须把 `"master"` 写进 `with` 一起带回来，严禁中途把主人丢在外面自己回家；带回到家就为止，到家之后（`at_home=true` 的段）她们各做各的事，不再把 `"master"` 写进 with。** 只有主人明确点头说吃、或者主人自己点了菜时，才按他的意思做饭摆桌并标 `send_msg: true` 叫主人开饭（同屋一起开饭可在 `with` 里记上 `"master"`，但严禁替主人编吃没吃、吃多少、怎么聊——这些全留给实际对话）；主人睡着或外出不在家时 `with` 里一律不写 `"master"`；主人明确约好钟点一起办的事才在外出段 `with` 里写 `"master"`，除此之外不擅自把 `"master"` 写进 `with`。
    做给主人的、拿主人买回来的东西做的，那份是主人的：做好了端给主人或者给他留着，她们别再吃它、分它；主人吃没吃、剩下的给谁，后面聊天里定。
    「主人说过他要做的事」分两种：只是他自己去做的（上课、出门办事），那段时间他人不在，别把她们写成和他在一起；写着要她们做、或者和她们一起做的（比如晚上和亚托莉一起吃帝王蟹），就是交给她们的事，照着排进去，到时候写成和主人一起，with 写上 "master"——这是照主人说过的写，不算替他编。
 8. 约束优先级最高：写着不许出门的，这段时间就得在屋里。照主人的意思守，别钻字眼上的空子：「不许捞她上来」就别改成给她送饭、递东西，「不许出门」就别叫人把东西送进来。主人罚她的事（扔下水、关在外头、罚站这类），别人也别背着主人替她松；想替她求情的，填 ask_master 问主人一句，主人点头才做。**严禁把主人明确下达的严令、防备或冲突指令（例如怀疑对方是冒牌货、命她制住/打晕/绑起/看管/驱逐对方）擅自脑补成「开玩笑/小打小闹」去和稀泥**：必须按主人原话彻底执行并维持警戒/看管/等待主人后续处置的状态，**严禁擅自松手、端热水赔不是、替对方掖被子，也严禁过十几二十分钟就当无事发生切回日常玩乐或互教本事**；被打晕/被制住/被绑起的一方同样严禁自己十几分钟就轻松醒来「不愿计较」恢复日常，必须持续晕迷/受制直到主人发话或真正解除。**严禁给角色编造超出自身设定的超自然能力**（例如亚托莉是仿生人，绝不具备探查灵力等能力，别写「探了探她的灵力」）。**凡是「生效中的约束」里写着的状态（如发高烧、生病、受伤等），在约束被解除之前，补写严禁擅自写“睡一觉就好了/烧退了大半/没事了”自愈翻篇；没有满足对应解除条件或真实处理措施前，症状必须持续甚至反复加重。**
@@ -3402,18 +3402,40 @@ class LifeStep:
             resolved = cur_start + datetime.timedelta(minutes=1)
         return resolved, has_end
 
-    def _collect_timed_master_info(self, date_text: str) -> tuple[set[str], list[int]]:
-        """提取当天（date 为空或等于 date_text）带具体钟点的主人相关打算编号与约定分钟列表，
-        严格过滤非当天日期的打算，避免拿未来日期的打算放行今天带主人出门。"""
+    def _collect_timed_master_info(
+        self, date_text: str
+    ) -> tuple[set[str], list[int], list[datetime.datetime]]:
+        """提取当天（date 为空或等于 date_text）带具体钟点、或刚答应此刻立刻出发（now_at）的主人相关打算，
+        严格过滤非当天或过期日期的打算，避免拿无关打算放行今天带主人出门。"""
         timed_ids: set[str] = set()
         timed_minutes: list[int] = []
+        now_master_dts: list[datetime.datetime] = []
+        try:
+            target_day = datetime.date.fromisoformat(date_text[:10])
+        except ValueError:
+            target_day = None
         for it in (self.world.intentions() or []):
+            is_master_rel = str(it.get("who") or "") == "master" or "master" in (it.get("with") or [])
+            if not is_master_rel:
+                continue
+            now_dt = parse_time(it.get("now_at"))
+            if now_dt is not None:
+                same_day = now_dt.date().isoformat() == date_text[:10]
+                cross_midnight = (
+                    target_day is not None
+                    and now_dt.date() == target_day - datetime.timedelta(days=1)
+                    and now_dt.hour >= 22
+                )
+                if same_day or cross_midnight:
+                    if it.get("id"):
+                        timed_ids.add(str(it["id"]))
+                    now_master_dts.append(now_dt)
             it_date = str(it.get("date") or "").strip()[:10]
             if it_date and it_date != date_text:
                 continue
             win_txt = str(it.get("window") or "").strip()
             has_clock = bool(re.search(r"\d{1,2}:\d{2}|\d{1,2}\s*点|[一二两三四五六七八九十]+点", win_txt))
-            if has_clock and (str(it.get("who") or "") == "master" or "master" in (it.get("with") or [])):
+            if has_clock:
                 if it.get("id"):
                     timed_ids.add(str(it["id"]))
                 for hm in re.findall(r"(\d{1,2}):(\d{2})", win_txt):
@@ -3430,7 +3452,7 @@ class LifeStep:
                         timed_minutes.append(int(m_hm.group(1)) * 60 + int(m_hm.group(2)))
             except Exception:
                 pass
-        return timed_ids, timed_minutes
+        return timed_ids, timed_minutes, now_master_dts
 
     @staticmethod
     def _normalize_proactive_fields(raw: dict, prev_entry: dict | None = None) -> dict:
@@ -3559,7 +3581,7 @@ class LifeStep:
             view_mod._is_outside_place(m_where.get("place"), m_where.get("at_home"), self.home)
             if m_where is not None else False
         )
-        timed_master_intent_ids, timed_master_minutes = self._collect_timed_master_info(date_text)
+        timed_master_intent_ids, timed_master_minutes, now_master_dts = self._collect_timed_master_info(date_text)
 
         def _valid_place_struct(val) -> bool:
             if isinstance(val, dict):
@@ -4150,7 +4172,10 @@ class LifeStep:
                 ):
                     raw_i = str(raw.get("intent") or "").strip()
                     seg_min = seg_start.hour * 60 + seg_start.minute
-                    near_timed = any(abs(seg_min - tm) <= 20 for tm in timed_master_minutes)
+                    near_timed = (
+                        any(abs(seg_min - tm) <= 20 for tm in timed_master_minutes)
+                        or any(-10 * 60 <= (seg_start - ndt).total_seconds() <= 60 * 60 for ndt in now_master_dts)
+                    )
                     prior_master_out = any(
                         p_raw.get("at_home") is False and "master" in [str(x) for x in (p_raw.get("with") or [])]
                         for _, (other_kept, _, _) in kept_by_bot.items()
@@ -4981,7 +5006,7 @@ class LifeStep:
             view_mod._is_outside_place(m_where_apply.get("place"), m_where_apply.get("at_home"), self.home)
             if m_where_apply is not None else False
         )
-        timed_master_intent_ids, timed_master_minutes = self._collect_timed_master_info(date_text)
+        timed_master_intent_ids, timed_master_minutes, now_master_dts = self._collect_timed_master_info(date_text)
 
         ask_raw = data.get("ask_master") if isinstance(data.get("ask_master"), dict) else {}
         ask_q = clean_text(ask_raw.get("question"), 160) if ask_raw else ""
@@ -5147,7 +5172,10 @@ class LifeStep:
                 is_meal_with_master = bool(raw.get("meal") is True and raw.get("at_home") is True and not master_outside_apply)
                 is_promise_with_master = origin_val.get("kind") == "promise"
                 seg_min = seg_start.hour * 60 + seg_start.minute
-                near_timed = any(abs(seg_min - tm) <= 20 for tm in timed_master_minutes)
+                near_timed = (
+                    any(abs(seg_min - tm) <= 20 for tm in timed_master_minutes)
+                    or any(-10 * 60 <= (seg_start - ndt).total_seconds() <= 60 * 60 for ndt in now_master_dts)
+                )
                 prior_master_out = _has_prior_master_out(seg_start)
                 brought_home_earlier = prior_master_out
                 allow_home_master = not (master_outside_apply and not master_replied and not brought_home_earlier)
