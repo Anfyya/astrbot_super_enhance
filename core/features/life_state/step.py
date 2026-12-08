@@ -224,7 +224,6 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
    - **买物与卖物必须真对应账实**：海边买回新食物/新物件（`what="买回来"`）时，同段 `money` 必须填对应的 `spend` 或 `debt_add`（或在 `things/items` 里真消耗已有实物以物易物），**严禁白拿商家东西，也不要再把现金当成新 `items`（`kind="钱"`）新建**。在海边赚钱（`earn`）必须填 `reason`：`work`（零工/修小物件 `<=50` 元）、`salvage`（打捞单收钱；超过 50 元须先有主人确认的 `intent` 打算，且单次 `<=250` 元）、`sell`（变卖收购站/集市：单笔自主 `<= {sell_limit}` 元，超过须有主人 `intent` 且上限 `300` 元，必须在同段 `things/items` 里消耗真实库存编号 `id`）、`consign_payout`（寄卖回款改用 `debt_settle` 核销待收 `debt_id`）。单笔进账超过 50 元回船屋后习惯交到主人手里或放入公用铁盒；手头有 `payable` 赊欠时进账了要惦记还掉（`debt_settle`）。
 {money_guide}
 {world_notes}
-{step_notes}
 要问主人的（ask_master，必填拿主意入口）：who 写谁来问（`"napcat"` 或 `"napcat2"`），question 写发给主人的那句自然口语问话（**凡涉及带船长出船/打捞接单/卖货/出门玩而主人未定具体时刻的，直接抛一个当天具体时间供主人拍板，例如「主人，那 1 个小时之后出发可以嘛？」或「那两点出船成不成？」，严禁自作主张定出发点或习惯性推到模糊的「明天」**），kind 写 `"decision"`，**`topic` 必填六选一枚举**：`"meal"`（午饭/晚饭带着具体菜名问主人吃不吃，或自己钓/捞上来的鱼虾问主人做不做吃不吃）、`"winter_gear"`（冬衣/棉被行情与先买哪样）、`"salvage_order"`（外人打捞委托/大宗超 {sell_limit} 元变卖或寄卖遗物）、`"sealed_loot"`（拆看封口旧物/上锁铁盒）、`"dive_outing"`（出动小潜艇/约船长出船深潜）、`"other"`（其他待拍板事项），**`at` 必填触发时刻 `"YYYY-MM-DD HH:MM"`**（写清这件事在世界线上是**几点**开口问主人：此刻刚碰上/马上等拍板的事填现在时刻；如果是「去集市问完/办完/回到船屋后再跟主人商量」，`at` **必须填办完或回到船屋的那一刻，严禁提前填成现在剧透未来结果**——程序会真正等到 `at` 到点才发 QQ，中途改排自动取消）。**铁律：凡填了 `ask_master` 请主人拍板的事，本轮 `segments` 里只排「打听行情 / 备好手头杂活 / 等主人准话」，绝不许在本轮 `segments` 里提前把那件待拍板的事直接做完！** 程序会按 `topic` 挂起该事项（超 24 小时未回会自动解除阻塞，但未获准许前仍不可擅自替主人做主）。只有主人正在睡觉、或者**该 `topic` 下**已经挂着待主人拍板的 `d` 事项尚未回复时，该 `topic` 的 `ask_master` 才留空（不同 `topic` 互不阻塞）。
 
 注意：**不要输出 intentions，也不要写任何「接下来打算」**。上面「各自的打算」里如果有，是之前说好要做的，照着走就行；标着「挂了几天了」的，只在 intent_moves 里写它后来怎样（第 12 条）。
@@ -1189,7 +1188,7 @@ class LifeStep:
         lines = [x.strip().lstrip("-• ").strip() for x in text.splitlines() if x.strip()]
         if not lines:
             return ""
-        return "注意事项（务必照做）：\n" + "\n".join("   - " + x for x in lines)
+        return "【本轮人工注意事项（最高优先级，务必严格照做并落实到对应角色的 segments 中）】：\n" + "\n".join("- " + x for x in lines)
 
     def _weather_text_of(self):
         """日子 → 那天抽到的天气原文（没抽到的照最近一天；都没有就多云）。"""
@@ -2770,7 +2769,6 @@ class LifeStep:
             world_notes=self.world_notes,
             money_guide=("   " + SEASIDE_PRICE_GUIDE.replace("\n", "\n   ") if self.home == "海边小镇" else ""),
             sell_limit=int(AUTONOMOUS_SELL_LIMIT),
-            step_notes=self.step_notes,
             kinds=" / ".join(KINDS),
             keeps=" / ".join(KEEPS),
             spots=" / ".join(spots_for(self.home)),
@@ -2800,9 +2798,11 @@ class LifeStep:
         routine = self._routine_block(bots, now)
         slow_ctx, live_ctx = self._context_blocks_split(bots, now, tasks)
         horizon = fmt_time(max(min(x["start"] or now for x in tasks.values()), now) + datetime.timedelta(hours=self._horizon_hours()))
+        notes_block = self.step_notes
+        notes_part = ("\n\n" + notes_block) if notes_block else ""
         tail_turn = (
-            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；「本次最多写到」只是滚动排程的分批切片边界，到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时严禁擅自排睡觉，写完日常活动或闲着到截止时刻自然停笔即可），下面这几位角色接下来做什么，由你来安排。\n\n这次要你写的：\n%s"
-            % (fmt_time(now), horizon, self._task_block(tasks))
+            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；「本次最多写到」只是滚动排程的分批切片边界，到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时严禁擅自排睡觉，写完日常活动或闲着到截止时刻自然停笔即可），下面这几位角色接下来做什么，由你来安排。%s\n\n这次要你写的：\n%s"
+            % (fmt_time(now), horizon, notes_part, self._task_block(tasks))
         )
         blocks = [
             arrived,
