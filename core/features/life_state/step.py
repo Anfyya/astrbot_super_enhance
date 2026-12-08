@@ -14,6 +14,7 @@
 import asyncio
 import copy
 import datetime
+import math
 import re
 import time
 
@@ -82,7 +83,9 @@ MOOD_ABORT_COOLDOWN_SECONDS = 15
 MOOD_ABORT_MAX_FAST_RETRIES = 2
 # 一次最多往后写这么多小时（从给定时刻和现在里晚的那个算起；睡觉那段不受限）
 HORIZON_HOURS = 2
-# 一次最多写几段
+MIN_HORIZON_HOURS = 1
+MAX_HORIZON_HOURS = 12
+# 一次最多写几段（2h 默认 14 段；手动选择更长时长时按 _max_segments 自动放宽）
 MAX_SEGMENTS = 14
 # 结构化字段校验未通过时最多打回重试几次（不兜底瞎猜，让模型按报错补齐合法字段）
 MAX_VALIDATE_RETRIES = 3
@@ -663,6 +666,30 @@ class LifeStep:
         self._run_lock: asyncio.Lock | None = None
         self._run_lock_loop = None
 
+    @staticmethod
+    def _resolve_horizon_hours(horizon_hours=None) -> float:
+        if horizon_hours is None or horizon_hours == "":
+            return float(HORIZON_HOURS)
+        try:
+            val = float(horizon_hours)
+        except (TypeError, ValueError):
+            return float(HORIZON_HOURS)
+        if not math.isfinite(val) or val <= 0:
+            return float(HORIZON_HOURS)
+        return max(float(MIN_HORIZON_HOURS), min(float(MAX_HORIZON_HOURS), val))
+
+    def _horizon_hours(self) -> float:
+        val = getattr(self, "_active_horizon_hours", None)
+        if val is None or val <= 0:
+            return float(HORIZON_HOURS)
+        return float(val)
+
+    def _max_segments(self) -> int:
+        hh = self._horizon_hours()
+        if hh <= HORIZON_HOURS:
+            return MAX_SEGMENTS
+        return min(36, max(MAX_SEGMENTS, int(math.ceil(hh * 5))))
+
     def _get_run_lock(self) -> asyncio.Lock:
         """按当前事件循环惰性获取互斥锁，防止网页手动触发与后台 _step_task 并发重入。"""
         try:
@@ -1025,7 +1052,7 @@ class LifeStep:
             except Exception:
                 logger.warning("[super_enhance/step] 补建今日初始天象失败", exc_info=True)
         win_start = min((x["start"] for x in tasks.values() if x.get("start")), default=None) or flat
-        win_end = max(win_start, flat) + datetime.timedelta(hours=HORIZON_HOURS)
+        win_end = max(win_start, flat) + datetime.timedelta(hours=self._horizon_hours())
         night = win_start.hour >= NIGHT_FROM or win_start.hour < NIGHT_UNTIL
         frames_data = self._frames()
         arc = self._archive()
@@ -1182,7 +1209,7 @@ class LifeStep:
         """这次要写的那段时间按钟点的天气 + 要提前防着的。"""
         start = min(start, now).replace(tzinfo=None)
         flat = now.replace(tzinfo=None)
-        until = max(start, flat) + datetime.timedelta(hours=HORIZON_HOURS + 1)
+        until = max(start, flat) + datetime.timedelta(hours=self._horizon_hours() + 1)
         text_of = self._weather_text_of()
         home = self.home
         lines = ["\n- 按钟点的天气（%s 到 %s）：" % (start.strftime("%H:%M"), until.strftime("%m-%d %H:%M")),
@@ -2772,7 +2799,7 @@ class LifeStep:
         arrived = self._arrived_line(now).strip().lstrip("- ").strip()
         routine = self._routine_block(bots, now)
         slow_ctx, live_ctx = self._context_blocks_split(bots, now, tasks)
-        horizon = fmt_time(max(min(x["start"] or now for x in tasks.values()), now) + datetime.timedelta(hours=HORIZON_HOURS))
+        horizon = fmt_time(max(min(x["start"] or now for x in tasks.values()), now) + datetime.timedelta(hours=self._horizon_hours()))
         tail_turn = (
             "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；「本次最多写到」只是滚动排程的分批切片边界，到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时严禁擅自排睡觉，写完日常活动或闲着到截止时刻自然停笔即可），下面这几位角色接下来做什么，由你来安排。\n\n这次要你写的：\n%s"
             % (fmt_time(now), horizon, self._task_block(tasks))
@@ -2855,14 +2882,14 @@ class LifeStep:
             if not candidates:
                 return {}
             earliest = min(x["start"] for x in candidates.values() if x.get("start"))
-            reach = max(earliest, flat) + datetime.timedelta(hours=HORIZON_HOURS)
+            reach = max(earliest, flat) + datetime.timedelta(hours=self._horizon_hours())
             for bot, info in candidates.items():
                 st = info.get("start")
                 if st is not None and (st <= earliest + datetime.timedelta(minutes=BATCH_MINUTES) or st <= reach - datetime.timedelta(minutes=JOIN_ROOM_MINUTES)):
                     tasks[bot] = info
             return tasks
         starts = [x["start"] for x in tasks.values() if x.get("start")]
-        reach = max(min(starts) if starts else flat, flat) + datetime.timedelta(hours=HORIZON_HOURS)
+        reach = max(min(starts) if starts else flat, flat) + datetime.timedelta(hours=self._horizon_hours())
         for bot in bots:
             if bot in tasks:
                 continue
@@ -3120,35 +3147,44 @@ class LifeStep:
                 logger.info("[super_enhance/world] 到点发出暂存的待拍板请示 %s [%s]：%s", dec_id, topic, q[:40])
                 break
 
-    async def run(self, now: datetime.datetime | None = None, force: bool = False) -> bool:
+    async def run(
+        self,
+        now: datetime.datetime | None = None,
+        force: bool = False,
+        horizon_hours: float | None = None,
+    ) -> bool:
         lock = self._get_run_lock()
         if lock.locked() or self.running:
             logger.info("[super_enhance/world] 补写已在运行中，跳过并发重入（force=%s）", force)
             return False
         async with lock:
-            return await self._run_locked(now=now, force=force)
+            return await self._run_locked(now=now, force=force, horizon_hours=horizon_hours)
 
-    async def _run_locked(self, now: datetime.datetime | None = None, force: bool = False) -> bool:
+    async def _run_locked(
+        self,
+        now: datetime.datetime | None = None,
+        force: bool = False,
+        horizon_hours: float | None = None,
+    ) -> bool:
         # 世界线里的时间都是不带时区的本地时间，这里统一成一样的口径
         moment = (now or self._now()).replace(tzinfo=None)
+        self._active_horizon_hours = self._resolve_horizon_hours(horizon_hours)
         self._run_cache = {}
-        await self._flush_idea_decisions(moment)
-        tasks = self.tasks_for(moment, force=force)
-        if not tasks:
-            self._run_cache = {}
-            return False
-        provider = self._resolve_provider()
-        if provider is None:
-            self.world.note_error("step", "没有可用的模型")
-            self.world.set_last_step_attempt(fmt_time(moment))
-            self._run_cache = {}
-            return False
-        self.running = True
-        self._mood_guard_start = self._mood_guard_snapshot(moment)
-        self._last_apply_aborted_by_mood = False
-        self._last_apply_aborted_by_world = False
-        world_fp_start = self._tasks_world_fingerprint(tasks, moment)
         try:
+            await self._flush_idea_decisions(moment)
+            tasks = self.tasks_for(moment, force=force)
+            if not tasks:
+                return False
+            provider = self._resolve_provider()
+            if provider is None:
+                self.world.note_error("step", "没有可用的模型")
+                self.world.set_last_step_attempt(fmt_time(moment))
+                return False
+            self.running = True
+            self._mood_guard_start = self._mood_guard_snapshot(moment)
+            self._last_apply_aborted_by_mood = False
+            self._last_apply_aborted_by_world = False
+            world_fp_start = self._tasks_world_fingerprint(tasks, moment)
             system_prompt = await self.build_system_prompt()
             prompt = await self.build_prompt(tasks, moment)
             text, thought = await llm.text_chat(
@@ -3212,7 +3248,12 @@ class LifeStep:
             self._mood_abort_at = None
             self.world.set_last_step(fmt_time(moment))
             self.world.clear_error("step")
-            logger.info("[super_enhance/world] 补写写了 %d 段：%s%s", total_written, "；".join(
+            h_note = (
+                "（%.4g 小时）" % self._horizon_hours()
+                if self._horizon_hours() != float(HORIZON_HOURS)
+                else ""
+            )
+            logger.info("[super_enhance/world] 补写%s写了 %d 段：%s%s", h_note, total_written, "；".join(
                 "%s %s" % (self.label(bot) or bot, "、".join(
                     "%s–%s %s" % (str(x.get("start"))[11:16], str(x.get("end"))[11:16], clean_text(x.get("doing"), 16))
                     for x in rows))
@@ -3226,6 +3267,7 @@ class LifeStep:
             return False
         finally:
             self.running = False
+            self._active_horizon_hours = float(HORIZON_HOURS)
             self._run_cache = {}
             self._last_window_seed = None
             self._last_live_ctx = None
@@ -3736,10 +3778,11 @@ class LifeStep:
             dict_items = [x for x in raw_list if isinstance(x, dict)]
             dict_items.sort(key=lambda x: str(norm_time(x.get("start"), date_text) or ""))
             cursor = start
-            horizon = max(start, flat) + datetime.timedelta(hours=HORIZON_HOURS)
+            horizon = max(start, flat) + datetime.timedelta(hours=self._horizon_hours())
             until = info.get("until") if info["mode"] == "fill" else None
             bot_kept = []
-            for idx, raw in enumerate(dict_items[:MAX_SEGMENTS], 1):
+            max_segs = self._max_segments()
+            for idx, raw in enumerate(dict_items[:max_segs], 1):
                 raw_state_str = str(raw.get("state") or "").strip().lower()
                 st_code = STATE_WORDS.get(raw_state_str, "")
                 sleep = st_code == "sleep"
@@ -5080,13 +5123,14 @@ class LifeStep:
             items = [x for x in (segments.get(bot) or []) if isinstance(x, dict)]
             items.sort(key=lambda x: str(norm_time(x.get("start"), date_text) or ""))
             cursor = start
-            horizon = max(start, flat) + datetime.timedelta(hours=HORIZON_HOURS)
+            horizon = max(start, flat) + datetime.timedelta(hours=self._horizon_hours())
             until = info.get("until") if info["mode"] == "fill" else None
-            if len(items) > MAX_SEGMENTS:
+            max_segs = self._max_segments()
+            if len(items) > max_segs:
                 logger.warning("[super_enhance/world] 补写给%s写了 %d 段，一次只收前 %d 段，后面的下次再写",
-                               self.label(bot) or bot, len(items), MAX_SEGMENTS)
+                               self.label(bot) or bot, len(items), max_segs)
             bot_plan = []
-            for raw in items[:MAX_SEGMENTS]:
+            for raw in items[:max_segs]:
                 state = state_of(raw)
                 idle, sleep = state == "idle", state == "sleep"
                 raw_start = parse_time(norm_time(raw.get("start"), date_text)) if raw.get("start") else None
@@ -5496,7 +5540,7 @@ class LifeStep:
             )
             ctx = build_live_context(
                 start=win_start,
-                end=max(win_start, flat) + datetime.timedelta(hours=HORIZON_HOURS),
+                end=max(win_start, flat) + datetime.timedelta(hours=self._horizon_hours()),
                 home=self.home,
                 weather_of=self._weather_text_of(),
                 world=self.world,
@@ -5554,7 +5598,7 @@ class LifeStep:
         if self.home != "海边小镇":
             return ""
         win_start = min((x["start"] for x in (tasks or {}).values() if isinstance(x, dict) and x.get("start")), default=None) or flat
-        win_end = max(win_start, flat) + datetime.timedelta(hours=HORIZON_HOURS)
+        win_end = max(win_start, flat) + datetime.timedelta(hours=self._horizon_hours())
         inv = self._live_inventory_state(tasks, flat, shelf)
         ctx = inv["ctx"]
         _fm, _im, _ = index_frames(self._frames())
@@ -5697,7 +5741,8 @@ class LifeStep:
                     fresh_cnt += 1
                 elif kd in cooked_kinds:
                     cooked_cnt += 1
-            hours_spanned = {(win_start + datetime.timedelta(hours=h)).hour for h in range(int(HORIZON_HOURS) + 1)}
+            span_h = int(math.ceil(self._horizon_hours()))
+            hours_spanned = {(win_start + datetime.timedelta(hours=h)).hour for h in range(span_h + 1)}
             near_meal_prep = bool(hours_spanned & {9, 10, 11, 15, 16, 17})
             if fresh_cnt == 0 and cooked_cnt < 2 and near_meal_prep:
                 nudges.append(
@@ -5705,7 +5750,8 @@ class LifeStep:
                 )
 
         # 3. 真实储水桶物理感知闭环（直接读取 things + weathering 现算的水量/水质/结冰/翻倒/露天暴露）
-        hours_day = {(win_start + datetime.timedelta(hours=h)).hour for h in range(int(HORIZON_HOURS) + 1)}
+        span_day_h = int(math.ceil(self._horizon_hours()))
+        hours_day = {(win_start + datetime.timedelta(hours=h)).hour for h in range(span_day_h + 1)}
         wsum = store.water_summary(shelf, win_start) if (store is not None and shelf is not None and hasattr(store, "water_summary")) else None
         if wsum and wsum.get("vessels"):
             max_rain_w = float(ctx.get("max_rain") or 0.0)

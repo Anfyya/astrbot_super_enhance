@@ -1970,7 +1970,7 @@
     ledger: null, ledgerErr: "", ledgerLoading: false, ledEdit: {}, ledShowPast: false, trEdit: {},
     pools: null, poolsErr: "", poolsLoading: false, poolEdit: {}, poolQ: "",
     poolWho: "", poolKind: "all", poolSort: store.get("poolSort", "chance"), poolZero: false, poolFlash: "", poolOpen: {},
-    world: null, worldErr: "", worldLoading: false, worldDate: "", worldWho: "", worldBusy: "", worldShowLifted: false, worldShowOldNotes: false, worldShowOldDecs: false, worldShowStatus: false,
+    world: null, worldErr: "", worldLoading: false, worldDate: "", worldWho: "", worldBusy: "", stepHours: 2, worldShowLifted: false, worldShowOldNotes: false, worldShowOldDecs: false, worldShowStatus: false,
     wEdit: {}, cEdit: {}, iEdit: {}, rEdit: {}, nEdit: {}, mEdit: {}, wOpen: {},
     things: null, thingsErr: "", thingsLoading: false, thingsFilter: "now", thingsQ: "", thingsOpen: {}, thingsVoid: {}, tEdit: {}, thingsFocus: "",
     // 筛选面板里那几组：排序（默认新到旧）、类型（默认全部混排）、在哪、状态、类别；「什么时候」在标题旁边，用 thingsFilter
@@ -7989,12 +7989,19 @@
   // 手动跑：服务器在后台跑、马上返回；跑完从实时推送收到结果（worldRunDone）。
   // 推送没连上时每 5 秒重读一次世界线，状态里的 running 没有它了就算跑完
   var RUN_LABEL = { recorder: "记录员", step: "幕间补写", review: "约束复核" };
-  function worldRun(what) {
+  function worldRun(what, opts) {
     if (S.worldBusy) { return; }
+    var payload = { what: what };
     var label = RUN_LABEL[what] || what;
+    if (what === "step") {
+      var hrs = Number((opts && opts.hours) || S.stepHours || 2);
+      if (!isFinite(hrs) || hrs < 1) { hrs = 2; }
+      payload.hours = hrs;
+      label = label + "（" + hrs + "h）";
+    }
     S.worldBusy = what;
     renderWorld();
-    return post("ctx/world/run", { what: what }).then(function (r) {
+    return post("ctx/world/run", payload).then(function (r) {
       toast(r && r.running ? label + "已经在跑了，跑完会提示" : label + "开始跑了，跑完会提示");
       worldRunWatch();
     }).catch(function (e) {
@@ -8297,12 +8304,24 @@
       });
       card.appendChild(eb);
     }
-    var acts = h("div", { class: "pc-f", style: "flex-wrap:wrap" });
-    [["recorder", "现在跑一次记录员"], ["step", "现在接着往下写"], ["review", "复核规矩"]].forEach(function (x) {
-      var b = h("button", { class: "btn sm", type: "button", disabled: !!S.worldBusy, text: S.worldBusy === x[0] ? "运行中…" : x[1] });
-      b.addEventListener("click", function () { worldRun(x[0]); });
-      acts.appendChild(b);
+    var acts = h("div", { class: "pc-f", style: "flex-wrap:wrap;align-items:center" });
+    var bRec = h("button", { class: "btn sm", type: "button", disabled: !!S.worldBusy, text: S.worldBusy === "recorder" ? "运行中…" : "现在跑一次记录员" });
+    bRec.addEventListener("click", function () { worldRun("recorder"); });
+    acts.appendChild(bRec);
+    var stepGrp = h("span", { style: "display:inline-flex;align-items:center;gap:4px" });
+    var stepSel = h("select", { class: "inp", title: "本次补写时长", disabled: !!S.worldBusy, style: "width:auto;height:30px;padding:0 8px;font-size:12px" });
+    [2, 3, 4, 6, 8, 12].forEach(function (hrs) {
+      stepSel.appendChild(h("option", { value: String(hrs), selected: Number(S.stepHours || 2) === hrs, text: hrs + "h" }));
     });
+    stepSel.addEventListener("change", function () { S.stepHours = Number(stepSel.value) || 2; });
+    var bStep = h("button", { class: "btn sm", type: "button", disabled: !!S.worldBusy, text: S.worldBusy === "step" ? "运行中…" : "现在接着往下写" });
+    bStep.addEventListener("click", function () { worldRun("step", { hours: S.stepHours }); });
+    stepGrp.appendChild(stepSel);
+    stepGrp.appendChild(bStep);
+    acts.appendChild(stepGrp);
+    var bRev = h("button", { class: "btn sm", type: "button", disabled: !!S.worldBusy, text: S.worldBusy === "review" ? "运行中…" : "复核规矩" });
+    bRev.addEventListener("click", function () { worldRun("review"); });
+    acts.appendChild(bRev);
     acts.appendChild(h("span", { class: "muted", style: "font-size:12px", text: "每点一次都会调一次模型" }));
     card.appendChild(acts);
     sec.appendChild(card);

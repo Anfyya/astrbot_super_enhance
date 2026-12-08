@@ -1073,20 +1073,30 @@ class ContextPageApi:
         what = str(body.get("what") or "recorder")
         if what not in ("recorder", "step", "review"):
             return _err("不认识的 what：%s" % what)
+        hours = None
+        if what == "step" and body.get("hours") is not None and body.get("hours") != "":
+            try:
+                hours = float(body.get("hours"))
+            except (TypeError, ValueError):
+                return _err("补写时长格式不对：%s" % body.get("hours"))
+            if hours < 1 or hours > 12:
+                return _err("补写时长须在 1~12 小时之间")
         task = self._runs.get(what)
         if task is not None and not task.done():
             return _ok({"started": False, "running": True})
-        self._runs[what] = asyncio.create_task(self._world_run(what))
-        return _ok({"started": True})
+        self._runs[what] = asyncio.create_task(self._world_run(what, hours=hours))
+        return _ok({"started": True, **({"hours": hours} if hours is not None else {})})
 
-    async def _world_run(self, what: str) -> None:
+    async def _world_run(self, what: str, hours: float | None = None) -> None:
         life = self.plugin.life
         result: dict[str, Any] = {"what": what}
+        if what == "step" and hours is not None:
+            result["hours"] = hours
         try:
             now = life._now()
             if what == "step":
-                # 手动：没写到下一段的人都接着往下写
-                result["ok"] = bool(await life.life_step.run(now, force=True))
+                # 手动：没写到下一段的人都接着往下写；支持网页选择补写时长（默认 2h）
+                result["ok"] = bool(await life.life_step.run(now, force=True, horizon_hours=hours))
             elif what == "review":
                 result["lifted"] = await life.recorder.review_constraints(now)
                 life.world.set_last_review(now.date().isoformat())
