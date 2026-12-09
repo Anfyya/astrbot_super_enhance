@@ -1134,6 +1134,7 @@ class Recorder:
                 if outfit_val:
                     entry["outfit"] = outfit_val
             target_day = str(entry.get("start") or start)[:10] or date_text
+            prev_master = self._last_master_entry(flat_now) if who == "master" else None
             record = self.world.add_entry(target_day, entry)
             if record is None and moved:
                 mf = moved.get("moved_from") if isinstance(moved.get("moved_from"), dict) else None
@@ -1162,7 +1163,7 @@ class Recorder:
                 at_m = parse_time(record.get("start"))
                 stop_m = parse_time(record.get("end")) if record.get("end") else None
                 if at_m is not None and (stop_m is None or stop_m > flat_now - datetime.timedelta(minutes=FREE_SHIFT_MINUTES)):
-                    if record.get("at_home") is False or (kind == "activity" and record.get("at_home") is True):
+                    if self._master_location_shifted(prev_master, record):
                         self._clear_future_step_for_master_shift(max(at_m, flat_now), flat_now, clean_text(record.get("doing") or record.get("place"), 30))
             if record is not None and kind == "activity" and who in bots:
                 records.append(record)
@@ -1931,6 +1932,56 @@ class Recorder:
         if removed or freed:
             logger.info("[super_enhance/world] %s的现在改了（%s 起）：后面补写排的撤掉重排：%s%s", name, fmt_time(since)[11:],
                         "；".join(removed) or "（没有）", "；对方：" + "；".join(freed) if freed else "")
+
+    def _last_master_entry(self, flat_now: datetime.datetime) -> dict | None:
+        """取截至当前最近一条主人记录（看今天和昨天），用于判断本次是否真的发生离家/回家或跨地点变化。"""
+        today = flat_now.date()
+        best: dict | None = None
+        best_key: tuple[datetime.datetime, int] | None = None
+        seq = 0
+        for delta in (-1, 0):
+            day = (today + datetime.timedelta(days=delta)).isoformat()
+            for item in self.world.entries(day, "master"):
+                st = parse_time(item.get("start"))
+                if st is None or st > flat_now + datetime.timedelta(minutes=5):
+                    continue
+                seq += 1
+                key = (st, seq)
+                if best_key is None or key >= best_key:
+                    best_key = key
+                    best = item
+        return best
+
+    @staticmethod
+    def _master_major_place(place) -> str:
+        text = str(place or "").strip()
+        if not text:
+            return ""
+        for sep in ("·", "・", "/", "-"):
+            if sep in text:
+                head = text.split(sep, 1)[0].strip()
+                if head:
+                    return head
+        return text
+
+    @classmethod
+    def _master_location_shifted(cls, prev: dict | None, record: dict) -> bool:
+        """仅当主人真正发生在家↔外出切换，或在外头跨大地点转移时返回 True；留在同一处说话/咳嗽不撤预排。"""
+        cur_home = record.get("at_home")
+        if cur_home not in (True, False):
+            return False
+        if prev is None:
+            # 近期无主人记录时默认此前在家，只有新记外出才算离家变化
+            return cur_home is False
+        prev_home = prev.get("at_home")
+        if cur_home is False:
+            if prev_home is not False:
+                return True
+            prev_major = cls._master_major_place(prev.get("place"))
+            cur_major = cls._master_major_place(record.get("place"))
+            return bool(prev_major and cur_major and prev_major != cur_major)
+        # cur_home is True：只有此前明确在外头，现在才算回家变化
+        return prev_home is False
 
     def _clear_future_step_for_master_shift(self, since: datetime.datetime, now: datetime.datetime, reason: str = "") -> None:
         """主人离家/回家等动向变化时，撤掉两只 bot 尚未开始的 step 预排段，避免继续按主人在场写互动或等门。"""
