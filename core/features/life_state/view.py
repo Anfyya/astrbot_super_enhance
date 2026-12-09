@@ -177,6 +177,13 @@ def build_world_text(
     lines = [
         "%s现在 %s %s（%s）" % (TAG, date_text, now.strftime("%H:%M"), week_part)
     ]
+    sit = world.active_situation() if hasattr(world, "active_situation") else None
+    if sit and sit.get("summary"):
+        since_tag = ("（自 %s 起）" % str(sit.get("since") or "")[5:16]) if sit.get("since") else ""
+        lines.append(
+            "【当前重大事态】%s%s（这是眼下最要紧的前因与现状，聊天、回应与态度都照这件事来，不要淡忘或按平时闲聊对待）"
+            % (sit["summary"], since_tag)
+        )
 
     raw = [x for x in world.entries(date_text, viewer)
            if parse_time(x.get("start")) and parse_time(x.get("start")) <= now]
