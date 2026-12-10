@@ -1749,8 +1749,9 @@ class LifeStep:
             if info["mode"] == "open":
                 lines.append(
                     "- %s：手上「%s」（%s 起）还没定什么时候做完。先在 end_current 里给它定一个做完的时刻"
-                    "（不早于此刻之后五分钟），再从那个时刻往下写。"
-                    % (name, clean_text(cur.get("doing") or cur.get("place"), 60), timeutil.day_hm(cur.get("start")))
+                    "（不早于此刻之后五分钟），再从那个时刻往下写。%s"
+                    % (name, clean_text(cur.get("doing") or cur.get("place"), 60), timeutil.day_hm(cur.get("start")),
+                       self._where(cur))
                 )
             elif info["mode"] == "fill":
                 later = info.get("next") or {}
