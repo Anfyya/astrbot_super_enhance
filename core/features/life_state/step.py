@@ -41,6 +41,7 @@ from . import weathering
 from . import smell as smell_mod
 from . import tide as tide_mod
 from . import supply as supply_mod
+from .view import roll_atri_mishap_step
 from .homewords import localize
 from .menu import meal_slots, meals_text
 from .variety import (
@@ -126,7 +127,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 9. **双人与隐身**：`with` 互写且起止与共同事实（菜名/数量/内容）完全一致；丛雨一般人看不见，独行时不与陌生人互动、不独自跑集市/公共取水点/外人零工，买东西放钱自取。
 10. **主动开口 `send_msg`**：早安（醒来第一段，两人各自发）、晚安（睡觉段 `msg_at="start"`）、叫主人吃饭（做好/开饭二选一，两人各自发）、出远门/带新鲜收获、好玩插曲/干完要紧活/22:00 后主人未睡时积极标 `send_msg=true`（平淡杂务填 `false`；同一件事已填 `ask_master` 不重复标）。主人睡觉时照常按实情标，程序会攒到他醒后再说。
 11. **溯源 `from` 必填**：候选短编号（`T1`/`G1`/`I1`/`F1`/`A1`，同人同轮不重复用）或 `routine` / `intent` / `promise` / `rule` / `training` / `continue:前段事` / `self`（严禁跳过插曲池编空转家务）。
-12. **心情 `mood` & 穿搭 `outfit`**：每段写 `mood`（心情+真实具体由头，随事自然起伏）；写 `outfit` 与可选 `outfit_tag`（`default` / `winter_coat` / `pajama` / `pink_kimono`），严守真实衣橱、归属与换衣连贯（不凭空丢靴子、不穿两双鞋、不凭空造冬衣厚被）。丛雨移动平时飘着。亚托莉在力道与精细活的「在练的事」练成前处于故障态：无论家常菜还是洗碗切菜倒水拉门栓等精细活均不存在练熟照常做好，该失手翻车（做砸、磕坏拧歪物件、弄洒等）就实打实写并如实记进 items/things，不写成提心吊胆但完好无损；翻车如实写难吃，善后后照旧认真练。
+12. **心情 `mood` & 穿搭 `outfit`**：每段写 `mood`（心情+真实具体由头，随事自然起伏）；写 `outfit` 与可选 `outfit_tag`（`default` / `winter_coat` / `pajama` / `pink_kimono`），严守真实衣橱、归属与换衣连贯（不凭空丢靴子、不穿两双鞋、不凭空造冬衣厚被）。丛雨移动平时飘着。亚托莉处于力道与精细活故障态，每轮按末尾「亚托莉本轮干活掷骰」判定（固定按概率执行，不受「在练的事」豁免）：判「搞砸」时只要排了做饭、家务、精细活或出力气的事就实打实写一件搞砸（做不好饭、弄坏/捏裂/拧歪物件，或打穿/撞破桌壁舱板、险些波及惊吓到人），如实写难吃/损坏与善后并记进 items/things，别圆成完好无损；判「稳住」照常做好即可。不管成败，下次照旧认真干活。
 13. **当家权限与餐饮铁律**：
     - 丛雨与亚托莉不吃不饿，不自己打卡三餐或乱买食材；午/晚饭（10:00–12:00、16:00–19:00）及自钓自捞鱼虾须先 `ask_master(kind="decision", topic="meal")` 带具体菜名问主人，主人点头才买料下锅。
     - A 类自主：港内浅水开放点打捞、扛现存废金属卖钱（单笔 ≤ `{sell_limit}` 元）。
@@ -1886,9 +1887,11 @@ class LifeStep:
         horizon = fmt_time(max(min(x["start"] or now for x in tasks.values()), now) + datetime.timedelta(hours=self._horizon_hours()))
         notes_block = self.step_notes
         notes_part = ("\n\n" + notes_block) if notes_block else ""
+        mishap_line = roll_atri_mishap_step() if any(labels.get(b) == "亚托莉" for b in tasks) else ""
+        mishap_part = ("\n\n" + mishap_line) if mishap_line else ""
         tail_turn = (
-            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；「本次最多写到」只是滚动排程的分批切片边界，到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时严禁擅自排睡觉，写完日常活动或闲着到截止时刻自然停笔即可），下面这几位角色接下来做什么，由你来安排。%s\n\n这次要你写的：\n%s"
-            % (fmt_time(now), horizon, notes_part, self._task_block(tasks))
+            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；「本次最多写到」只是滚动排程的分批切片边界，到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时严禁擅自排睡觉，写完日常活动或闲着到截止时刻自然停笔即可），下面这几位角色接下来做什么，由你来安排。%s%s\n\n这次要你写的：\n%s"
+            % (fmt_time(now), horizon, notes_part, mishap_part, self._task_block(tasks))
         )
         blocks = [
             arrived,

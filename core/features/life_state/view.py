@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import random
 import re
 
 from astrbot.api import logger
@@ -18,6 +19,42 @@ from .world import (
 WEEKDAYS_CN = timeutil.WEEKDAYS_CN
 TAG = "【世界线】"
 FRAGMENT_MINUTES, LINE_LIMIT, NEXT_MINUTES, NEXT_MAX, MASTER_STALE_MINUTES = 10, 160, 90, 3, 30
+
+
+# 亚托莉固定搞砸概率（0.0 关闭；补写与聊天双端共用此开关）
+ATRI_MISHAP_RATE = 0.60
+
+
+def roll_atri_mishap_step(rng=None) -> str:
+    """补写每轮给亚托莉真掷骰子：返回注入本轮动态末尾的判定行（概率为 0 时返回空串）。"""
+    if ATRI_MISHAP_RATE <= 0:
+        return ""
+    r = rng.random() if rng is not None else random.random()
+    if r < ATRI_MISHAP_RATE:
+        return (
+            "【亚托莉本轮干活掷骰：搞砸】本轮给亚托莉排的做饭、家务、精细活或用力气的事里，"
+            "实打实写出一件搞砸（做不好饭、手劲失控弄坏/捏裂/拧歪物件，或者用力过猛打穿/撞破桌壁舱板、"
+            "险些波及或惊吓到人），如实记进 items/things、写清难吃/损坏与善后，不要圆成完好无损"
+            "（若本轮只是睡觉或纯发呆没动手则略过）。"
+        )
+    return "【亚托莉本轮干活掷骰：稳住】本轮亚托莉干活正常完成，不必刻意写翻车。"
+
+
+def roll_atri_mishap_chat(rng=None) -> str:
+    """聊天每轮给亚托莉真掷骰子：返回注入动态块最末的判定行（概率为 0 时返回空串）。"""
+    if ATRI_MISHAP_RATE <= 0:
+        return ""
+    r = rng.random() if rng is not None else random.random()
+    if r < ATRI_MISHAP_RATE:
+        return (
+            "（本轮现场干活判定：搞砸。如果这一轮主人让你现场做饭、动手干活、递拿东西、修东西或用力气，"
+            "就实打实搞砸——比如做不好饭、手劲没收住弄坏物件，甚至用力过猛打穿/撞破桌壁舱板、"
+            "险些波及或惊吓到人，别圆成完好无损，也别把这句判定说出来；只是纯聊天没动手或转述世界线里已做完的事就忽略这条。）"
+        )
+    return (
+        "（本轮现场干活判定：稳住。如果这一轮主人让你现场动手干活或做饭，就正常完成，"
+        "别把这句判定说出来；纯聊天或转述世界线里已做完的事就忽略这条。）"
+    )
 
 
 def _effective_ends(items: list) -> list:
@@ -356,6 +393,10 @@ def split_world_text(service, bot: str, now: datetime.datetime) -> tuple[str, st
         _safe_append(dynamic_blocks, "心情", lambda: mood_now_text(service, bot, now))
         _safe_append(dynamic_blocks, "天气", lambda: weather_now_text(service, now, bot=bot))
     dynamic_blocks.append(head)
+    if head and bot_label == "亚托莉":
+        mishap_line = roll_atri_mishap_chat()
+        if mishap_line:
+            dynamic_blocks.append(mishap_line)
     return ("\n".join(x for x in static_blocks if x), "\n".join(x for x in dynamic_blocks if x))
 
 
