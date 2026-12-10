@@ -72,7 +72,6 @@ _ROUTE_SPECS = (
     ("money/edit", "money_edit", ("POST",), "上下文页面：手动调账 / 增删流水 / 管欠账"),
     ("heat", "heat_view", ("GET",), "上下文页面：家里热源分布、温区温度与燃料余量"),
     ("heat/action", "heat_action", ("POST",), "上下文页面：手动点火 / 添料续烧 / 提前熄火（实扣库存）"),
-    ("master_mood", "master_mood_api", ("GET", "POST"), "上下文页面：主人情绪状态查看与手调"),
 )
 
 _MAX_BACKUP_FILES = 30
@@ -764,8 +763,7 @@ class ContextPageApi:
                     companion.safe("panel_view", life._now(), bots=bots, default=None)
                     if companion is not None
                     else None
-                ) or {"scene": "", "notes": [], "decisions": [], "notices": []},
-                "master_mood": self._master_mood_summary(life, life._now()),
+                ) or {"owner": {}, "pending_decisions": [], "recent_decisions": [], "notices": []},
                 "status": {
                     "mode": "live",
                     "last_step": world.last_step(),
@@ -820,7 +818,6 @@ class ContextPageApi:
                     fstore = getattr(life, "frame_store", None) or variety_mod.FrameStore(Path(life.data_dir) / "frames.json")
                     frames = fstore.load()
                     f_map, i_map, _ = variety_mod.index_frames(frames)
-                    t2i = variety_mod.text_to_item_map(frames)
                     now_flat = life._now().replace(tzinfo=None)
                     is_today = date_text == now_flat.date().isoformat()
                     by_bot: dict[str, list[str]] = {}
@@ -841,7 +838,10 @@ class ContextPageApi:
                         okind = str(orig.get("kind") or "")
                         if okind not in variety_mod.DRAWN_ORIGIN_KINDS:
                             continue
-                        fid, iid = variety_mod._resolve_entry_frame_item(e, t2i)
+                        fid = str(orig.get("frame_id") or "")
+                        iid = str(orig.get("item_id") or "")
+                        if iid and not fid and iid in i_map:
+                            fid = str(i_map[iid].get("frame_id") or "")
                         fr_nm = str((f_map.get(fid) or {}).get("name") or "")
                         it_txt = str((i_map.get(iid) or {}).get("text") or orig.get("text") or "").strip()
                         if not it_txt:
@@ -1002,27 +1002,6 @@ class ContextPageApi:
                 if isinstance(data, dict):
                     world.set_routine(str(body.get("who") or ""), data)
                     ok = True
-            elif kind == "comp_note":
-                comp = getattr(life, "companionship", None)
-                if comp is not None:
-                    nid = str(body.get("id") or "")
-                    if action == "delete":
-                        ok = comp.delete_note(nid)
-                    elif action == "update":
-                        ok = comp.update_note(
-                            nid,
-                            text=body.get("text") if body.get("text") is not None else None,
-                            scope=body.get("scope") if body.get("scope") is not None else None,
-                        )
-                    else:
-                        ok = bool(comp.add_note(
-                            str(body.get("who") or ""),
-                            str(body.get("text") or ""),
-                            scope=str(body.get("scope") or "lasting"),
-                            now=life._now(),
-                        ))
-                    if ok:
-                        world.note_manual()
             elif kind == "comp_decision":
                 comp = getattr(life, "companionship", None)
                 if comp is not None:
@@ -1684,17 +1663,6 @@ class ContextPageApi:
                 money_path = Path(life.data_dir) / "money.json"
             money_mtime = _mtime_ns(Path(money_path)) if money_path else 0
             world_rev = life.world.revision() if hasattr(life.world, "revision") else 0
-            life_mood_rev = (
-                life.mood_revision()
-                if callable(getattr(life, "mood_revision", None))
-                else getattr(life, "mood_revision", 0)
-            )
-            comp_mood_rev = (
-                companion.mood_revision()
-                if callable(getattr(companion, "mood_revision", None))
-                else getattr(companion, "mood_revision", 0)
-            ) if companion is not None else 0
-            mood_rev = (life_mood_rev, comp_mood_rev)
             fstore = life.frame_store
             farc = life.frame_archive
             key = (
@@ -1708,7 +1676,6 @@ class ContextPageApi:
                 _mtime_ns(things_path) if things_path else 0,
                 money_mtime,
                 world_rev,
-                mood_rev,
                 life.life_step.home,
             )
             cached = getattr(self, "_pool_cache", None)
@@ -2144,7 +2111,6 @@ class ContextPageApi:
                     history = hist_resp.get("data")
             life = self.plugin.life
             bots = [{"id": b, "label": life.bots.label_for(b)} for b in life.enabled_bots()]
-            master_mood = self._master_mood_summary(life, life._now())
             side_data = None
             try:
                 side_resp = await self.side_view()
@@ -2157,7 +2123,6 @@ class ContextPageApi:
                 "conv_sig": conv_data.get("conv_sig", ""),
                 "history": history,
                 "bots": bots,
-                "master_mood": master_mood,
                 "side": side_data,
             })
         except Exception as exc:
@@ -2250,10 +2215,6 @@ class ContextPageApi:
                     out["heat"] = heat_side_summary(life, now)
                 except Exception:
                     logger.warning("[super_enhance/ctx] 侧栏：家里热源状态没取到", exc_info=True)
-                try:
-                    out["master_mood"] = self._master_mood_summary(life, now)
-                except Exception:
-                    logger.warning("[super_enhance/ctx] 侧栏：主人情绪状态没取到", exc_info=True)
                 return out
 
             data = await asyncio.to_thread(_build_side)
@@ -2494,114 +2455,6 @@ class ContextPageApi:
                 "editable": editable,
         }
 
-    def _mood_judge_quota(self) -> dict | None:
-        """返回决策模型情绪裁判的本地配额快照（不含敏感 URL）。"""
-        life = getattr(self.plugin, "life", None)
-        judge = getattr(life, "mood_judge", None) if life is not None else None
-        if judge is None or not hasattr(judge, "quota_status"):
-            return None
-        try:
-            return judge.quota_status()
-        except Exception:
-            return None
-
-    def _attach_mood_judges(self, umo: str, items: list[dict]) -> None:
-        """为上下文页的每条用户消息匹配对应的情绪裁判记录（仅按同会话+同日分钟窗+正文对齐）。"""
-        life = getattr(self.plugin, "life", None)
-        judge = getattr(life, "mood_judge", None) if life is not None else None
-        if judge is None or not hasattr(judge, "recent_logs") or not umo or not items:
-            return
-        try:
-            logs = judge.recent_logs(umo)
-        except Exception:
-            return
-        if not logs:
-            return
-
-        def _norm_msg(raw: str) -> str:
-            s = text_utils.strip_stamps(str(raw or ""))
-            s = text_utils.strip_inline_system(s)
-            return re.sub(r"\s+", "", s)
-
-        def _mmdd_hm_to_mins(stamp: str) -> tuple[str, int] | None:
-            m = re.match(r"^(\d{2}-\d{2})\s+(\d{2}):(\d{2})$", str(stamp or "").strip())
-            if not m:
-                return None
-            return m.group(1), int(m.group(2)) * 60 + int(m.group(3))
-
-        prepared: list[tuple[dict, tuple[str, int] | None, list[tuple[str, str]]]] = []
-        for rec in logs:
-            at_full = str(rec.get("at") or "")
-            at_key = _mmdd_hm_to_mins(at_full[5:16]) if len(at_full) >= 16 else None
-            msg_pairs: list[tuple[str, str]] = []
-            for m in rec.get("messages") or []:
-                if not isinstance(m, dict):
-                    continue
-                nm = _norm_msg(str(m.get("text") or ""))
-                if nm:
-                    msg_pairs.append((nm, str(m.get("time") or "").strip()))
-            if msg_pairs:
-                prepared.append((rec, at_key, msg_pairs))
-        if not prepared:
-            return
-
-        for row in items:
-            if row.get("role") != "user":
-                continue
-            body_norm = _norm_msg(str(row.get("text") or ""))
-            if not body_norm:
-                continue
-            row_key = _mmdd_hm_to_mins(str(row.get("stamp") or ""))
-            best_rec = None
-            best_diff = 999999
-            for rec, at_key, msg_pairs in reversed(prepared):
-                text_hit = False
-                msg_hm = ""
-                for nm, m_time in msg_pairs:
-                    if body_norm == nm or (len(nm) >= 12 and body_norm.startswith(nm[:60])) or (len(body_norm) >= 12 and nm.startswith(body_norm[:60])):
-                        text_hit = True
-                        msg_hm = m_time
-                        break
-                if not text_hit:
-                    continue
-                if row_key is not None and at_key is not None:
-                    # 允许跨午夜 ±4 分钟与常规 ±5 分钟窗口
-                    if row_key[0] == at_key[0]:
-                        diff = abs(at_key[1] - row_key[1])
-                        if msg_hm and len(msg_hm) == 5 and msg_hm[2] == ":":
-                            try:
-                                m_min = int(msg_hm[:2]) * 60 + int(msg_hm[3:5])
-                                diff = min(diff, abs(m_min - row_key[1]))
-                            except ValueError:
-                                pass
-                    else:
-                        diff = 9999
-                    if diff > 5:
-                        continue
-                else:
-                    diff = 0
-                if diff < best_diff:
-                    best_diff = diff
-                    best_rec = rec
-                    if diff == 0:
-                        break
-            if best_rec is not None:
-                row["mood_judge"] = {
-                    "at": str(best_rec.get("at") or ""),
-                    "engine": str(best_rec.get("engine") or "decisions"),
-                    "model": str(best_rec.get("model") or ""),
-                    "elapsed": best_rec.get("elapsed"),
-                    "bot_label": str(best_rec.get("bot_label") or ""),
-                    "peer_label": str(best_rec.get("peer_label") or ""),
-                    "cur_self": int(best_rec.get("cur_self") or 0),
-                    "cur_peer": int(best_rec.get("cur_peer") or 0),
-                    "self_new": best_rec.get("self_new"),
-                    "peer_new": best_rec.get("peer_new"),
-                    "metrics": best_rec.get("metrics") or {},
-                    "reason": str(best_rec.get("reason") or ""),
-                    "batch_size": len(best_rec.get("messages") or []),
-                }
-
     async def get_history(self, *, cid: str | None = None, limit: int | None = None, end: int | None = None):
         args = request.args if request is not None else {}
         if cid is None:
@@ -2636,7 +2489,6 @@ class ContextPageApi:
 
         drawer = getattr(self.plugin, "image_gen", None)
         items = [self._history_row(history[index], index, tool_names, drawer) for index in range(start, end)]
-        self._attach_mood_judges(str(conv.user_id or ""), items)
         return _ok(
             {
                 "cid": cid,
@@ -2652,7 +2504,6 @@ class ContextPageApi:
                 "last_sig": _last_sig(history),
                 "content_max": self._limit_tokens(conv.user_id),
                 "open_tool_calls": _open_tool_calls(history),
-                "mood_judge_quota": self._mood_judge_quota(),
                 "items": items,
             }
         )
@@ -3573,251 +3424,4 @@ class ContextPageApi:
                 res["snapshot"] = await asyncio.to_thread(heat_snapshot, life, now)
             return _ok(res)
         except Exception as exc:
-            return _err(exc)
-
-    # ---------- 主人情绪 ----------
-
-    def _master_mood_summary(self, life, now=None) -> dict[str, Any]:
-        """读取主人情绪状态摘要，用于侧栏/世界线胶囊展示与手调表单回填；缺失或未升级时安全兜底。"""
-        bots: list[str] = []
-        try:
-            bots = [str(b) for b in (life.enabled_bots() or []) if b]
-        except Exception:
-            bots = []
-
-        def _empty_owner() -> dict[str, Any]:
-            return {
-                "level": 0,
-                "phase": "",
-                "peak": 0,
-                "reason": "",
-                "updated_at": "",
-                "source": "",
-            }
-
-        def _empty_bot(bot_id: str) -> dict[str, Any]:
-            return {
-                "label": self._world_label(life, bot_id),
-                "level": 0,
-                "phase": "",
-                "peak": 0,
-                "reason": "",
-                "peer_aware": False,
-                "updated_at": "",
-                "code": "",
-            }
-
-        fallback: dict[str, Any] = {
-            "owner": _empty_owner(),
-            "per_bot": {b: _empty_bot(b) for b in bots},
-            "incidents": {},
-            "bots": [{"key": b, "label": self._world_label(life, b)} for b in bots],
-        }
-        if life is None:
-            return fallback
-        companion = getattr(life, "companionship", None)
-        if companion is None or not hasattr(companion, "render_master_mood_summary"):
-            return fallback
-        try:
-            moment = now or life._now()
-            raw = companion.safe("render_master_mood_summary", moment, bots=bots, default=None)
-            if not isinstance(raw, dict):
-                return fallback
-            owner_raw = raw.get("owner") if isinstance(raw.get("owner"), dict) else {}
-            owner = {**_empty_owner(), **owner_raw}
-            owner["level"] = max(-1, min(3, _as_int(owner.get("level"), 0)))
-            owner["peak"] = max(0, min(3, _as_int(owner.get("peak"), 0)))
-            owner["phase"] = str(owner.get("phase") or "")
-            owner["reason"] = str(owner.get("reason") or "")
-            owner["updated_at"] = str(owner.get("updated_at") or "")
-            owner["source"] = str(owner.get("source") or "")
-
-            per_bot_in = raw.get("per_bot") if isinstance(raw.get("per_bot"), dict) else {}
-            ordered_bots = list(bots)
-            for k in per_bot_in.keys():
-                ks = str(k)
-                if ks and ks not in ordered_bots:
-                    ordered_bots.append(ks)
-            per_bot: dict[str, dict[str, Any]] = {}
-            for b in ordered_bots:
-                item = per_bot_in.get(b) if isinstance(per_bot_in.get(b), dict) else {}
-                row = {**_empty_bot(b), **item}
-                row["label"] = str(row.get("label") or self._world_label(life, b))
-                row["level"] = max(0, min(3, _as_int(row.get("level"), 0)))
-                row["peak"] = max(0, min(3, _as_int(row.get("peak"), 0)))
-                row["phase"] = str(row.get("phase") or "")
-                row["reason"] = str(row.get("reason") or "")
-                row["peer_aware"] = bool(row.get("peer_aware"))
-                row["updated_at"] = str(row.get("updated_at") or "")
-                row["code"] = str(row.get("code") or "")
-                per_bot[b] = row
-
-            incidents = raw.get("incidents") if isinstance(raw.get("incidents"), dict) else {}
-            return {
-                "owner": owner,
-                "per_bot": per_bot,
-                "incidents": incidents,
-                "bots": [{"key": b, "label": per_bot[b]["label"]} for b in ordered_bots],
-            }
-        except Exception:
-            logger.warning("[super_enhance/ctx] 读取主人情绪摘要失败", exc_info=True)
-            return fallback
-
-    async def master_mood_api(self):
-        """统一分发 GET / POST /ctx/master_mood，避免同路径重复注册冲突。"""
-        method = str(getattr(request, "method", "GET") or "GET").upper()
-        if method == "POST":
-            return await self.master_mood_edit()
-        return await self.master_mood_view()
-
-    async def master_mood_view(self):
-        """GET /ctx/master_mood：返回最新主人情绪状态摘要。"""
-        life = getattr(self.plugin, "life", None)
-        if life is None:
-            return _err("动态生活状态未加载")
-        try:
-            return _ok(self._master_mood_summary(life, life._now()))
-        except Exception as exc:
-            logger.error("[super_enhance/ctx] 读取主人情绪状态失败", exc_info=True)
-            return _err(exc)
-
-    async def master_mood_edit(self):
-        """POST /ctx/master_mood：支持一键清零（action=reset）或按对象手调，并按需触发重排与 SSE 广播。"""
-        life = getattr(self.plugin, "life", None)
-        if life is None:
-            return _err("动态生活状态未加载")
-        companion = getattr(life, "companionship", None)
-        if companion is None or not hasattr(companion, "set_master_mood_manual"):
-            return _err("主人情绪状态机未就绪")
-        payload = await request.get_json(silent=True) or {}
-        if not isinstance(payload, dict):
-            return _err("请求体格式错误")
-        try:
-            now = life._now()
-            bots = [str(b) for b in (life.enabled_bots() or []) if b]
-            before_summary = self._master_mood_summary(life, now)
-            all_bots = list(dict.fromkeys(bots + list((before_summary.get("per_bot") or {}).keys())))
-            before_views = {
-                b: (companion.safe("mood_view_for", b, now, bots=all_bots, default={}) or {})
-                for b in all_bots
-            }
-
-            action = str(payload.get("action") or "").strip().lower()
-            lock_minutes = max(0, min(1440, _as_int(payload.get("lock_minutes"), 10)))
-            owner_level: int | None = None
-            owner_reason: str | None = None
-            per_bot: dict[str, dict[str, Any]] | None = None
-
-            if action == "reset":
-                owner_level = 0
-                owner_reason = ""
-                per_bot = {
-                    b: {"level": 0, "reason": "", "peer_aware": False}
-                    for b in all_bots
-                }
-            else:
-                owner_raw = payload.get("owner")
-                if isinstance(owner_raw, dict):
-                    if "level" in owner_raw and owner_raw.get("level") is not None:
-                        owner_level = max(-1, min(3, _as_int(owner_raw.get("level"), 0)))
-                    if "reason" in owner_raw and owner_raw.get("reason") is not None:
-                        owner_reason = str(owner_raw.get("reason") or "").strip()
-                else:
-                    if "owner_level" in payload and payload.get("owner_level") is not None:
-                        owner_level = max(-1, min(3, _as_int(payload.get("owner_level"), 0)))
-                    if "owner_reason" in payload and payload.get("owner_reason") is not None:
-                        owner_reason = str(payload.get("owner_reason") or "").strip()
-
-                per_bot_raw = payload.get("per_bot")
-                if isinstance(per_bot_raw, dict):
-                    per_bot = {}
-                    for b_key, item in per_bot_raw.items():
-                        if not isinstance(item, dict):
-                            continue
-                        entry: dict[str, Any] = {}
-                        if "level" in item and item.get("level") is not None:
-                            entry["level"] = max(0, min(3, _as_int(item.get("level"), 0)))
-                        if "reason" in item and item.get("reason") is not None:
-                            entry["reason"] = str(item.get("reason") or "").strip()
-                        if "peer_aware" in item and item.get("peer_aware") is not None:
-                            entry["peer_aware"] = bool(item.get("peer_aware"))
-                        if entry:
-                            per_bot[str(b_key)] = entry
-
-            raw_res = companion.set_master_mood_manual(
-                owner_level=owner_level,
-                owner_reason=owner_reason,
-                per_bot=per_bot,
-                now=now,
-                lock_minutes=lock_minutes,
-            )
-
-            after_views = {
-                b: (companion.safe("mood_view_for", b, now, bots=all_bots, default={}) or {})
-                for b in all_bots
-            }
-            transition: dict[str, Any] | None = None
-            if isinstance(raw_res, dict) and isinstance(raw_res.get("transition"), dict):
-                transition = dict(raw_res["transition"])
-            elif isinstance(raw_res, dict) and ("need_replan" in raw_res or "need_interrupt" in raw_res):
-                transition = dict(raw_res)
-            else:
-                need_interrupt = False
-                need_replan = False
-                affected: list[str] = []
-                max_prev = 0
-                max_new = 0
-                for b in all_bots:
-                    bv = before_views.get(b) or {}
-                    av = after_views.get(b) or {}
-                    old_lvl = _as_int(bv.get("level"), 0)
-                    new_lvl = _as_int(av.get("level"), 0)
-                    old_self = _as_int(bv.get("self_level"), 0)
-                    new_self = _as_int(av.get("self_level"), 0)
-                    old_code = str(bv.get("code") or "")
-                    new_code = str(av.get("code") or "")
-                    max_prev = max(max_prev, old_lvl)
-                    max_new = max(max_new, new_lvl)
-                    if (old_self < 2 and new_self >= 2) or (old_lvl < 2 and new_lvl >= 2):
-                        need_interrupt = True
-                        need_replan = True
-                        affected.append(b)
-                    elif old_code != new_code or old_lvl != new_lvl:
-                        if (old_lvl >= 2) != (new_lvl >= 2) or (old_lvl > 0) != (new_lvl > 0) or bv.get("phase") != av.get("phase"):
-                            need_replan = True
-                            affected.append(b)
-                if need_interrupt or need_replan:
-                    transition = {
-                        "changed": True,
-                        "need_interrupt": need_interrupt,
-                        "need_replan": need_replan,
-                        "affected_bots": affected,
-                        "prev_level": max_prev,
-                        "new_level": max_new,
-                        "source": "manual",
-                    }
-
-            if transition and (transition.get("need_interrupt") or transition.get("need_replan")):
-                handler = getattr(life, "handle_mood_transition", None)
-                if callable(handler):
-                    try:
-                        ret = handler(transition, now)
-                        if inspect.isawaitable(ret):
-                            await ret
-                    except Exception:
-                        logger.warning("[super_enhance/ctx] 手调主人情绪触发重排回调失败", exc_info=True)
-
-            self._invalidate_view_caches("world", "side", "pools")
-            live.notify("world")
-            live.notify("master_mood")
-            summary = self._master_mood_summary(life, now)
-            logger.info(
-                "[super_enhance/ctx] 网页%s主人情绪：owner=%s per_bot=%s",
-                "清零" if action == "reset" else "手调",
-                (summary.get("owner") or {}).get("level"),
-                {k: v.get("level") for k, v in (summary.get("per_bot") or {}).items()},
-            )
-            return _ok(summary)
-        except Exception as exc:
-            logger.error("[super_enhance/ctx] 手调主人情绪失败", exc_info=True)
             return _err(exc)

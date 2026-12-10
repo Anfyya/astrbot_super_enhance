@@ -307,44 +307,6 @@
   .meta .x{opacity:0;transition:opacity .12s}
   .row.me .meta{flex-direction:row-reverse}
   .row:hover .meta .x,.row.focus .meta .x{opacity:1}
-  .mj-btn{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border:0;border-radius:5px;
-    background:var(--sunk);color:var(--t3);font:500 11.5px/18px var(--font);cursor:pointer;font-variant-numeric:tabular-nums;transition:background-color .12s,color .12s}
-  .mj-btn:hover{background:var(--hover);color:var(--t1)}
-  .mj-btn.lv2{background:var(--warn-soft);color:var(--warn)}
-  .mj-btn.lv3{background:var(--danger-soft);color:var(--danger)}
-  .mj-btn.ok{background:var(--ok-soft);color:var(--ok)}
-  .mj-btn.hold{background:var(--warn-soft);color:var(--warn)}
-  .mj-card{margin:6px 14px 0;padding:8px 11px;border-radius:10px;border:1px solid var(--line);background:var(--sunk);
-    color:var(--t2);font-size:12px;line-height:1.65;max-width:480px;text-align:left;font-variant-numeric:tabular-nums}
-  .mj-card.insp{margin:10px 0 0;max-width:none}
-  .mj-card .mj-hd{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--t1);font-weight:600;margin-bottom:3px}
-  .mj-card .mj-hd .mj-sub{font-weight:400;color:var(--t3);font-size:11.5px;margin-left:auto}
-  .mj-card .mj-row{color:var(--t2);word-break:break-word}
-  .mj-card .mj-row b{color:var(--t1);font-weight:600}
-  .mj-card .mj-note{color:var(--t3);font-size:11.5px;margin-top:2px;word-break:break-word}
-  .mjq-btn{font-variant-numeric:tabular-nums;gap:6px;padding:0 10px;font-size:12px}
-  .mjq-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--ok)}
-  .mjq-btn.warn .mjq-dot{background:var(--warn)}
-  .mjq-btn.warn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);color:var(--warn)}
-  .mjq-btn.err .mjq-dot{background:var(--danger)}
-  .mjq-btn.err{border-color:color-mix(in srgb,var(--danger) 45%,transparent);color:var(--danger)}
-  .mjq-btn.off .mjq-dot{background:var(--t4)}
-  .mjq-btn.off{color:var(--t3)}
-  .mjq-panel{flex:none;border-bottom:1px solid var(--line);background:var(--sunk);padding:10px var(--card-x);font-size:12px;line-height:1.55;color:var(--t2);font-variant-numeric:tabular-nums}
-  .mjq-in{max-width:var(--stream-max,860px);margin:0 auto;display:flex;flex-direction:column;gap:8px}
-  .mjq-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .mjq-title{font-weight:600;color:var(--t1);font-size:12.5px}
-  .mjq-rst{margin-left:auto;color:var(--t3);font-size:11.5px}
-  .mjq-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px}
-  .mjq-item{display:flex;flex-direction:column;gap:3px;min-width:0}
-  .mjq-k{color:var(--t3);font-size:11.5px;display:flex;align-items:center;justify-content:space-between;gap:6px}
-  .mjq-v{color:var(--t1);font-weight:600;font-size:13px;display:flex;align-items:baseline;gap:5px;flex-wrap:wrap}
-  .mjq-v small{font-weight:400;color:var(--t3);font-size:11.5px}
-  .mjq-bar{height:4px;border-radius:99px;background:var(--line);overflow:hidden}
-  .mjq-bar i{display:block;height:100%;border-radius:99px;background:var(--accent);transition:width .2s ease}
-  .mjq-bar.warn i{background:var(--warn)}
-  .mjq-bar.err i{background:var(--danger)}
-  @container main (max-width:600px){.mjq-grid{grid-template-columns:minmax(0,1fr)}.mjq-rst{margin-left:0}}
   .think-t{border:0;background:transparent;color:var(--t3);font-size:12px;line-height:18px;padding:2px 6px 2px 4px;margin:0 0 4px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:4px}
   .think-t:hover{color:var(--t1);background:var(--hover)}
   .think-t svg.i{width:13px;height:13px;transition:transform .15s}
@@ -1469,49 +1431,6 @@
     .hlog-kind{grid-column:1 / -1}
     .hlog-do{grid-column:1 / -1}
   }
-
-  /* ============ 世界线内联主人情绪条（无弹窗、无框套框、就地展开） ============ */
-  .wmood-host{margin:0 0 14px}
-  .wmood-box{border:1px solid var(--line);border-radius:8px;background:var(--bg);overflow:hidden}
-  .wmood-head{
-    display:flex;align-items:center;gap:10px;min-height:40px;padding:6px 14px;cursor:pointer;
-    user-select:none;transition:background-color .12s;
-  }
-  .wmood-head:hover{background:var(--hover)}
-  .wmood-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--t4)}
-  .wmood-box.tone-happy .wmood-dot{background:var(--ok)}
-  .wmood-box.tone-lv1 .wmood-dot{background:var(--warn)}
-  .wmood-box.tone-lv2 .wmood-dot,.wmood-box.tone-lv3 .wmood-dot{background:var(--danger)}
-  .wmood-k{font-size:13px;font-weight:600;color:var(--t1);flex:none;white-space:nowrap}
-  .wmood-v{font-size:13px;color:var(--t2);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .wmood-box.tone-happy .wmood-v{color:var(--ok)}
-  .wmood-box.tone-lv1 .wmood-v{color:var(--warn)}
-  .wmood-box.tone-lv2 .wmood-v,.wmood-box.tone-lv3 .wmood-v{color:var(--danger);font-weight:500}
-  .wmood-head-acts{display:flex;align-items:center;gap:4px;flex:none;margin-right:-4px}
-  .wmood-chev{font-size:12px;color:var(--t3);padding:0 4px;line-height:1;transition:transform .14s ease}
-  .wmood-box.open .wmood-chev{transform:rotate(180deg)}
-
-  .wmood-pane{border-top:1px solid var(--line);background:var(--side)}
-  .wmood-row{padding:11px 14px;display:flex;flex-direction:column;gap:8px}
-  .wmood-row + .wmood-row{border-top:1px solid var(--line)}
-  .wmood-row-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-  .wmood-row-t{font-size:13px;font-weight:600;color:var(--t1)}
-  .wmood-row-m{font-size:12px;color:var(--t3);font-variant-numeric:tabular-nums}
-  .wmood-seg{width:100%;display:flex;border-radius:6px}
-  .wmood-seg button{flex:1;min-width:0;padding:0 6px;border-radius:4px;font-size:12.5px}
-  .wmood-seg button.on.tone-happy{color:var(--ok)}
-  .wmood-seg button.on.tone-lv1{color:var(--warn)}
-  .wmood-seg button.on.tone-lv2,.wmood-seg button.on.tone-lv3{color:var(--danger)}
-  .wmood-extra{display:flex;flex-direction:column;gap:8px}
-  .wmood-extra .inp{width:100%;background:var(--bg);border-radius:6px}
-  .wmood-chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--t2);cursor:pointer;user-select:none;align-self:flex-start}
-  .wmood-chk input{width:14px;height:14px;accent-color:var(--accent);cursor:pointer}
-  .wmood-inc{border-top:1px solid var(--line);padding:8px 14px;font-size:12px;line-height:1.5;color:var(--t3)}
-  .wmood-foot{
-    border-top:1px solid var(--line);padding:10px 14px;
-    display:flex;align-items:center;justify-content:space-between;gap:8px;
-  }
-  .wmood-foot-r{display:flex;align-items:center;gap:6px;margin-left:auto}
 </style>
 </head>
 <body>
@@ -1554,11 +1473,9 @@
           </label>
           <span class="hint" id="qHint"></span>
           <div class="grow"></div>
-          <button class="chip-t mjq-btn" id="mjQuotaBtn" type="button" hidden></button>
           <button class="chip-t" id="multiBtn" type="button" title="也可以按住 Shift / ⌘ 点消息">多选</button>
           <button class="btn sm" id="newBtn" type="button" data-icon="plus">新条目</button>
         </div></div>
-        <div class="mjq-panel" id="mjQuotaPanel" hidden></div>
         <div class="scroller scroll" id="histScroll"><div class="stream" id="stream"></div></div>
         <button class="newpill" id="newPill" type="button" hidden></button>
         <div class="selbar" id="selBar" hidden>
@@ -1959,7 +1876,7 @@
     convs: [], convErr: "", convSig: "", labels: {}, sideRest: store.get("sideRest", null),
     view: "conv", cid: "", tab: store.get("tab", "history") === "requests" ? "requests" : "history",
     items: [], range: null, histErr: "", histLoading: false,
-    q: "", showThink: false, flips: {}, openText: {}, mjOpen: {}, mjQuota: null, mjQuotaOpen: false,
+    q: "", showThink: false, flips: {}, openText: {},
     multi: false, multiAuto: false, sel: {}, anchor: null,
     insp: null,
     req: { list: [], idx: 0, data: null, err: "", disabled: false, tab: store.get("reqTab", "inject"), all: false, raw: false, loading: false },
@@ -1970,13 +1887,12 @@
     ledger: null, ledgerErr: "", ledgerLoading: false, ledEdit: {}, ledShowPast: false, trEdit: {},
     pools: null, poolsErr: "", poolsLoading: false, poolEdit: {}, poolQ: "",
     poolWho: "", poolKind: "all", poolSort: store.get("poolSort", "chance"), poolZero: false, poolFlash: "", poolOpen: {},
-    world: null, worldErr: "", worldLoading: false, worldDate: "", worldWho: "", worldBusy: "", stepHours: 2, worldShowLifted: false, worldShowOldNotes: false, worldShowOldDecs: false, worldShowStatus: false,
+    world: null, worldErr: "", worldLoading: false, worldDate: "", worldWho: "", worldBusy: "", stepHours: 2, worldShowLifted: false, worldShowOldDecs: false, worldShowStatus: false,
     wEdit: {}, cEdit: {}, iEdit: {}, rEdit: {}, nEdit: {}, mEdit: {}, wOpen: {},
     things: null, thingsErr: "", thingsLoading: false, thingsFilter: "now", thingsQ: "", thingsOpen: {}, thingsVoid: {}, tEdit: {}, thingsFocus: "",
     // 筛选面板里那几组：排序（默认新到旧）、类型（默认全部混排）、在哪、状态、类别；「什么时候」在标题旁边，用 thingsFilter
     tPick: { where: "here", cat: "", state: "", kind: "", sort: "new" },
     tPanel: false,
-    masterMood: null, moodOpen: false, moodDraft: null, moodDirty: false, moodSaving: false,
     // 极速切页缓存：按视图记录上次拉取时刻、数据指纹、DOM 是否已同步与 SSE 标脏状态；另缓存会话历史、世界线日期与请求快照
     convCache: {}, worldCache: {}, snapCache: {}, snapOrder: [],
     vAt: {}, vSig: {}, vDom: {}, vDirty: {}, vRenderedSig: {}
@@ -2234,9 +2150,6 @@
   function clearWorldEdits() {
     Object.keys(W_MAPS).forEach(function (kind) { S[W_MAPS[kind]] = {}; });
   }
-  function clearMoodDraft() {
-    S.moodOpen = false; S.moodDraft = null; S.moodDirty = false;
-  }
   function clearMoneyEdits() {
     S.moneyBalEdit = {}; S.moneyAccEdit = {}; S.moneyRecForm = null; S.moneyDebtForm = null; S.moneySettle = null;
   }
@@ -2248,15 +2161,14 @@
         return ok;
       });
     }
-    if (S.view === "world" && (worldFormHasDirty() || (S.moodOpen && S.moodDirty))) {
-      return confirmDlg({ title: "放弃未保存的修改？", body: "「世界线」页还有编辑或主人情绪修改没保存。", ok: "放弃修改", danger: true }).then(function (ok) {
-        if (ok) { clearWorldEdits(); clearMoodDraft(); }
+    if (S.view === "world" && worldFormHasDirty()) {
+      return confirmDlg({ title: "放弃未保存的修改？", body: "「世界线」页还有编辑没保存。", ok: "放弃修改", danger: true }).then(function (ok) {
+        if (ok) { clearWorldEdits(); }
         return ok;
       });
     }
     if (S.view === "world" && worldEditing()) {
       clearWorldEdits();
-      if (S.moodOpen && !S.moodDirty) { clearMoodDraft(); }
     }
     if (S.view === "things" && thingsFormHasDirty()) {
       return confirmDlg({ title: "放弃未保存的修改？", body: "「家里的吃的 / 东西」页还有修改没保存。", ok: "放弃修改", danger: true }).then(function (ok) {
@@ -2282,12 +2194,6 @@
     if (S.view === "ledger" && ledgerEditing()) {
       return confirmDlg({ title: "放弃未保存的修改？", body: "「能力与约定」页还有编辑内容没保存。", ok: "放弃修改", danger: true }).then(function (ok) {
         if (ok) { S.ledEdit = {}; S.trEdit = {}; }
-        return ok;
-      });
-    }
-    if (S.moodOpen && S.moodDirty) {
-      return confirmDlg({ title: "放弃未保存的修改？", body: "「主人情绪」面板还有修改没保存。", ok: "放弃修改", danger: true }).then(function (ok) {
-        if (ok) { clearMoodDraft(); }
         return ok;
       });
     }
@@ -2569,8 +2475,6 @@
       }
       S.lastSig = d.last_sig || "";
       S.total = d.total;
-      if (d && d.mood_judge_quota) { S.mjQuota = d.mood_judge_quota; }
-      renderMjQuota();
       var c = curConv();
       if (c) { c.items = d.total; c.estimate_tokens = d.estimate_tokens; c.token_usage = d.token_usage; }
       // 选中的条目在新数据里不在了就丢掉
@@ -2739,14 +2643,7 @@
       calls.forEach(function (c) { cw.appendChild(callEl(c, opt.q)); });
       col.appendChild(cw);
     }
-    var mjCard = null;
-    var mjKey = opt.ns + it.i;
-    if (it.mood_judge) {
-      mjCard = mjCardEl(it.mood_judge, false);
-      mjCard.hidden = !S.mjOpen[mjKey];
-    }
-    col.appendChild(metaEl(it, mjKey, mjCard));
-    if (mjCard) { col.appendChild(mjCard); }
+    col.appendChild(metaEl(it));
     row.appendChild(col);
     return wireRow(row, it, opt);
   }
@@ -2801,112 +2698,9 @@
     return h("details", { class: "call" }, h("summary", null, icon("tool"), "调用", h("b", { text: c.name || "?" })), pre);
   }
 
-  function mjPct(v) { return Math.round((+v || 0) * 100) + "%"; }
-
-  function mjSummary(mj) {
-    var m = (mj && mj.metrics) || {};
-    var selfM = m.self || {};
-    var peerM = m.peer || {};
-    var curSelf = +mj.cur_self || 0;
-    var selfNew = mj.self_new === null || mj.self_new === undefined ? null : +mj.self_new;
-    var peerNew = mj.peer_new === null || mj.peer_new === undefined ? null : +mj.peer_new;
-    var cold = !!m.cold_dismissive;
-    var text = "平常", cls = "";
-    if (selfNew === 3) { text = "升至很生气(3档)"; cls = "lv3"; }
-    else if (selfNew === 2) { text = "升至生气(2档)"; cls = "lv2"; }
-    else if (selfNew === 0 && curSelf >= 2) { text = "消气归0"; cls = "ok"; }
-    else if (curSelf >= 2 && selfNew === null) {
-      text = (cold ? "冷敷衍·" : "") + "维持" + (curSelf === 3 ? "很生气" : "生气");
-      cls = "hold";
-    } else if (typeof selfM.p1 === "number" && selfM.p1 >= 0.35 && (selfM.ge2 || 0) < 0.55) {
-      text = "平常(1档缓冲)";
-    }
-    var probBit = typeof selfM.ge2 === "number" ? " " + mjPct(selfM.ge2) : "";
-    var peerBit = "";
-    if (peerNew !== null && mj.peer_label) {
-      peerBit = " · " + mj.peer_label + (peerNew === 0 ? "消气" : "→" + peerNew + "档");
-      if (!cls) { cls = peerNew === 3 ? "lv3" : peerNew === 2 ? "lv2" : "ok"; }
-    }
-    var fbBit = mj.engine === "fallback" ? "·降级" : "";
-    return {
-      short: "裁判·" + text + probBit + peerBit + fbBit,
-      full: text + peerBit + (mj.engine === "fallback" ? "（降级 LLM）" : ""),
-      cls: cls,
-      selfM: selfM,
-      peerM: peerM,
-      m: m,
-    };
-  }
-
-  function mjCardEl(mj, inInsp) {
-    var info = mjSummary(mj);
-    var card = h("div", { class: "mj-card" + (inInsp ? " insp" : "") });
-    var subBits = [];
-    if (mj.model) { subBits.push(mj.model); }
-    if (mj.elapsed !== null && mj.elapsed !== undefined && mj.elapsed !== "") { subBits.push(mj.elapsed + "s"); }
-    if ((+mj.batch_size || 0) > 1) { subBits.push("合并 " + mj.batch_size + " 条"); }
-    if (mj.at) { subBits.push(String(mj.at).slice(11, 16)); }
-    card.appendChild(h("div", { class: "mj-hd" },
-      h("span", { text: "情绪裁判：" + info.full }),
-      subBits.length ? h("span", { class: "mj-sub", text: subBits.join(" · ") }) : null
-    ));
-    if (mj.engine === "decisions" && typeof info.selfM.p0 === "number") {
-      var who = mj.bot_label || "当前";
-      card.appendChild(h("div", { class: "mj-row" },
-        "对", who, "：0档 ", h("b", { text: mjPct(info.selfM.p0) }),
-        " · 1档缓冲 ", h("b", { text: mjPct(info.selfM.p1) }),
-        " · 2档 ", h("b", { text: mjPct(info.selfM.p2) }),
-        " · 3档 ", h("b", { text: mjPct(info.selfM.p3) }),
-        "（≥2档 ", h("b", { text: mjPct(info.selfM.ge2) }), "）"
-      ));
-      var r2 = [];
-      if (mj.peer_label && info.peerM && info.peerM.choice) {
-        var pChoice = info.peerM.choice;
-        var pDesc = pChoice === "none" ? ("未提及 " + mjPct(info.peerM.none))
-          : (pChoice + "档（≥2档 " + mjPct(info.peerM.ge2) + "）");
-        r2.push(mj.peer_label + "：" + pDesc);
-      }
-      if (typeof info.m.calmed === "number") { r2.push("消气 " + mjPct(info.m.calmed)); }
-      if (typeof info.m.owner_buffer_ge2 === "number") { r2.push("外部缓冲 " + mjPct(info.m.owner_buffer_ge2)); }
-      if (info.m.cold_dismissive) { r2.push("识别为冷敷衍"); }
-      if (r2.length) { card.appendChild(h("div", { class: "mj-row", text: r2.join(" · ") })); }
-    } else if (mj.engine === "fallback") {
-      var noteMap = {
-        unchanged: "未触发档位变化",
-        buffer_lv1: "判为 1 档，缓冲吸收不变",
-        cold_hold: "识别为冷敷衍，维持原生气档位",
-        ignored_owner: "判为外部受气，缓冲忽略",
-        ignored_none: "无情绪变化",
-      };
-      var fn = info.m.fallback_note ? (noteMap[info.m.fallback_note] || info.m.fallback_note) : "降级模型裁定";
-      card.appendChild(h("div", { class: "mj-row", text: fn }));
-    }
-    if (mj.reason) {
-      card.appendChild(h("div", { class: "mj-note", text: "记录起因：" + mj.reason }));
-    }
-    return card;
-  }
-
-  function metaEl(it, mjKey, mjCard) {
+  function metaEl(it) {
     var m = h("div", { class: "meta" });
     if (it.stamp) { m.appendChild(h("span", { text: it.stamp.slice(6) })); }
-    if (it.mood_judge) {
-      var info = mjSummary(it.mood_judge);
-      var btn = h("button", {
-        type: "button",
-        class: "mj-btn" + (info.cls ? " " + info.cls : ""),
-        text: info.short,
-        title: "点击展开/收起情绪裁判详情",
-      });
-      if (mjCard && mjKey) {
-        btn.addEventListener("click", function (ev) {
-          ev.stopPropagation();
-          S.mjOpen[mjKey] = !S.mjOpen[mjKey];
-          mjCard.hidden = !S.mjOpen[mjKey];
-        });
-      }
-      m.appendChild(btn);
-    }
     if (it.images) { m.appendChild(h("span", { class: "tag" }, icon("image"), String(it.images))); }
     if (it.noSave) { m.appendChild(h("span", { class: "tag acc", text: "仅本次请求" })); }
     m.appendChild(h("span", { class: "x", text: "#" + it.i + " · " + fmtN(it.chars) + " 字" }));
@@ -2916,7 +2710,7 @@
   function wireRow(row, it, opt) {
     if (!opt.interactive) { return row; }
     row.addEventListener("click", function (ev) {
-      if (ev.target.closest("button:not(.selmark), summary, details, .think, .mj-card, a, input, textarea")) { return; }
+      if (ev.target.closest("button:not(.selmark), summary, details, .think, a, input, textarea")) { return; }
       if (!S.multi && window.getSelection && String(window.getSelection()).length > 0) { return; }
       onRowClick(it.i, ev);
     });
@@ -3024,93 +2818,6 @@
     if (m > 0) { return m + "分钟"; }
     return sec + "秒";
   }
-
-  function renderMjQuota() {
-    var btn = $("mjQuotaBtn"), panel = $("mjQuotaPanel");
-    if (!btn || !panel) { return; }
-    var q = S.mjQuota;
-    if (!q) { btn.hidden = true; panel.hidden = true; return; }
-    btn.hidden = false;
-
-    var soft = q.soft_limits || { rpd: 9000, rpm: 160, tpm: 42000 };
-    var hard = q.limits || { rpd: 10000, rpm: 200, tpm: 50000 };
-    var rpd = Number(q.rpd_requests) || 0;
-    var softRpd = Number(soft.rpd) || 9000;
-    var hardRpd = Number(hard.rpd) || 10000;
-    var rpm = Number(q.rpm_60s) || 0;
-    var softRpm = Number(soft.rpm) || 160;
-    var hardRpm = Number(hard.rpm) || 200;
-    var tpm = Number(q.tpm_60s) || 0;
-    var softTpm = Number(soft.tpm) || 42000;
-    var hardTpm = Number(hard.tpm) || 50000;
-    var rpdTok = Number(q.rpd_tokens) || 0;
-
-    var cls = "", statusTxt = "运行中", btnTxt = "决策 " + fmtN(rpd) + "/" + fmtN(softRpd);
-    if (!q.enabled) {
-      cls = "off"; statusTxt = "已关闭"; btnTxt = "决策 已关闭";
-    } else if (!q.configured) {
-      cls = "off"; statusTxt = "未配 URL · 降级 LLM"; btnTxt = "决策 降级LLM";
-    } else if (q.circuit_open) {
-      cls = "err"; statusTxt = "熔断中（剩 " + fmtDurationShort(q.circuit_remaining_s) + "）"; btnTxt = "决策 熔断中";
-    } else if ((Number(q.cooldown_remaining_s) || 0) > 0) {
-      cls = "warn"; statusTxt = "429 冷却（剩 " + (Number(q.cooldown_remaining_s) || 0) + "s）"; btnTxt = "决策 冷却中";
-    } else if (rpd >= softRpd) {
-      cls = "err"; statusTxt = "已达今日软上限（自动降级 LLM）";
-    } else if (rpd >= softRpd * 0.8 || rpm >= softRpm * 0.8 || tpm >= softTpm * 0.8) {
-      cls = "warn"; statusTxt = "用量偏高";
-    }
-
-    btn.className = "chip-t mjq-btn" + (cls ? " " + cls : "") + (S.mjQuotaOpen ? " on" : "");
-    clear(btn);
-    btn.appendChild(h("span", { class: "mjq-dot" }));
-    btn.appendChild(h("span", { text: btnTxt }));
-    btn.title = "决策模型（" + (q.model || "gemini-decision-1") + "）本机配额：" + statusTxt + "\n点击展开/收起今日 RPD、RPM、TPM 与重置倒计时";
-
-    panel.hidden = !S.mjQuotaOpen;
-    if (!S.mjQuotaOpen) { return; }
-    clear(panel);
-
-    function metricBox(label, used, softMax, hardMax, extraNote) {
-      var pct = softMax > 0 ? Math.min(100, used / softMax * 100) : 0;
-      var barCls = pct >= 100 ? " err" : (pct >= 80 ? " warn" : "");
-      return h("div", { class: "mjq-item" },
-        h("div", { class: "mjq-k" },
-          h("span", { text: label }),
-          h("span", { text: "硬上限 " + fmtN(hardMax) })
-        ),
-        h("div", { class: "mjq-v" },
-          h("span", { text: fmtN(used) + " / " + fmtN(softMax) }),
-          extraNote ? h("small", { text: extraNote }) : null
-        ),
-        h("div", { class: "mjq-bar" + barCls }, h("i", { style: "width:" + pct.toFixed(1) + "%" }))
-      );
-    }
-
-    var rstBits = [];
-    if (q.pacific_day) { rstBits.push("美西日 " + q.pacific_day); }
-    if (q.reset_in_s != null) {
-      rstBits.push("约 " + fmtDurationShort(q.reset_in_s) + " 后" + (q.reset_at_local ? "（" + q.reset_at_local + "）" : "") + "归零");
-    }
-    var tagCls = cls === "err" ? "tag danger" : (cls === "warn" ? "tag warn" : (cls === "off" ? "tag" : "tag acc"));
-    panel.appendChild(h("div", { class: "mjq-in" },
-      h("div", { class: "mjq-hd" },
-        h("span", { class: "mjq-title", text: "决策模型配额" }),
-        h("span", { class: "tag", text: q.model || "gemini-decision-1" }),
-        h("span", { class: tagCls, text: statusTxt }),
-        rstBits.length ? h("span", { class: "mjq-rst", text: rstBits.join(" · ") }) : null
-      ),
-      h("div", { class: "mjq-grid" },
-        metricBox("今日请求 (RPD)", rpd, softRpd, hardRpd, rpdTok > 0 ? "累计 " + fmtK(rpdTok) + " tok" : ""),
-        metricBox("近 1 分钟请求 (RPM)", rpm, softRpm, hardRpm, ""),
-        metricBox("近 1 分钟输入 (TPM)", tpm, softTpm, hardTpm, "")
-      )
-    ));
-  }
-
-  $("mjQuotaBtn").addEventListener("click", function () {
-    S.mjQuotaOpen = !S.mjQuotaOpen;
-    renderMjQuota();
-  });
 
   $("multiBtn").addEventListener("click", function () {
     if (S.multi) { setMulti(false); return; }
@@ -3236,7 +2943,6 @@
     if (it.role === "tool" && it.tool_name) { tags.appendChild(h("span", { class: "tag", text: "回包给 " + it.tool_name })); }
     (it.tool_calls || []).forEach(function (c) { tags.appendChild(h("span", { class: "tag" }, icon("tool"), c.name || "?")); });
     body.appendChild(tags);
-    if (it.mood_judge) { body.appendChild(mjCardEl(it.mood_judge, true)); }
     var canPic = it.role === "user" || it.role === "assistant";
 
     var save = h("button", { class: "btn pri", type: "button", text: "保存", disabled: true, title: "⌘/Ctrl + Enter" });
@@ -7792,7 +7498,7 @@
 
 
   function worldEditing() {
-    return S.moodOpen || Object.keys(S.wEdit).length || Object.keys(S.cEdit).length || Object.keys(S.iEdit).length || Object.keys(S.rEdit).length || Object.keys(S.nEdit).length || Object.keys(S.mEdit).length;
+    return Object.keys(S.wEdit).length || Object.keys(S.cEdit).length || Object.keys(S.iEdit).length || Object.keys(S.rEdit).length || Object.keys(S.nEdit).length || Object.keys(S.mEdit).length;
   }
 
   /* ---------- 编辑框：同一时间只开一个 ---------- */
@@ -7939,7 +7645,6 @@
       S.vSig.world = sig;
       delete S.vDirty.world;
       if (d && d.date) { S.worldCache[d.date] = { data: d, at: Date.now(), sig: sig }; }
-      if (d && d.master_mood) { setMasterMood(d.master_mood); }
       (d.bots || []).forEach(function (bot) { if (bot.key) { S.labels[bot.key] = bot.label; } });
       if (!S.worldDate) { S.worldDate = d.date; }
       // 后台在跑的手动补写：刷新页面后照样显示在跑；推送没连上时靠这里知道它跑完了
@@ -8183,9 +7888,7 @@
     box.appendChild(worldToolbar(d, who));
     if (who !== "master") { box.appendChild(worldJump(d, who)); }
     if (who === "master") {
-      var moodHost = h("div", { class: "wmood-host", id: "worldMoodHost" });
-      renderWorldMood(moodHost);
-      box.appendChild(h("div", { class: "wgrid solo" }, h("div", { class: "w-main" }, moodHost, worldTimelineSection(d, who))));
+      box.appendChild(h("div", { class: "wgrid solo" }, h("div", { class: "w-main" }, worldTimelineSection(d, who))));
       return;
     }
     var bot = (d.bots || []).filter(function (b) { return b.key === who; })[0] || { key: who, label: worldLabel(d, who) };
@@ -8333,11 +8036,10 @@
     var rules = (d.constraints || []).filter(function (c) { return c.who === who && c.status === "active"; }).length;
     var intents = (d.intentions || []).filter(function (x) { return x.who === who; }).length;
     var comp = d.companionship || {};
-    var compCnt = (comp.notes || []).filter(function (x) { return x.bot === who && x.injected; }).length
-      + (comp.decisions || []).filter(function (x) { return x.bot === who && (x.status === "pending" || x.status === "idea"); }).length
+    var compCnt = (comp.decisions || []).filter(function (x) { return x.bot === who && (x.status === "pending" || x.status === "idea"); }).length
       + (comp.notices || []).filter(function (x) { return x.bot === who; }).length;
     var bar = h("div", { class: "wjump" });
-    [["rules", "规矩 " + rules], ["intent", "打算 " + intents], ["comp", "近况 " + compCnt], ["routine", "作息 · 补写"]].forEach(function (x) {
+    [["rules", "规矩 " + rules], ["intent", "打算 " + intents], ["comp", "拍板 " + compCnt], ["routine", "作息 · 补写"]].forEach(function (x) {
       bar.appendChild(h("button", { class: "chip-t", type: "button", onclick: function () {
         var el = $("worldBody").querySelector('[data-sec="' + x[0] + '"]');
         if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -9365,7 +9067,7 @@
     }, function () { return worldDirty(f); });
   }
 
-  /* ---------- 相处近况（n）/ 待拍板（d）/ 待说留言（notices） ---------- */
+  /* ---------- 待拍板（d）/ 待说留言（notices） ---------- */
   var COMP_DEC_STATUS = {
     pending: "待拍板", idea: "待提", resolved: "已拍板",
     completed: "已完成", cancelled: "已取消", lapsed: "已超时"
@@ -9375,50 +9077,7 @@
     var comp = d.companionship || {};
     var wrap = h("div", { "data-sec": "comp" });
 
-    // 1. 相处近况（notes）
-    var notesAll = (comp.notes || []).filter(function (x) { return x.bot === who; });
-    var notesLive = notesAll.filter(function (x) { return x.injected; });
-    var notesRest = notesAll.filter(function (x) { return !x.injected; });
-    var secN = h("div", { class: "lsec" }, lsecHead("相处近况", "记录员记下的习惯与近况；每次倒序只注入最近 6 条，标「注入中」的是此刻真喂给模型的"));
-    var cardN = h("div", { class: "pc" });
-    if (notesLive.length) {
-      var rowsN = h("div", { class: "lrows" });
-      notesLive.forEach(function (n) {
-        var ek = "note:" + n.id;
-        rowsN.appendChild(S.mEdit[ek] ? worldCompNoteForm(d, n, who) : worldCompNoteRow(n, true));
-      });
-      cardN.appendChild(rowsN);
-    } else {
-      cardN.appendChild(h("div", { class: "muted", style: "font-size:13px", text: "现在没有注入中的相处近况。" }));
-    }
-    var newNoteKey = "note:new:" + who;
-    if (S.mEdit[newNoteKey]) {
-      cardN.appendChild(worldCompNoteForm(d, null, who));
-    } else {
-      cardN.appendChild(h("button", { class: "addlink", type: "button", "data-wk": "m:" + newNoteKey, onclick: function () {
-        worldOpen("m", newNoteKey, { who: who, text: "", scope: "lasting" });
-      } }, icon("plus"), "加一条相处近况"));
-    }
-    if (notesRest.length) {
-      var subN = h("div", { class: "sub-sec" });
-      subN.appendChild(h("button", { class: "addlink fold" + (S.worldShowOldNotes ? " open" : ""), type: "button", "data-wk": "m:oldnotes", onclick: function () {
-        S.worldShowOldNotes = !S.worldShowOldNotes;
-        renderWorld({ key: "m:oldnotes" });
-      } }, icon("chev"), S.worldShowOldNotes ? "收起窗口外的" : "窗口外较早的 " + notesRest.length + " 条（删前面会顶上来）"));
-      if (S.worldShowOldNotes) {
-        var rowsN2 = h("div", { class: "lrows", style: "margin-top:8px" });
-        notesRest.slice(0, 80).forEach(function (n) {
-          var ek = "note:" + n.id;
-          rowsN2.appendChild(S.mEdit[ek] ? worldCompNoteForm(d, n, who) : worldCompNoteRow(n, false));
-        });
-        subN.appendChild(rowsN2);
-      }
-      cardN.appendChild(subN);
-    }
-    secN.appendChild(cardN);
-    wrap.appendChild(secN);
-
-    // 2. 待拍板事项（decisions）
+    // 1. 待拍板事项（decisions）
     var decsAll = (comp.decisions || []).filter(function (x) { return x.bot === who; });
     var decsLive = decsAll.filter(function (x) { return x.status === "pending" || x.status === "idea" || x.injected; });
     var decsRest = decsAll.filter(function (x) { return !(x.status === "pending" || x.status === "idea" || x.injected); });
@@ -9471,55 +9130,6 @@
     }
 
     return wrap;
-  }
-
-  function worldCompNoteRow(n, isLive) {
-    var ek = "note:" + n.id;
-    var row = h("div", { class: "lrow" + (isLive ? "" : " off"), "data-wk": "m:" + ek });
-    var quoteTxt = n.quote && n.quote !== "面板手动添加" ? String(n.quote).slice(0, 60) + (String(n.quote).length > 60 ? "…" : "") : "";
-    row.appendChild(h("div", { class: "lt" },
-      h("div", null, h("span", { class: "what", text: n.text })),
-      quoteTxt ? h("div", { class: "lm" }, h("span", { text: "原话：" + quoteTxt })) : null,
-      h("div", { class: "lm" },
-        h("span", { text: "#" + n.id }),
-        isLive ? h("span", { class: "tag acc", text: "注入中" }) : null,
-        h("span", { class: "tag", text: n.scope === "lasting" ? "永久" : "仅今天" }),
-        n.date ? h("span", { text: n.date.slice(5) }) : null,
-        n.manual ? h("span", { class: "tag", text: "手动" }) : null,
-        n.superseded ? h("span", { class: "tag", text: "已被新条覆盖" }) : null)));
-    var acts = h("div", { class: "la" });
-    var edit = h("button", { class: "btn quiet sm", type: "button", title: "编辑" }, icon("edit"));
-    edit.addEventListener("click", function () {
-      worldOpen("m", ek, { id: n.id, who: n.bot, text: n.text || "", scope: n.scope || "lasting" });
-    });
-    var del = h("button", { class: "btn quiet sm danger", type: "button", title: "删除这条相处近况" }, icon("trash"));
-    armed(del, "确认删除", function () {
-      worldPost({ kind: "comp_note", action: "delete", id: n.id }, "已删除");
-    });
-    acts.appendChild(edit);
-    acts.appendChild(del);
-    row.appendChild(acts);
-    return row;
-  }
-
-  function worldCompNoteForm(d, n, who) {
-    var key = n ? ("note:" + n.id) : ("note:new:" + who);
-    var wk = "m:" + key;
-    var f = S.mEdit[key];
-    var box = n
-      ? edBox(wk, "改相处近况", worldLabel(d, n.bot) + " · #" + n.id)
-      : edBox(wk, "加一条相处近况", worldLabel(d, f.who || who), "手动添加会进入近况窗口");
-    box.appendChild(edSec(edInput(f.text, "例如：主人吃饭要热的，凉了先回锅热透", function (v) { f.text = v; }, { area: true, cls: "ed-body", focus: true })));
-    var p = edProps();
-    edRow(p, "生效范围", edChips([{ key: "lasting", label: "永久（lasting）" }, { key: "today", label: "仅今天（today）" }], f.scope, function (v) { f.scope = v; }));
-    box.appendChild(edSec(p));
-    return worldFormFoot(box, function () { worldClose("m", key); }, n ? "保存" : "添加", function () {
-      if (!String(f.text || "").trim()) { toast("内容不能空", { err: true }); return null; }
-      return worldPost({
-        kind: "comp_note", action: n ? "update" : "add",
-        id: n ? n.id : "", who: f.who || who, text: f.text, scope: f.scope || "lasting"
-      }, n ? "已保存" : "已添加", function () { delete S.mEdit[key]; }, { from: wk, to: wk });
-    }, function () { return worldDirty(f); });
   }
 
   function worldCompDecRow(dec) {
@@ -10999,10 +10609,6 @@
       if (ev.key === "Escape" && modalDone) { modalDone(false); }
       return;
     }
-    if (S.view === "world" && S.moodOpen) {
-      if (ev.key === "Escape") { ev.preventDefault(); toggleWorldMood(false); return; }
-      if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter" && !S.moodSaving && S.moodDirty) { ev.preventDefault(); saveWorldMood(false); return; }
-    }
     if (ev.key === "Escape") {
         if (S.insp) { closeInsp(); return; }
       if (S.multi) { setMulti(false); return; }
@@ -11188,8 +10794,7 @@
       else if (t === "pools") { markViewDirty("pool"); }
       else if (t === "ledger") { markViewDirty("ledger"); }
       else if (t === "money") { markViewDirty("money"); }
-      else if (t === "conv" || t === "requests" || t === "mood_judge") { markViewDirty("conv"); }
-      else if (t === "master_mood") { markViewDirty("world"); }
+      else if (t === "conv" || t === "requests") { markViewDirty("conv"); }
     });
     liveFlush();
   }
@@ -11221,373 +10826,9 @@
     if (p.money) {
       if (S.view !== "money") { drop("money"); } else if (moneyEditing() || S.moneyLoading) { later = true; } else { drop("money"); loadMoney(true); }
     }
-    if (p.master_mood) {
-      if (S.moodOpen && (S.moodDirty || S.moodSaving)) { later = true; } else { drop("master_mood"); loadMasterMood(true); }
-    }
-    if (p.mood_judge) {
-      if (S.view === "conv" && S.tab === "history" && S.cid) {
-        if (S.histLoading || (S.insp && S.insp.dirty)) { later = true; }
-        else { drop("mood_judge"); loadHistory("keep"); }
-      } else { drop("mood_judge"); }
-    }
     if (LIVE.side) { LIVE.side = false; loadSide(); }
     if (later) { LIVE.flushT = setTimeout(liveFlush, 1500); }
   }
-
-  /* ================= 主人页情绪面板（仅保留对室友的 2/3 档生气） ================= */
-  var MOOD_BOT_OPTS = [
-    { v: 0, text: "平常", tone: "" },
-    { v: 2, text: "生气", tone: "tone-lv2" },
-    { v: 3, text: "很生气", tone: "tone-lv3" }
-  ];
-
-  function moodBotWord(level) {
-    var lv = Number(level || 0);
-    if (lv === 1) { lv = 0; }
-    for (var i = 0; i < MOOD_BOT_OPTS.length; i++) {
-      if (MOOD_BOT_OPTS[i].v === lv) { return MOOD_BOT_OPTS[i].text; }
-    }
-    return "平常";
-  }
-
-  function moodShort(text, max) {
-    var s = String(text || "").replace(/\s+/g, " ").trim();
-    if (!s) { return ""; }
-    return s.length > max ? s.slice(0, max) + "…" : s;
-  }
-
-  function moodKnownBots(m) {
-    var out = [], seen = {};
-    function pushBot(key, label) {
-      var k = String(key || "").trim();
-      if (!k || seen[k]) { return; }
-      seen[k] = true;
-      out.push({ key: k, label: label || S.labels[k] || k });
-    }
-    if (m && Array.isArray(m.bots)) {
-      m.bots.forEach(function (b) { if (b && b.key) { pushBot(b.key, b.label); } });
-    }
-    if (m && m.per_bot) {
-      Object.keys(m.per_bot).forEach(function (k) {
-        var row = m.per_bot[k] || {};
-        pushBot(k, row.label);
-      });
-    }
-    Object.keys(S.labels || {}).forEach(function (k) { pushBot(k, S.labels[k]); });
-    if (!out.length) {
-      pushBot("napcat", "丛雨");
-      pushBot("napcat2", "亚托莉");
-    }
-    return out;
-  }
-
-  function moodNorm(raw) {
-    var src = raw && typeof raw === "object" ? raw : {};
-    var o = src.owner && typeof src.owner === "object" ? src.owner : {};
-    var bots = moodKnownBots(src);
-    var pb = {};
-    bots.forEach(function (b) {
-      var r = (src.per_bot && src.per_bot[b.key]) || {};
-      pb[b.key] = {
-        label: r.label || b.label,
-        level: Number(r.level || 0),
-        phase: String(r.phase || ""),
-        peak: Number(r.peak || 0),
-        reason: String(r.reason || ""),
-        peer_aware: !!r.peer_aware,
-        updated_at: String(r.updated_at || ""),
-        code: String(r.code || "")
-      };
-    });
-    return {
-      owner: {
-        level: Number(o.level || 0),
-        phase: String(o.phase || ""),
-        peak: Number(o.peak || 0),
-        reason: String(o.reason || ""),
-        updated_at: String(o.updated_at || ""),
-        source: String(o.source || "")
-      },
-      per_bot: pb,
-      incidents: src.incidents && typeof src.incidents === "object" ? src.incidents : {},
-      bots: bots
-    };
-  }
-
-  function moodSummaryInfo(raw) {
-    var m = moodNorm(raw);
-    var activeBots = [];
-    m.bots.forEach(function (b) {
-      var row = m.per_bot[b.key];
-      var lv = row ? (row.level === 1 ? 0 : row.level) : 0;
-      if (row && lv >= 2) {
-        activeBots.push({ key: b.key, label: row.label, level: lv, phase: row.phase, reason: row.reason, peer_aware: row.peer_aware, updated_at: row.updated_at });
-      }
-    });
-    activeBots.sort(function (a, b) { return b.level - a.level; });
-
-    var incKeys = Object.keys(m.incidents || {}).filter(function (k) { return m.incidents[k]; });
-    var maxPos = activeBots.length ? activeBots[0].level : 0;
-    var hasNonZero = activeBots.length > 0;
-    var tone = "calm";
-    if (maxPos >= 3) { tone = "lv3"; }
-    else if (maxPos === 2) { tone = "lv2"; }
-
-    var parts = [];
-    activeBots.forEach(function (b) {
-      var w = moodBotWord(b.level);
-      parts.push("对" + b.label + w + (b.phase === "easing" ? "（缓和中）" : ""));
-    });
-
-    var text = "平常";
-    if (hasNonZero) {
-      if (parts.length === 1) {
-        var sr = moodShort(activeBots[0].reason, 14);
-        text = parts[0] + (sr ? " · " + sr : "");
-      } else {
-        text = parts.join(" / ");
-      }
-    } else if (incKeys.length) {
-      text = "平常 · 刚翻篇";
-    }
-    return { text: text, tone: tone, hasNonZero: hasNonZero, norm: m, incKeys: incKeys };
-  }
-
-  function cloneMoodDraft(raw) {
-    var m = moodNorm(raw);
-    var pb = {};
-    m.bots.forEach(function (b) {
-      var r = m.per_bot[b.key] || {};
-      pb[b.key] = {
-        label: r.label || b.label,
-        level: Number(r.level || 0),
-        phase: String(r.phase || ""),
-        reason: String(r.reason || ""),
-        peer_aware: !!r.peer_aware,
-        updated_at: String(r.updated_at || "")
-      };
-    });
-    return {
-      owner: {
-        level: Number(m.owner.level || 0),
-        phase: String(m.owner.phase || ""),
-        reason: String(m.owner.reason || ""),
-        updated_at: String(m.owner.updated_at || "")
-      },
-      per_bot: pb,
-      bots: m.bots,
-      incidents: m.incidents || {}
-    };
-  }
-
-  function setMasterMood(raw) {
-    if (!raw || typeof raw !== "object") { return; }
-    var sig = JSON.stringify(moodNorm(raw));
-    if (sig === S.moodSig) { return; }
-    S.moodSig = sig;
-    S.masterMood = raw;
-    if (S.moodOpen && !S.moodDirty && !S.moodSaving) {
-      S.moodDraft = cloneMoodDraft(raw);
-    }
-    renderWorldMood();
-  }
-
-  function loadMasterMood(silent) {
-    return api("ctx/master_mood").then(function (d) {
-      if (d) { setMasterMood(d); }
-    }).catch(function (e) {
-      if (!silent) { toast("读取主人情绪失败：" + errMsg(e), { err: true }); }
-    });
-  }
-
-  function toggleWorldMood(open) {
-    var next = typeof open === "boolean" ? open : !S.moodOpen;
-    if (next) {
-      S.moodOpen = true;
-      S.moodDirty = false;
-      S.moodSaving = false;
-      S.moodDraft = cloneMoodDraft(S.masterMood);
-      renderWorldMood();
-      loadMasterMood(true);
-    } else {
-      S.moodOpen = false;
-      S.moodDraft = null;
-      S.moodDirty = false;
-      S.moodSaving = false;
-      renderWorldMood();
-    }
-  }
-
-  function saveWorldMood(isReset) {
-    if (S.moodSaving) { return; }
-    var body;
-    if (isReset) {
-      body = { action: "reset" };
-    } else {
-      var d = S.moodDraft;
-      if (!d) { return; }
-      var pb = {};
-      d.bots.forEach(function (b) {
-        var r = d.per_bot[b.key] || {};
-        var lv = Number(r.level || 0);
-        if (lv === 1) { lv = 0; }
-        pb[b.key] = {
-          level: lv,
-          reason: String(r.reason || "").trim(),
-          peer_aware: !!r.peer_aware
-        };
-      });
-      body = { per_bot: pb };
-    }
-    S.moodSaving = true;
-    renderWorldMood();
-    post("ctx/master_mood", body).then(function (res) {
-      S.moodSaving = false;
-      if (res) { S.masterMood = res; S.moodSig = JSON.stringify(moodNorm(res)); }
-      S.moodOpen = false;
-      S.moodDraft = null;
-      S.moodDirty = false;
-      renderWorldMood();
-      toast(isReset ? "已恢复平常" : "已保存");
-      if (S.view === "world" && !worldEditing()) { loadWorld(true); }
-    }).catch(function (e) {
-      S.moodSaving = false;
-      renderWorldMood();
-      toast("保存失败：" + errMsg(e), { err: true });
-    });
-  }
-
-  function renderWorldMood(hostEl) {
-    var host = hostEl || $("worldMoodHost");
-    if (!host) { return; }
-    var info = moodSummaryInfo(S.masterMood);
-    clear(host);
-
-    var quickReset = (!S.moodOpen && info.hasNonZero) ? h("button", {
-      class: "btn quiet sm",
-      type: "button",
-      disabled: S.moodSaving,
-      text: "恢复平常",
-      onclick: function (ev) { ev.stopPropagation(); saveWorldMood(true); }
-    }) : null;
-
-    var head = h("div", {
-      class: "wmood-head",
-      role: "button",
-      tabindex: "0",
-      "aria-expanded": S.moodOpen ? "true" : "false",
-      onclick: function () { if (!S.moodSaving) { toggleWorldMood(); } },
-      onkeydown: function (ev) {
-        if ((ev.key === "Enter" || ev.key === " ") && !S.moodSaving) {
-          ev.preventDefault();
-          toggleWorldMood();
-        }
-      }
-    },
-      h("span", { class: "wmood-dot", "aria-hidden": "true" }),
-      h("span", { class: "wmood-k", text: "主人情绪" }),
-      h("span", { class: "wmood-v", text: info.text }),
-      h("div", { class: "wmood-head-acts" },
-        quickReset,
-        h("span", { class: "wmood-chev", "aria-hidden": "true", text: "▾" })
-      )
-    );
-
-    var box = h("div", { class: "wmood-box tone-" + info.tone + (S.moodOpen ? " open" : "") }, head);
-
-    if (S.moodOpen) {
-      var d = S.moodDraft || cloneMoodDraft(S.masterMood);
-      S.moodDraft = d;
-      var curNorm = info.norm;
-      var pane = h("div", { class: "wmood-pane" });
-
-      d.bots.forEach(function (b) {
-        var row = d.per_bot[b.key];
-        if (!row) { return; }
-        if (row.level === 1) { row.level = 0; }
-        var seg = h("div", { class: "seg wmood-seg" });
-        MOOD_BOT_OPTS.forEach(function (opt) {
-          var on = row.level === opt.v;
-          seg.appendChild(h("button", {
-            type: "button",
-            class: on ? ("on" + (opt.tone ? " " + opt.tone : "")) : "",
-            disabled: S.moodSaving,
-            text: opt.text,
-            onclick: function () {
-              if (row.level === opt.v) { return; }
-              row.level = opt.v;
-              if (opt.v === 0) { row.reason = ""; row.peer_aware = false; }
-              S.moodDirty = true;
-              renderWorldMood();
-            }
-          }));
-        });
-        var curBot = (curNorm.per_bot && curNorm.per_bot[b.key]) || {};
-        var meta = curBot.level > 0
-          ? (curBot.phase === "easing" ? "缓和中" : (curBot.updated_at ? curBot.updated_at.slice(5, 16) : ""))
-          : "";
-        var botRow = h("div", { class: "wmood-row" },
-          h("div", { class: "wmood-row-h" },
-            h("span", { class: "wmood-row-t", text: "对" + row.label }),
-            meta ? h("span", { class: "wmood-row-m", text: meta }) : null
-          ),
-          seg
-        );
-        if (row.level > 0) {
-          botRow.appendChild(h("div", { class: "wmood-extra" },
-            h("input", {
-              class: "inp",
-              type: "text",
-              placeholder: "起因（可选）",
-              value: row.reason,
-              disabled: S.moodSaving,
-              oninput: function (ev) { row.reason = ev.target.value; S.moodDirty = true; }
-            }),
-            h("label", { class: "wmood-chk" },
-              h("input", {
-                type: "checkbox",
-                checked: !!row.peer_aware,
-                disabled: S.moodSaving,
-                onchange: function (ev) { row.peer_aware = !!ev.target.checked; S.moodDirty = true; }
-              }),
-              h("span", { text: "另一人知情" })
-            )
-          ));
-        }
-        pane.appendChild(botRow);
-      });
-
-      var incKeys = Object.keys(d.incidents || {}).filter(function (k) { return d.incidents[k]; });
-      if (incKeys.length) {
-        var incParts = incKeys.map(function (k) {
-          var inc = d.incidents[k] || {};
-          var lbl = (d.per_bot[k] && d.per_bot[k].label) || S.labels[k] || k;
-          return lbl + (inc.reason ? "（" + inc.reason + "）" : "");
-        });
-        pane.appendChild(h("div", { class: "wmood-inc", text: "刚翻篇余波：" + incParts.join("、") }));
-      }
-
-      var hasDraftNonZero = d.bots.some(function (b) { return (d.per_bot[b.key] || {}).level >= 2; });
-      pane.appendChild(h("div", { class: "wmood-foot" },
-        (info.hasNonZero || hasDraftNonZero) ? h("button", {
-          class: "btn quiet sm",
-          type: "button",
-          disabled: S.moodSaving,
-          text: "恢复平常",
-          onclick: function () { saveWorldMood(true); }
-        }) : null,
-        h("div", { class: "wmood-foot-r" },
-          h("button", { class: "btn quiet sm", type: "button", disabled: S.moodSaving, text: "收起", onclick: function () { toggleWorldMood(false); } }),
-          h("button", { class: "btn pri sm", type: "button", disabled: S.moodSaving || !S.moodDirty, text: S.moodSaving ? "保存中…" : "保存", onclick: function () { saveWorldMood(false); } })
-        )
-      ));
-
-      box.appendChild(pane);
-    }
-
-    host.appendChild(box);
-  }
-
 
   /* ================= 启动 ================= */
   // 会话列表：按最近更新排好存起来（首屏和刷新会话列表共用）
@@ -11619,7 +10860,6 @@
     sideFlight = api("ctx/side").then(function (d) {
       sideAt = Date.now();
       S.side = d || {};
-      if (S.side.master_mood) { setMasterMood(S.side.master_mood); }
       renderSide();
     }).catch(function () { /* 小字取不到就先显示读取中 */ }).then(function () {
       sideFlight = null;
@@ -11668,7 +10908,6 @@
       S.labels = {};
       (d.bots || []).forEach(function (x) { S.labels[x.id] = x.label; });
       if (d && d.side) { S.side = d.side; sideAt = Date.now(); }
-      if (d && d.master_mood) { setMasterMood(d.master_mood); } else { renderWorldMood(); }
       renderSide();
       showView();
       liveStart();
