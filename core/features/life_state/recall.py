@@ -86,7 +86,7 @@ def _who(item: dict, viewer: str, label) -> str:
 
 
 def _text(item: dict, level: str, now: datetime.datetime, full: bool = False) -> str:
-    text = event_text_at(item, now, detail=level == "detail", full=full)
+    text = event_text_at(item, now)
     return text + ("（闲着）" if item.get("idle") else ("（睡觉）" if item.get("sleep") is True else ""))
 
 
@@ -166,7 +166,7 @@ def detail(world: WorldStore, viewer: str, label, now: datetime.datetime, ref: s
     day, entry_id = _parse_ref(ref, now.date(), date)
     if day is None:
         return f"没认出编号「{ref}」：照搜出来的写，比如 10-15#e40。"
-    item = next((x for x in world.entries(day.isoformat(), "") if str(x.get("id")) == entry_id), None)
+    item = next((x for x in world.entries(day.isoformat()) if str(x.get("id")) == entry_id), None)
     if item is None:
         return f"{day.isoformat()} 那天没有 {entry_id} 这一条。"
     who, level = str(item.get("who") or ""), visible_to(item, viewer)

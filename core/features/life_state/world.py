@@ -735,7 +735,17 @@ class WorldStore:
             out.append(x)
         return out
 
-    def add_manual_stove(self, stove: str, start: datetime.datetime, end: datetime.datetime, *, fuel_kg: float = 0.0, note: str = "", by: str = "web") -> dict[str, Any]:
+    def add_manual_stove(
+        self,
+        stove: str,
+        start: datetime.datetime,
+        end: datetime.datetime,
+        *,
+        fuel_kg: float = 0.0,
+        note: str = "",
+        by: str = "web",
+        paid_start: datetime.datetime | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             st = self._load_state()
             seq = int(st.get("manual_stove_seq") or 1)
@@ -749,19 +759,30 @@ class WorldStore:
                 "note": clean_text(note, 100),
                 "by": str(by or "web"),
             }
+            if paid_start is not None:
+                rec["paid_start"] = fmt_time(paid_start.replace(tzinfo=None))
             st.setdefault("manual_stoves", []).append(rec)
             if len(st["manual_stoves"]) > 120:
                 st["manual_stoves"] = st["manual_stoves"][-120:]
             self._save_state()
             return dict(rec)
 
-    def extend_manual_stove(self, rec_id: str, new_end: datetime.datetime, *, add_fuel_kg: float = 0.0) -> dict[str, Any] | None:
+    def extend_manual_stove(
+        self,
+        rec_id: str,
+        new_end: datetime.datetime,
+        *,
+        add_fuel_kg: float = 0.0,
+        note: str = "",
+    ) -> dict[str, Any] | None:
         with self._lock:
             for rec in self._load_state().get("manual_stoves") or []:
                 if rec.get("id") == rec_id:
                     rec["end"] = fmt_time(new_end.replace(tzinfo=None))
                     if add_fuel_kg > 0:
                         rec["fuel_kg"] = round(float(rec.get("fuel_kg") or 0.0) + float(add_fuel_kg), 3)
+                    if note:
+                        rec["note"] = clean_text(note, 100)
                     self._save_state()
                     return dict(rec)
         return None
@@ -780,7 +801,7 @@ class WorldStore:
     def entries(self, date_text: str, who: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
             raw = self._load_day(date_text).get("entries") or []
-            if who is None:
+            if not who:
                 return [copy.deepcopy(x) for x in raw]
             return [copy.deepcopy(x) for x in raw if x.get("who") == who]
 
@@ -1217,6 +1238,7 @@ class WorldStore:
                 "until": clean_text(data.get("until"), 80),
                 "until_time": str(data.get("until_time") or "").strip(),
                 "scene": str(data.get("scene") or "").strip(),
+                "source": str(data.get("source") or "chat").strip(),
                 "created": fmt_time(self.now_local().replace(tzinfo=None)),
                 "lifted": False,
                 "lifted_at": "",

@@ -703,7 +703,7 @@ class LifeStep:
     def _arrived_line(self, now) -> str:
         """「她们现在住的地方」后面接一句：哪天搬来的、来了第几天（没换过住处就空）。"""
         try:
-            text = self.world.arrived_text(now.replace(tzinfo=None))
+            text = self.world.arrived_text(self.home, now.replace(tzinfo=None))
         except Exception:
             logger.warning("[super_enhance/step] 搬来几天没拼上", exc_info=True)
             return ""
@@ -1358,7 +1358,7 @@ class LifeStep:
         """补写给被打断的事写的「后来怎么样了」：存进那段的 stop_result，给她看成「（结果：……）」。"""
         if not isinstance(raw, dict):
             return
-        entries = {str(x.get("id")): x for x in self.world.entries(date_text, "")}
+        entries = {str(x.get("id")): x for x in self.world.entries(date_text)}
         for entry_id, text in raw.items():
             entry = entries.get(str(entry_id).strip())
             text = clean_text(text, 80)
@@ -1396,14 +1396,20 @@ class LifeStep:
                 if intent_id not in carried and self.world.drop_intention(intent_id):
                     logger.info("[super_enhance/world] 补写了结了挂太久的打算 %s，撤掉", intent_id)
                 elif intent_id in carried:
-                    self.world.update_intention(intent_id, pushed=fmt_time(flat), source=None)
+                    self.world.update_intention(intent_id, {"pushed": fmt_time(flat)})
                 continue
-            self.world.update_intention(intent_id, text=move["text"] or None, window=move["window"] or None,
-                                        date=move["date"] or None, pushed=fmt_time(flat), source=None)
+            patch = {"pushed": fmt_time(flat)}
+            if move["text"]:
+                patch["text"] = move["text"]
+            if move["window"]:
+                patch["window"] = move["window"]
+            if move["date"]:
+                patch["date"] = move["date"]
+            self.world.update_intention(intent_id, patch)
             logger.info("[super_enhance/world] 补写把挂太久的打算 %s 往前推了：%s", intent_id, move["text"] or "（内容没改）")
         for item in self.world.intentions():
             if str(item.get("id")) in carried and str(item.get("id")) not in moves and stale_days(item, flat.date()):
-                self.world.update_intention(str(item.get("id")), pushed=fmt_time(flat), source=None)
+                self.world.update_intention(str(item.get("id")), {"pushed": fmt_time(flat)})
 
     @staticmethod
     def _things_moment(tasks: dict | None, flat: datetime.datetime) -> datetime.datetime:
@@ -2138,7 +2144,7 @@ class LifeStep:
         """检查 day_text 当天对应餐次是否已有任一角色已开饭/吃完（start <= moment 且 meal=True 且未 real_stop）。"""
         if not day_text or not slot or self.world is None:
             return False
-        for item in self.world.entries(day_text, ""):
+        for item in self.world.entries(day_text):
             if is_event(item) or real_stop(item) or item.get("meal") is not True:
                 continue
             st = parse_time(item.get("start"))
@@ -2426,7 +2432,7 @@ class LifeStep:
             logger.info("[super_enhance/world] 主人正在休息，待拍板事项 %s（%s）先挂起等醒后再问", dec_id, question[:50])
             return data, text
 
-        targets = planner.targets_of(who) if planner is not None and planner.enabled and who else []
+        targets = planner._targets(who) if planner is not None and planner.enabled and who else []
         if not targets:
             logger.info("[super_enhance/world] 补写登记待拍板事项 %s「%s」，主动对话未开，留待聊天中请示", dec_id, question[:50])
             return data, text
@@ -2851,7 +2857,7 @@ class LifeStep:
                 if intent in moves and not moves[intent]["done"]:
                     intent = ""
                 training = self.training_id(raw.get("training"), bot)
-                prev = staged_entries[-1] if staged_entries else self.world.latest_for(bot, before=fmt_time(seg_start))
+                prev = staged_entries[-1] if staged_entries else self.world.latest_for(bot, seg_start)
                 prev_m = bool(prev) and "master" in (prev.get("with") or ()) and not prev.get("sleep")
                 origin_val = origin_of(raw.get("from"), bot, seed, intent=intent, training=training, frames=frames_data, cand_map=cand_map)
                 seg_min = seg_start.hour * 60 + seg_start.minute
@@ -2949,7 +2955,7 @@ class LifeStep:
                 if rec is None:
                     break
                 if entry.get("send_msg") and entry.get("msg_kind"):
-                    self.world.patch_entry(ss.date().isoformat(), rec.get("id"), {"msg_kind": entry["msg_kind"]})
+                    self.world.patch_entry(ss.date().isoformat(), rec.get("id"), msg_kind=entry["msg_kind"])
                 rows.append(rec)
                 last_ok_end = parse_time(rec.get("end")) or last_ok_end
             cursor = last_ok_end if rows else tasks[bot]["start"]

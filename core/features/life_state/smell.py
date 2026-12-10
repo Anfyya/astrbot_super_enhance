@@ -6,6 +6,7 @@ import datetime
 from typing import Any
 
 from .scenarios import get_scenario
+from .things import capacity_of, cat_of, is_ended
 
 _LOOSE_NOTE_THRESHOLD = 4
 _LOOSE_DRAWING_THRESHOLD = 4
@@ -54,7 +55,7 @@ def cabin_smell_info(
     open_raw = 0
     aroma_names: list[str] = []
     for it in local_vals:
-        if store.is_ended(it) is not None or store.cat_of(it) != "food":
+        if is_ended(it) is not None or cat_of(it) != "food":
             continue
         last = (it.get("stages") or [{}])[-1]
         place = str(last.get("place") or "")
@@ -149,7 +150,7 @@ def cabin_clutter_info(
             shelf = store.here(store.view(flat), flat)
         local_vals = [
             it for it in store._local_items(shelf.values(), flat)
-            if store.cat_of(it) == "item" and store.is_ended(it) is None
+            if cat_of(it) == "item" and is_ended(it) is None
         ]
     except Exception:
         return res
@@ -171,7 +172,7 @@ def cabin_clutter_info(
                 loose_notes += 1
             elif kd == "画":
                 loose_drawings += 1
-        cap = store.capacity_of(it)
+        cap = capacity_of(it)
         if cap > 0:
             cnt = len(store.contained_in(str(it.get("id") or ""), shelf))
             info = {"id": str(it.get("id") or ""), "name": str(it.get("name") or ""), "count": cnt, "capacity": cap}

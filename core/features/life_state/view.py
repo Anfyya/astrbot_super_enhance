@@ -215,12 +215,7 @@ def build_world_text(
     now = now.replace(tzinfo=None)
     today, date_text = now.date(), now.date().isoformat()
     eff_scene = str(scene or (world.home_at(now) if hasattr(world, "home_at") else "") or "").strip()
-    day_tag = ""
-    if hasattr(world, "arrived_day_tag") and eff_scene:
-        try:
-            day_tag = world.arrived_day_tag(eff_scene, today)
-        except TypeError:
-            day_tag = world.arrived_day_tag(now)
+    day_tag = world.arrived_day_tag(eff_scene, today) if eff_scene else ""
     week_part = f"{WEEKDAYS_CN[now.weekday()]}，{day_tag}" if day_tag else WEEKDAYS_CN[now.weekday()]
     lines = [f"{TAG}现在 {date_text} {now.strftime('%H:%M')}（{week_part}）"]
 

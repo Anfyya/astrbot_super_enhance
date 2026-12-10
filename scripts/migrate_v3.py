@@ -187,6 +187,71 @@ def migrate_world_state(ws: dict[str, Any]) -> dict[str, Any]:
             else:
                 norm_cursors[str(umo)] = {"ts": float(cur or 0.0), "hash": ""}
         out["cursors"] = norm_cursors
+    # 一次性迁移 constraints 到 V3 唯一结构（status -> lifted, since -> created, note -> lifted_why）
+    raw_constraints = out.get("constraints")
+    if isinstance(raw_constraints, list):
+        norm_cs = []
+        max_cid = 0
+        for raw_c in raw_constraints:
+            if not isinstance(raw_c, dict):
+                continue
+            c = dict(raw_c)
+            m_cid = re.search(r"(\d+)$", str(c.get("id") or ""))
+            if m_cid:
+                max_cid = max(max_cid, int(m_cid.group(1)))
+            if "lifted" in c and isinstance(c.get("lifted"), bool):
+                lifted = bool(c["lifted"])
+            else:
+                lifted = str(c.get("status") or "active").strip().lower() != "active"
+            c["lifted"] = lifted
+            if not c.get("created") and c.get("since"):
+                c["created"] = str(c["since"])
+            if not c.get("lifted_why") and c.get("note"):
+                c["lifted_why"] = str(c["note"])
+            c.setdefault("lifted_at", "")
+            c.setdefault("lifted_why", "")
+            c.setdefault("source", "chat")
+            c.pop("status", None)
+            c.pop("since", None)
+            c.pop("note", None)
+            norm_cs.append(c)
+        out["constraints"] = norm_cs
+        out["next_c"] = max(int(out.get("next_c") or 1), max_cid + 1)
+    # 校准 intention_seq / manual_stove_seq 并补齐 manual_stoves.fuel_kg
+    max_iid = 0
+    for it in out.get("intentions") or []:
+        if isinstance(it, dict):
+            m_iid = re.search(r"(\d+)$", str(it.get("id") or ""))
+            if m_iid:
+                max_iid = max(max_iid, int(m_iid.group(1)))
+    out["intention_seq"] = max(int(out.get("intention_seq") or 1), max_iid + 1)
+    max_ms = 0
+    norm_ms = []
+    for raw_m in out.get("manual_stoves") or []:
+        if not isinstance(raw_m, dict):
+            continue
+        rec = dict(raw_m)
+        m_id = re.search(r"(\d+)$", str(rec.get("id") or ""))
+        if m_id:
+            max_ms = max(max_ms, int(m_id.group(1)))
+        if "fuel_kg" not in rec:
+            total_kg = 0.0
+            for frow in rec.get("fuel") or []:
+                if isinstance(frow, dict):
+                    used = str(frow.get("used") or "")
+                    num = re.search(r"(\d+(?:\.\d+)?)", used)
+                    if num:
+                        v = float(num.group(1))
+                        if "克" in used and "公斤" not in used and "千克" not in used:
+                            total_kg += v / 1000.0
+                        elif "斤" in used and "公斤" not in used:
+                            total_kg += v * 0.5
+                        else:
+                            total_kg += v
+            rec["fuel_kg"] = round(total_kg, 3)
+        norm_ms.append(rec)
+    out["manual_stoves"] = norm_ms
+    out["manual_stove_seq"] = max(int(out.get("manual_stove_seq") or 1), max_ms + 1)
     return out
 
 

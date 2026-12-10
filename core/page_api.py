@@ -674,7 +674,7 @@ class ContextPageApi:
             for offset in (0,):
                 day = (base - datetime.timedelta(days=offset)).isoformat()
                 rows = []
-                for item in world.entries(day, ""):
+                for item in world.entries(day):
                     row = dict(item)
                     row["who_label"] = self._world_label(life, item.get("who"))
                     # 给模型看的那句（停下的段写成「做到……先放下了，因为……（结果：……）」），网页照它显示
@@ -918,11 +918,11 @@ class ContextPageApi:
                             fields[key] = body.get(key)
                     if isinstance(body.get("things"), list):
                         # 这段标的吃的：网页上能改、能加（用掉 / 吃了家里有的，做好 / 买回来新的）；东西只能删
-                        old = next((x for x in world.entries(date_text, "") if str(x.get("id")) == str(body.get("id") or "")), None)
+                        old = next((x for x in world.entries(date_text) if str(x.get("id")) == str(body.get("id") or "")), None)
                         fields["things"] = self._entry_things(life, body["things"], (old or {}).get("things") or [])
-                    # 改完算手动，撞上的前后条目让开
+                    # 改完算手动
                     ok = bool(
-                        world.update(date_text, str(body.get("id") or ""), mode="manual", **fields)
+                        world.manual_update(date_text, str(body.get("id") or ""), fields)
                     )
                 else:
                     things = self._entry_things(life, body.get("things"), []) if isinstance(body.get("things"), list) else []
@@ -952,17 +952,17 @@ class ContextPageApi:
                 cid = str(body.get("id") or "")
                 scene_val = str(body.get("scene") if body.get("scene") is not None else (life.cfg.get("world_home") or "")).strip()
                 if action == "delete":
-                    ok = world.lift_constraint(cid, note="面板手动解除")
+                    ok = world.lift_constraint(cid, why="面板手动解除")
                 elif action == "reopen":
-                    ok = bool(world.update_constraint(cid, status="active"))
+                    ok = bool(world.update_constraint(cid, {"lifted": False, "lifted_at": "", "lifted_why": ""}))
                 elif action == "update":
                     fields = {}
-                    for key in ("text", "public", "until", "until_time", "status", "scene"):
+                    for key in ("text", "public", "until", "until_time", "scene"):
                         if body.get(key) is not None:
                             fields[key] = body.get(key)
                     if fields.get("until_time"):
                         fields["until_time"] = norm_time(fields["until_time"], life._today())
-                    ok = bool(world.update_constraint(cid, **fields))
+                    ok = bool(world.update_constraint(cid, fields))
                 else:
                     until_time = norm_time(body.get("until_time"), life._today()) if body.get("until_time") else ""
                     ok = bool(world.add_constraint({
@@ -982,18 +982,23 @@ class ContextPageApi:
                     if iid:
                         ok = world.drop_intention(iid)
                     else:
-                        world.clear_intention(who)
+                        for it in world.intentions(who):
+                            world.drop_intention(str(it.get("id") or ""))
                         ok = True
                 elif iid:
-                    ok = world.update_intention(
-                        iid, text=body.get("text"), window=body.get("window"), why=body.get("why")
-                    )
+                    patch = {
+                        k: body.get(k) for k in ("text", "window", "why")
+                        if body.get(k) is not None
+                    }
+                    ok = bool(world.update_intention(iid, patch))
                 else:
                     ok = bool(
-                        world.set_intention(
-                            who, body.get("text") or "", body.get("window") or "", "manual",
-                            why=body.get("why") or "",
-                        )
+                        world.set_intention({
+                            "who": who,
+                            "text": body.get("text") or "",
+                            "window": body.get("window") or "",
+                            "why": body.get("why") or "",
+                        })
                     )
             elif kind == "step_notes":
                 ok = life.set_step_notes(str(body.get("text") or ""))
@@ -1203,7 +1208,7 @@ class ContextPageApi:
         new_steps = store.entry_steps(steps, entry.get("things") or [], now)
         if not any(str(x.get("new") or "") == tid for x in new_steps):
             return "这样改对不上（比如怎么来的不是买回来、收到、做好了）"
-        return "" if life.world.update(date_text, str(entry.get("id")), mode="manual", things=new_steps) else "没存上：世界线那一段改不动"
+        return "" if life.world.manual_update(date_text, str(entry.get("id")), {"things": new_steps}) else "没存上：世界线那一段改不动"
 
     @classmethod
     def _wl_stage_update(cls, life, store, ref: str, tid: str, guard, fields, now) -> str:
@@ -1218,7 +1223,7 @@ class ContextPageApi:
                                            fields if isinstance(fields, dict) else {}, now)
         if why:
             return why
-        return "" if life.world.update(date_text, str(entry.get("id")), mode="manual", things=steps) else "没存上：世界线那一段改不动"
+        return "" if life.world.manual_update(date_text, str(entry.get("id")), {"things": steps}) else "没存上：世界线那一段改不动"
 
     async def things_view(self):
         """家里的吃的：此刻现算的每一件（存下来的 + 世界线里做完的段标的），每一步、新鲜度、用料和用它做的；

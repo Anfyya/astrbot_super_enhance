@@ -7904,7 +7904,7 @@
     var box = clear($("worldWhoSwitch"));
     var seg = h("div", { class: "seg" });
     worldWhoList(d).forEach(function (w) {
-      var rules = w.key === "master" ? 0 : (d.constraints || []).filter(function (c) { return c.who === w.key && c.status === "active"; }).length;
+      var rules = w.key === "master" ? 0 : (d.constraints || []).filter(function (c) { return c.who === w.key && !c.lifted; }).length;
       seg.appendChild(h("button", { type: "button", class: who === w.key ? "on" : "", onclick: function () {
         if (w.key === S.worldWho || !worldGuard()) { return; }
         S.worldWho = w.key;
@@ -8033,7 +8033,7 @@
 
   /* ---------- 窄屏：规矩、打算、作息排在时间线后面，顶上给个跳转 ---------- */
   function worldJump(d, who) {
-    var rules = (d.constraints || []).filter(function (c) { return c.who === who && c.status === "active"; }).length;
+    var rules = (d.constraints || []).filter(function (c) { return c.who === who && !c.lifted; }).length;
     var intents = (d.intentions || []).filter(function (x) { return x.who === who; }).length;
     var comp = d.companionship || {};
     var compCnt = (comp.decisions || []).filter(function (x) { return x.bot === who && (x.status === "pending" || x.status === "idea"); }).length
@@ -8901,8 +8901,8 @@
   function worldConstraintSection(d, who) {
     var sec = h("div", { class: "lsec" }, lsecHead("规矩", "主人定的；记录员从对话里记，过时了由记录员撤，每天再整体复核一次"));
     var all = (d.constraints || []).filter(function (c) { return c.who === who; });
-    var active = all.filter(function (c) { return c.status === "active"; });
-    var lifted = all.filter(function (c) { return c.status !== "active"; }).reverse();
+    var active = all.filter(function (c) { return !c.lifted; });
+    var lifted = all.filter(function (c) { return !!c.lifted; }).reverse();
     var card = h("div", { class: "pc" });
     if (active.length) {
       var rows = h("div", { class: "lrows" });
@@ -8941,12 +8941,12 @@
       h("div", null, h("span", { class: "what", text: c.text })),
       h("div", { class: "lm" },
         h("span", { text: "#" + c.id }),
-        c.since ? h("span", { text: String(c.since).slice(5, 16) + " 起" }) : null,
+        c.created ? h("span", { text: String(c.created).slice(5, 16) + " 起" }) : null,
         c.until ? h("span", { text: "到：" + c.until }) : null,
         c.until_time ? h("span", { text: "到 " + String(c.until_time).slice(5, 16) + " 自动解除" }) : null,
         h("span", { text: c["public"] ? "别人知道：" + c["public"] : "别人不知道" }),
         h("span", { class: "tag", text: WORLD_SRC[c.source] || c.source || "" }),
-        !isActive && c.note ? h("span", { text: "解除：" + c.note }) : null)));
+        !isActive && c.lifted_why ? h("span", { text: "解除：" + c.lifted_why }) : null)));
     var acts = h("div", { class: "la" });
     if (isActive) {
       var edit = h("button", { class: "btn quiet sm", type: "button", title: "编辑" }, icon("edit"));

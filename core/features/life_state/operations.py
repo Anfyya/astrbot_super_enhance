@@ -5,6 +5,7 @@ import datetime
 from astrbot.api import logger
 
 from ...common.bots import platform_of
+from .things import is_sealed
 from .world import fmt_time, is_event, is_sleep, parse_time
 
 
@@ -150,7 +151,7 @@ def tool_look_things(
         if item is None:
             return "屋里目前没有编号 %s 的东西，可换关键词或大类查一下。" % key
         # 仅含 inside 密信/包裹才在查看编号时自动拆开展示；纯 weather.sealed=true 战利品留待主人拍板拆看
-        opening = bool(item.get("inside")) and not item.get("_opened") and service.things.is_sealed(item)
+        opening = bool(item.get("inside")) and not item.get("_opened") and is_sealed(item)
         if opening:
             service.things.open_item(item, platform_of(umo), fmt_time(now))
         text = service.things.history(item, now, shelf, service.bots.label_for)

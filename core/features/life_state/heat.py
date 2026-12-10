@@ -816,9 +816,10 @@ def heat_action(life, payload: dict, now: datetime.datetime) -> dict[str, Any]:
                 if not sleep_ok:
                     raise ValueError(f"主人眼下还在睡，先起床再挪去{label}（睡着时只能移到砖炕、地铺或吊床）")
                 sday = str(mcur.get("start") or "")[:10] or flat.date().isoformat()
-                life.world.update(sday, str(mcur.get("id")), mode="normal", place=place)
+                upd = {"place": place}
                 if pos_val is not None:
-                    life.world.patch_entry(sday, str(mcur.get("id")), {"pos": pos_val})
+                    upd["pos"] = pos_val
+                life.world.update(sday, str(mcur.get("id")), **upd)
                 return {"action": "move_master", "place": place, "pos": pos_val, "message": f"已把主人的睡眠位置调到{label}（对话注入已同步）"}
             today = flat.date().isoformat()
             trail = [x for x in life.world.master_trail(today) if not real_stop(x) and (parse_time(x.get("start")) or datetime.datetime.max) <= flat]
@@ -826,7 +827,7 @@ def heat_action(life, payload: dict, now: datetime.datetime) -> dict[str, Any]:
                 lm = trail[-1]
                 lst = parse_time(lm.get("start"))
                 if str(lm.get("who") or "") == "master" and is_event(lm) and lm.get("source") == "manual" and lm.get("src_quote") == "heat_move" and lst and abs((flat - lst).total_seconds()) <= 300:
-                    life.world.delete_entry(today, str(lm.get("id")), _notify_drop=False)
+                    life.world.delete_entry(today, str(lm.get("id")))
             rec = life.world.add_entry(today, {"who": "master", "kind": "event", "start": fmt_time(flat), "place": place, "at_home": at_home, "doing": doing, "source": "manual", "src_quote": "heat_move", **({"pos": pos_val} if pos_val is not None else {})})
             return {"action": "move_master", "place": place, "pos": pos_val, "record": rec, "message": f"主人已移到{label}（对话注入已同步）"}
 
@@ -856,12 +857,13 @@ def heat_action(life, payload: dict, now: datetime.datetime) -> dict[str, Any]:
             _plan_fuel_deduction(fuel["charcoal_batches"], float(int(round(amt))), key="left_g", unit="克", label="闷炭", ndigits=1, preferred_id=preferred_id)
         )
         dur_txt = _fmt_dur(minutes)
+        fuel_kg = round(float(amt) if stove == "wood" else float(amt) / 1000.0, 3)
         if active.get("burning") and active.get("manual_id"):
             new_end = max(flat, parse_time(active["end"]) or flat) + datetime.timedelta(minutes=minutes)
             end_lbl = _fmt_end_clock(flat, new_end)
             rec, deducted = _commit_fire_with_rollback(
                 life, flat, stove, plan, f"网页手动给{st_name}添料续烧（+{dur_txt}）", active["manual_id"],
-                lambda ded: life.world.extend_manual_stove(active["manual_id"], new_end, fuel_extra=ded, note=f"主人手动续烧{st_name}至 {end_lbl}"),
+                lambda _ded: life.world.extend_manual_stove(active["manual_id"], new_end, add_fuel_kg=fuel_kg, note=f"主人手动续烧{st_name}至 {end_lbl}"),
             )
             _record_master_fire_event(life, flat, stove, f"给{st_name}添了{cost_text}续烧至 {end_lbl}")
             return {"action": "refuel", "record": rec, "deducted": deducted, "message": f"已给{st_name}添料续烧 +{dur_txt}（至 {end_lbl}，实扣 {cost_text}）"}
@@ -872,7 +874,7 @@ def heat_action(life, payload: dict, now: datetime.datetime) -> dict[str, Any]:
             end_lbl = _fmt_end_clock(flat, new_end)
             rec, deducted = _commit_fire_with_rollback(
                 life, flat, stove, plan, f"网页手动给{st_name}添料续烧（+{dur_txt}）", "",
-                lambda ded: life.world.add_manual_stove(stove, flat, new_end, note=f"主人手动给{st_name}添料接力续烧", fuel=ded, by="master", paid_start=base_end),
+                lambda _ded: life.world.add_manual_stove(stove, flat, new_end, fuel_kg=fuel_kg, note=f"主人手动给{st_name}添料接力续烧", by="master", paid_start=base_end),
             )
             _record_master_fire_event(life, flat, stove, f"往{st_name}里添了{cost_text}续烧至 {end_lbl}")
             prefix = "炉子正烧着，已顺手" if action == "ignite" else "已"
@@ -882,7 +884,7 @@ def heat_action(life, payload: dict, now: datetime.datetime) -> dict[str, Any]:
         end_lbl = _fmt_end_clock(flat, end_t)
         rec, deducted = _commit_fire_with_rollback(
             life, flat, stove, plan, f"网页手动点燃{st_name}（{dur_txt}）", "",
-            lambda ded: life.world.add_manual_stove(stove, flat, end_t, note=f"主人手动点起{st_name}（{label}）", fuel=ded, by="master"),
+            lambda _ded: life.world.add_manual_stove(stove, flat, end_t, fuel_kg=fuel_kg, note=f"主人手动点起{st_name}（{label}）", by="master"),
         )
         _record_master_fire_event(life, flat, stove, f"亲手用{cost_text}点起了{st_name}（烧{dur_txt}，至 {end_lbl}）")
         return {"action": "ignite", "record": rec, "deducted": deducted, "message": f"已点燃{st_name}，预计烧 {dur_txt}（至 {end_lbl}，实扣 {cost_text}）"}

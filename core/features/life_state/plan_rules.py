@@ -396,7 +396,7 @@ def _check_food_effects(tag: str, raw: dict, seg_start: datetime.datetime, seg_e
                     if ck in ("boil", "steam") and raw.get("at_home") is True and not inv_state.get("water_liquid_ok", True) and raw.get("water") is not True and not (first_at["water"] and first_at["water"] <= seg_start):
                         errors.append(f"{tag} things[{t_i}]（{nm}）：船屋无液态淡水，cook 严禁填 \"{ck}\"")
                     if ck in ("boil", "fry", "steam", "roast") and raw.get("at_home") is True and not raw.get("stove"):
-                        prev_e = ctx["step"].world.latest_for(bot, before=fmt_time(seg_start))
+                        prev_e = ctx["step"].world.latest_for(bot, seg_start)
                         prev_chat_fire = bool(prev_e and prev_e.get("source") == "chat" and prev_e.get("stove") in ("charcoal", "wood"))
                         if not prev_chat_fire:
                             errors.append(f"{tag} things[{t_i}]（{nm}）：在船屋做好热食（cook=\"{ck}\"）时 stove 必须填 \"charcoal\" 或 \"wood\"")
