@@ -1,10 +1,4 @@
-"""回想：她自己按关键词 / 日期 / 时间翻世界线（recall 工具）。
-
-- 搜：只列她自己简短的几条（带编号），不把整天涌进上下文；
-- 看：按编号看她自己那一刻准确的世界线——她自己那段的全部细节（分步、结果、和谁一起）、前后各一件、
-  那段时间里她自己顺带发生的事。
-只给她看她自己的条目，不再展示另一位角色或别人的记录。
-"""
+"""回想（recall 工具）：按具体日期+时间段或关键词翻查本人的世界线记录与细节。"""
 
 import datetime
 import re
@@ -13,15 +7,12 @@ from ...common import timeutil
 from .world import WorldStore, event_text_at, is_event, parse_time, visible_to
 
 WEEKDAYS_CN = timeutil.WEEKDAYS_CN
-# 一次最多允许返回几条（超过直接报错要求缩小范围，一条都不返回）
 MAX_ROWS = 12
-# 看一条时，顺带事件最多列几段
 SAME_TIME_MAX = 3
 ROW_LIMIT = 120
 
 
 def parse_day(text, today: datetime.date):
-    """只接受具体日期：「2026-10-14 / 10-14 / 10月14日」→ date；空 → None；相对词或认不出 → False。"""
     text = re.sub(r"\s+", "", str(text or ""))
     if not text:
         return None
@@ -35,16 +26,13 @@ def parse_day(text, today: datetime.date):
     if m:
         month, dom = int(m.group(1)), int(m.group(2))
         if month == 2 and dom == 29:
-            year = today.year
-            while year > 0:
+            for year in range(today.year, 0, -1):
                 try:
                     cand = datetime.date(year, 2, 29)
+                    if cand <= today:
+                        return cand
                 except ValueError:
-                    year -= 1
                     continue
-                if cand <= today:
-                    return cand
-                year -= 1
             return False
         try:
             day = datetime.date(today.year, month, dom)
@@ -55,7 +43,6 @@ def parse_day(text, today: datetime.date):
 
 
 def _clock(text: str, pm: bool = False):
-    """「15:30 / 3点 / 3点半」→ 分钟；pm 时 12 点以前的加 12 小时。"""
     m = re.fullmatch(r"(\d{1,2})[:：](\d{2})", text)
     if m:
         hour, minute = int(m.group(1)), int(m.group(2))
@@ -63,18 +50,13 @@ def _clock(text: str, pm: bool = False):
         m = re.fullmatch(r"(\d{1,2})点(半|(\d{1,2})分?)?", text)
         if not m:
             return None
-        hour = int(m.group(1))
-        minute = 30 if m.group(2) == "半" else int(m.group(3) or 0)
+        hour, minute = int(m.group(1)), (30 if m.group(2) == "半" else int(m.group(3) or 0))
     if pm and hour < 12:
         hour += 12
-    if not (0 <= hour <= 24 and 0 <= minute < 60):
-        return None
-    return hour * 60 + minute
+    return (hour * 60 + minute) if (0 <= hour <= 24 and 0 <= minute < 60) else None
 
 
 def parse_span(text):
-    """只接受具体时间段或具体钟点：「15:00-17:00 / 15:00 / 下午3点-5点 / 19点半」→ (开始分钟, 结束分钟)；
-    空 → None；纯模糊时段词（如上午/下午/晚上）或认不出 → False。"""
     text = re.sub(r"\s+", "", str(text or ""))
     if not text:
         return None
@@ -85,248 +67,153 @@ def parse_span(text):
     parts = re.split(r"[-~～—–到至]", body)
     if len(parts) == 2:
         a, b = _clock(parts[0], pm), _clock(parts[1], pm)
-        if a is not None and b is not None and b > a:
-            return a, b
-        return False
+        return (a, b) if (a is not None and b is not None and b > a) else False
     a = _clock(body, pm)
     return (a, a) if a is not None else False
 
 
 def _minutes(moment: datetime.datetime, day: datetime.date) -> int:
-    """moment 相对 day 0 点的分钟（跨天的照算，可能大于 1440 或小于 0）。"""
     return int((moment - datetime.datetime.combine(day, datetime.time())).total_seconds() // 60)
 
 
 def _span_text(item: dict, day: datetime.date) -> str:
-    return timeutil.span_text(
-        item.get("start"), item.get("end"), ongoing="" if is_event(item) else " 起"
-    )
+    return timeutil.span_text(item.get("start"), item.get("end"), ongoing="" if is_event(item) else " 起")
 
 
 def _who(item: dict, viewer: str, label) -> str:
     who = str(item.get("who") or "")
-    if who == viewer:
-        return "你"
-    if who == "master":
-        return "主人"
-    return label(who) or who
+    return "你" if who == viewer else ("主人" if who == "master" else (label(who) or who))
 
 
 def _text(item: dict, level: str, now: datetime.datetime, full: bool = False) -> str:
-    """她看到的这条：自己的 / 能看细节的给细节，别人的只给粗粒度。full 时连分步也给。"""
     text = event_text_at(item, now, detail=level == "detail", full=full)
-    if item.get("idle"):
-        text += "（闲着）"
-    elif item.get("sleep") is True:
-        text += "（睡觉）"  # 只认补写明确标了睡觉的；老条目按字猜的不标，免得「准备歇下」也算睡觉
-    return text
+    return text + ("（闲着）" if item.get("idle") else ("（睡觉）" if item.get("sleep") is True else ""))
 
 
 def _clip(text: str, limit: int = ROW_LIMIT) -> str:
-    text = str(text or "").strip()
-    return text if len(text) <= limit else text[:limit] + "…"
-
-
-def _ref(day: datetime.date, item: dict) -> str:
-    return "%s#%s" % (day.isoformat()[5:], item.get("id"))
+    s = str(text or "").strip()
+    return s if len(s) <= limit else s[:limit] + "…"
 
 
 def _available_days(world: WorldStore, today: datetime.date) -> list:
     out = []
     for path in world.dir.glob("*.json"):
         try:
-            day = datetime.date.fromisoformat(path.stem)
+            d = datetime.date.fromisoformat(path.stem)
+            if d <= today:
+                out.append(d)
         except ValueError:
             continue
-        if day <= today:
-            out.append(day)
     return sorted(out, reverse=True)
 
 
-def search(world: WorldStore, viewer: str, label, now: datetime.datetime,
-           keyword: str = "", date: str = "", time: str = "") -> str:
-    """按具体日期+具体时间段（或关键词）搜，仅返回本人记录；超过 MAX_ROWS 直接报错。"""
+def search(world: WorldStore, viewer: str, label, now: datetime.datetime, keyword: str = "", date: str = "", time: str = "") -> str:
     now = now.replace(tzinfo=None)
     today = now.date()
     day = parse_day(date, today)
     if day is False:
-        return "报错：日期「%s」不合法。不接受今天/昨天/前天等相对说法，请写具体日期，例如 %s 或 %s。" % (
-            date, today.isoformat(), today.strftime("%m-%d"),
-        )
+        return f"报错：日期「{date}」不合法。不接受今天/昨天等相对说法，请写具体日期如 {today.isoformat()} 或 {today.strftime('%m-%d')}。"
     span = parse_span(time)
     if span is False:
-        return "报错：时间段「%s」不合法。不接受上午/下午/晚上等模糊说法，请写具体时间段或钟点，例如 19:00-21:00 或 19:30。" % time
+        return f"报错：时间段「{time}」不合法。请写具体时间段或钟点如 19:00-21:00 或 19:30。"
     terms = [x for x in re.split(r"[\s,，、/]+", str(keyword or "")) if x]
-    # 按时间查必须同时写具体日期 + 具体时间段；允许纯关键词跨天搜索（但超 12 条仍直接报错）
     if (day is not None) != (span is not None) or (not terms and (day is None or span is None)):
-        return "报错：查询范围不明确。请同时写明具体日期（如 %s 或 %s）和具体时间段（如 19:00-21:00），不接受今天/昨天或只填日期。" % (
-            today.isoformat(), today.strftime("%m-%d"),
-        )
-    days = [day] if day else _available_days(world, today)
-    if day and day not in _available_days(world, today):
-        return "%s 那天的世界线已经没有了（只留最近几天的）。" % day.isoformat()
+        return f"报错：查询范围不明确。请同时写明具体日期（如 {today.isoformat()}）和具体时间段（如 19:00-21:00）。"
+    avail = _available_days(world, today)
+    if day and day not in avail:
+        return f"{day.isoformat()} 那天的世界线已经没有了（只留最近几天的）。"
     rows, total = [], 0
-    for one in days:
+    for one in ([day] if day else avail):
         hits = []
         day_end = datetime.datetime.combine(one + datetime.timedelta(days=1), datetime.time())
         for item in world.entries(one.isoformat(), viewer):
             if str(item.get("who") or "") != viewer:
                 continue
             level = visible_to(item, viewer)
-            if level == "none":
-                continue
             start = parse_time(item.get("start"))
-            if start is None or start > now:
+            if level == "none" or start is None or start > now:
                 continue
             if span is not None:
-                if item.get("end"):
-                    end = parse_time(item.get("end")) or start
-                elif is_event(item):
-                    end = start
-                else:
-                    # 无 end 的开口持续段：用当前时刻（或当日结束）作为结束边界参与时段匹配
-                    end = max(start, min(now, day_end))
+                end = (parse_time(item.get("end")) or start) if item.get("end") else (start if is_event(item) else max(start, min(now, day_end)))
                 a, b = _minutes(start, one), _minutes(end, one)
-                lo, hi = span
-                if not (a <= hi and max(a, b) >= lo):
-                    continue  # 和要看的时间段不沾边（只给一个钟点就看覆盖那一刻的）
-            if terms:
-                text = _text(item, level, now, full=True)
-                if not all(t in text for t in terms):
+                if not (a <= span[1] and max(a, b) >= span[0]):
                     continue
-            hits.append("- %s %s %s：%s" % (_ref(one, item), _span_text(item, one), _who(item, viewer, label),
-                                         _clip(_text(item, level, now))))
+            if terms and not all(t in _text(item, level, now, full=True) for t in terms):
+                continue
+            hits.append(f"- {one.isoformat()[5:]}#{item.get('id')} {_span_text(item, one)} {_who(item, viewer, label)}：{_clip(_text(item, level, now))}")
         total += len(hits)
         if total > MAX_ROWS:
-            return "报错：范围太大（匹配结果超过 %d 条），未返回任何条目。请把具体时间段缩得更窄（例如 19:00-20:30）或加上具体日期与关键词后重试。" % MAX_ROWS
+            return f"报错：范围太大（超过 {MAX_ROWS} 条），未返回任何条目。请把时间段缩窄或加上日期与关键词后重试。"
         if hits:
-            head = "%s（%s）" % (one.isoformat(), WEEKDAYS_CN[one.weekday()])
-            rows.append(head)
+            rows.append(f"{one.isoformat()}（{WEEKDAYS_CN[one.weekday()]}）")
             rows.extend(hits)
     if not total:
-        return "世界线里没翻到%s。" % "、".join(
-            x for x in ("「%s」" % keyword if terms else "", day.isoformat() if day else "",
-                        time if span else "") if x) if (terms or day or span) else "世界线里没翻到。"
-    lines = ["翻到 %d 条：" % total]
-    lines.extend(rows)
-    lines.append("要看某一条当时准确的世界线（那段的分步和结果、前后的事），用 entry 填它的编号。")
-    return "\n".join(lines)
+        q = "、".join(x for x in (f"「{keyword}」" if terms else "", day.isoformat() if day else "", time if span else "") if x)
+        return f"世界线里没翻到{q}。"
+    return "\n".join([f"翻到 {total} 条：", *rows, "要看某一条当时准确的世界线，用 entry 填它的编号。"])
 
 
 def _parse_ref(ref: str, today: datetime.date, date: str = ""):
-    """「10-15#e40 / 2026-10-15#e40 / e40（配合具体 date）」→ (date, "e40")；认不出 → (None, "")。"""
-    ref = re.sub(r"\s+", "", str(ref or ""))
-    m = re.fullmatch(r"(?:(.+?)#)?(e\d+)", ref)
-    if not m:
+    m = re.fullmatch(r"(?:(.+?)#)?(e\d+)", re.sub(r"\s+", "", str(ref or "")))
+    if not m or not (m.group(1) or date):
         return None, ""
-    day_raw = m.group(1) or date
-    if not day_raw:
-        return None, ""
-    day = parse_day(day_raw, today)
+    day = parse_day(m.group(1) or date, today)
     return (day if isinstance(day, datetime.date) else None), m.group(2)
 
 
 def detail(world: WorldStore, viewer: str, label, now: datetime.datetime, ref: str, date: str = "") -> str:
-    """看某一条当时准确的世界线。"""
     now = now.replace(tzinfo=None)
     day, entry_id = _parse_ref(ref, now.date(), date)
     if day is None:
-        return "没认出编号「%s」：照搜出来的写，比如 10-15#e40。" % ref
-    items = world.entries(day.isoformat(), "")
-    item = next((x for x in items if str(x.get("id")) == entry_id), None)
+        return f"没认出编号「{ref}」：照搜出来的写，比如 10-15#e40。"
+    item = next((x for x in world.entries(day.isoformat(), "") if str(x.get("id")) == entry_id), None)
     if item is None:
-        return "%s 那天没有 %s 这一条。" % (day.isoformat(), entry_id)
-    who = str(item.get("who") or "")
-    if who != viewer:
-        return "这一条你看不到。"
-    level = visible_to(item, viewer)
-    if level == "none":
+        return f"{day.isoformat()} 那天没有 {entry_id} 这一条。"
+    who, level = str(item.get("who") or ""), visible_to(item, viewer)
+    if who != viewer or level == "none":
         return "这一条你看不到。"
     start = parse_time(item.get("start"))
     end = parse_time(item.get("end")) if item.get("end") else None
     if start is None or start > now:
         return "这一条尚未发生。"
-    lines = ["当时的世界线：%s（%s）%s" % (day.isoformat(), WEEKDAYS_CN[day.weekday()], _span_text(item, day))]
-    text = _text(item, level, now, full=True)
-    withs = ["主人" if x == "master" else (label(x) or x) for x in item.get("with") or [] if x != viewer]
-    lines.append("%s：%s%s%s" % (
-        _who(item, viewer, label), text, "（和%s一起）" % "、".join(withs) if withs else "",
-        "（原话：%s）" % item["src_quote"] if level == "detail" and item.get("src_quote")
-        and (is_event(item) or (end is not None and end <= now)) and not item.get("_fact_error") else ""))
-    # 自己前后各一件（包含 day + 1，防止跨夜或次日凌晨「后一件」漏查）
-    own = []
+    lines = [f"当时的世界线：{day.isoformat()}（{WEEKDAYS_CN[day.weekday()]}）{_span_text(item, day)}"]
+    withs = ["主人" if x == "master" else (label(x) or x) for x in (item.get("with") or ()) if x != viewer]
+    quote = f"（原话：{item['src_quote']}）" if (level == "detail" and item.get("src_quote") and (is_event(item) or (end is not None and end <= now)) and not item.get("_fact_error")) else ""
+    with_tag = f"（和{'、'.join(withs)}一起）" if withs else ""
+    lines.append(f"{_who(item, viewer, label)}：{_text(item, level, now, full=True)}{with_tag}{quote}")
+
     if who and who != "master":
-        check_days = {
-            day - datetime.timedelta(days=1),
-            day,
-            day + datetime.timedelta(days=1),
-        }
-        if end is not None:
-            check_days.add(end.date())
-            check_days.add(end.date() + datetime.timedelta(days=1))
-        seen_own: set[tuple[str, str]] = set()
-        for one_day in sorted(check_days):
-            for x in world.entries(one_day.isoformat(), who):
-                if is_event(x):
-                    continue
-                own_key = (str(x.get("id") or ""), str(x.get("start") or ""))
-                if own_key not in seen_own:
-                    seen_own.add(own_key)
+        check_days = {day - datetime.timedelta(days=1), day, day + datetime.timedelta(days=1)} | ({end.date(), end.date() + datetime.timedelta(days=1)} if end else set())
+        seen_k, own = set(), []
+        for d in sorted(check_days):
+            for x in world.entries(d.isoformat(), who):
+                k = (str(x.get("id") or ""), str(x.get("start") or ""))
+                if not is_event(x) and k not in seen_k:
+                    seen_k.add(k)
                     own.append(x)
         own.sort(key=lambda x: str(x.get("start") or ""))
-    ids = [str(x.get("id")) + str(x.get("start")) for x in own]
-    key = str(item.get("id")) + str(item.get("start"))
-    if key in ids:
-        index = ids.index(key)
-        for word, other in (("前一件", own[index - 1] if index > 0 else None),
-                            ("后一件", own[index + 1] if index + 1 < len(own) else None)):
-            if other is None or (parse_time(other.get("start")) or now) > now:
+        ids, key = [f"{x.get('id')}{x.get('start')}" for x in own], f"{item.get('id')}{item.get('start')}"
+        if key in ids:
+            idx = ids.index(key)
+            for word, other in (("前一件", own[idx - 1] if idx > 0 else None), ("后一件", own[idx + 1] if idx + 1 < len(own) else None)):
+                if other and (parse_time(other.get("start")) or now) <= now:
+                    seen = visible_to(other, viewer)
+                    if seen != "none":
+                        lines.append(f"{_who(item, viewer, label)}{word}：{_span_text(other, datetime.date.fromisoformat(str(other.get('start'))[:10]))} {_clip(_text(other, seen, now))}")
+
+    hi = start if is_event(item) else (max(end, start) if end else max(now, start))
+    seen_ev, events = set(), []
+    for one in sorted({day - datetime.timedelta(days=1), day, day + datetime.timedelta(days=1), hi.date()}):
+        for x in world.entries(one.isoformat(), viewer):
+            k = (str(x.get("id") or ""), str(x.get("start") or ""))
+            if str(x.get("who") or "") != viewer or not is_event(x) or k in seen_ev or (k == (str(item.get("id") or ""), str(item.get("start") or ""))):
                 continue
-            seen = visible_to(other, viewer)
-            if seen != "none":
-                other_day = datetime.date.fromisoformat(str(other.get("start"))[:10])
-                lines.append("%s%s：%s %s" % (
-                    "你" if who == viewer else _who(item, viewer, label), word,
-                    _span_text(other, other_day), _clip(_text(other, seen, now))))
-    # 这段时间里自己顺带的事（仅限 viewer 本人，不再展示同一时候别人的记录）
-    if start is not None:
-        lo = start
-        if is_event(item):
-            hi = start
-        elif end is not None:
-            hi = max(end, start)
-        else:
-            hi = max(now, start)
-        events = []
-        scan_days = sorted({
-            day - datetime.timedelta(days=1),
-            day,
-            day + datetime.timedelta(days=1),
-            hi.date(),
-        })
-        seen_ev: set[tuple[str, str]] = set()
-        for one in scan_days:
-            for x in world.entries(one.isoformat(), viewer):
-                if str(x.get("who") or "") != viewer or not is_event(x):
-                    continue
-                if x is item or (
-                    str(x.get("id") or "") == str(item.get("id") or "")
-                    and str(x.get("start") or "") == str(item.get("start") or "")
-                ):
-                    continue
-                ev_key = (str(x.get("id") or ""), str(x.get("start") or ""))
-                if ev_key in seen_ev:
-                    continue
-                seen_ev.add(ev_key)
-                seen = visible_to(x, viewer)
-                if seen == "none":
-                    continue
-                a = parse_time(x.get("start"))
-                if a is None or a > now:
-                    continue
-                if lo <= a <= hi:
-                    events.append("%s %s：%s" % (_span_text(x, day), _who(x, viewer, label), _clip(_text(x, seen, now))))
-        if events:
-            lines.append("这段时间里顺带的事：")
-            lines.extend("- " + x for x in events[:SAME_TIME_MAX * 2])
+            seen_ev.add(k)
+            seen = visible_to(x, viewer)
+            a = parse_time(x.get("start"))
+            if seen != "none" and a and a <= now and start <= a <= hi:
+                events.append(f"{_span_text(x, day)} {_who(x, viewer, label)}：{_clip(_text(x, seen, now))}")
+    if events:
+        lines.append("这段时间里顺带的事：")
+        lines.extend("- " + x for x in events[:SAME_TIME_MAX * 2])
     return "\n".join(lines)

@@ -1,6 +1,6 @@
 """iOS 快捷指令睡眠/清醒状态同步入口。
 
-在 AstrBot 面板自身的 ASGI 应用最前面挂载一条随机路径路由（不走 /api，避开面板 JWT 与路径冲突），
+在 AstrBot 面板自身的 ASGI 应用最前面挂载随机路径路由（不走 /api，避开面板 JWT 与路径冲突），
 使用独立静态 Bearer Token 鉴权；未通过鉴权一律返回 404。
 """
 
@@ -49,8 +49,7 @@ def extract_bearer_token(headers) -> str:
     auth = str(headers.get("authorization") or headers.get("Authorization") or "").strip()
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
-    alt = str(headers.get("x-sleep-token") or headers.get("X-Sleep-Token") or "").strip()
-    return alt
+    return str(headers.get("x-sleep-token") or headers.get("X-Sleep-Token") or "").strip()
 
 
 def resolve_payload_state(action: str, query_params, body_bytes: bytes) -> str:
@@ -63,7 +62,7 @@ def resolve_payload_state(action: str, query_params, body_bytes: bytes) -> str:
             return normalize_sleep_state(val)
     if not body_bytes:
         return ""
-    text = body_bytes[:16384].decode("utf-8", errors="replace").strip()
+    text = body_bytes[:MAX_BODY_BYTES].decode("utf-8", errors="replace").strip()
     if not text:
         return ""
     try:
@@ -71,19 +70,17 @@ def resolve_payload_state(action: str, query_params, body_bytes: bytes) -> str:
     except Exception:
         return normalize_sleep_state(text)
     if isinstance(data, dict):
-        for key in ("state", "mode", "action"):
+        for key in ("state", "mode", "action", "sleep"):
             if key in data and data[key] is not None:
                 got = normalize_sleep_state(data[key])
                 if got:
                     return got
-        if "sleep" in data and data["sleep"] is not None:
-            return normalize_sleep_state(data["sleep"])
         return ""
     return normalize_sleep_state(data)
 
 
 class SleepWebhook:
-    """管理随机路由配置、ASGI 路由挂载与状态切换。"""
+    """管理随机路由配置、ASGI 路由挂载与状态切换（对接 DecisionStore 与 service.apply_master_sleep）。"""
 
     def __init__(self, service, data_dir: Path) -> None:
         self.service = service
@@ -119,44 +116,42 @@ class SleepWebhook:
             return False
         return hmac.compare_digest(provided.encode("utf-8"), self.token.encode("utf-8"))
 
-    async def handle_http(self, action: str, method: str, headers, query_params, body_bytes: bytes) -> tuple[int, dict | str]:
-        """纯逻辑入口（方便离线单测直接调用），返回 (status_code, body)。"""
+    def _store(self):
+        return getattr(self.service, "decisions", None) or getattr(self.service, "companionship", None)
+
+    async def handle_http(
+        self, action: str, method: str, headers, query_params, body_bytes: bytes
+    ) -> tuple[int, dict | str]:
+        """纯逻辑入口（支持离线单测直接调用），返回 (status_code, body)。"""
         if not self.check_token(headers):
             return 404, "Not Found"
-        companion = getattr(self.service, "companionship", None)
-        if companion is None:
-            return 503, {"ok": False, "error": "companionship unavailable"}
+        store = self._store()
+        if store is None:
+            return 503, {"ok": False, "error": "decision store unavailable"}
         now = self.service._now()
         if method.upper() == "GET" and not action and not any(query_params.get(k) for k in ("state", "mode", "action")):
-            cur = companion.owner_state(now)
+            cur = store.owner_state(now)
+            resting = (
+                bool(self.service.is_master_sleeping(now))
+                if hasattr(self.service, "is_master_sleeping")
+                else bool(store.resting(now))
+            )
             return 200, {
                 "ok": True,
                 "state": cur.get("state", "unknown"),
-                "resting": companion.resting(now),
+                "resting": resting,
                 "place": cur.get("place", ""),
                 "at": fmt_time(now),
             }
         target = resolve_payload_state(action, query_params, body_bytes)
         if target not in ("asleep", "awake"):
             return 400, {"ok": False, "error": "invalid state; expected sleep or wake"}
-        if hasattr(self.life, "apply_master_sleep"):
-            res = await self.life.apply_master_sleep(target, now)
-            logger.info(
-                "[super_enhance/life] 快捷指令切换主人睡眠状态：%s -> %s",
-                res.get("previous"), res.get("state"),
-            )
-            return 200, res
-        before = companion.owner_state(now).get("state", "unknown")
-        after = companion.set_sleep_state(target, now)
-        companion.safe("apply_refresh", now, self.service.enabled_bots())
-        logger.info("[super_enhance/life] 快捷指令切换主人睡眠状态：%s -> %s", before, after.get("state"))
-        return 200, {
-            "ok": True,
-            "previous": before,
-            "state": after.get("state", target),
-            "resting": after.get("state", target) in ("resting", "asleep"),
-            "at": fmt_time(now),
-        }
+        res = await self.life.apply_master_sleep(target, now)
+        logger.info(
+            "[super_enhance/life] 快捷指令切换主人睡眠状态：%s -> %s",
+            res.get("previous"), res.get("state"),
+        )
+        return 200, res
 
     def mount_to_fastapi(self, fastapi_app) -> bool:
         """把随机路径挂到 FastAPI/Starlette 路由表最前面（优先于静态 SPA 兜底）。"""
@@ -170,7 +165,6 @@ class SleepWebhook:
         webhook = self
 
         async def endpoint(request):
-            # 先鉴权，未通过直接 404，绝不先读请求体防大包打爆内存
             if not webhook.check_token(request.headers):
                 return PlainTextResponse("Not Found", status_code=404)
             action = str(request.path_params.get("action") or "")
@@ -179,11 +173,10 @@ class SleepWebhook:
                 raw_cl = request.headers.get("content-length") or request.headers.get("Content-Length")
                 if raw_cl is not None and str(raw_cl).strip():
                     try:
-                        content_len = int(str(raw_cl).strip())
+                        if int(str(raw_cl).strip()) > MAX_BODY_BYTES:
+                            return JSONResponse({"ok": False, "error": "payload too large"}, status_code=413)
                     except ValueError:
                         return JSONResponse({"ok": False, "error": "invalid content-length"}, status_code=400)
-                    if content_len > MAX_BODY_BYTES:
-                        return JSONResponse({"ok": False, "error": "payload too large"}, status_code=413)
                 stream_fn = getattr(request, "stream", None)
                 if callable(stream_fn):
                     chunks = bytearray()
@@ -225,7 +218,7 @@ class SleepWebhook:
             self._mounted_app = None
 
     async def _mount_when_ready(self) -> None:
-        for _ in range(300):  # 冷启动时插件先于 AstrBotDashboard 初始化，等最多 60 秒
+        for _ in range(300):
             try:
                 from astrbot.dashboard import server as dashboard_srv
                 adapter = getattr(dashboard_srv, "APP", None)
