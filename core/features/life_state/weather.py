@@ -597,155 +597,62 @@ def _merge_single_stove_spans(raw_spans: list, kind: str) -> list[tuple[datetime
 
 
 # 与 heat.py / things.py 统一：炉火持续时间由投入燃料重量 ÷ 燃烧速率决定
-WOOD_MIN_PER_KG = 40.0       # 1 公斤干柴烧 40 分钟（1.5kg = 1h，3kg = 2h，1g ≈ 1 分钟）
-CHARCOAL_MIN_PER_GRAM = 0.3  # 100 克闷炭烧 30 分钟（200g = 1h）
-DEFAULT_OPEN_WOOD_KG = 1.5   # 未写明投入柴量时的默认单次添柴基准（60 分钟）
-DEFAULT_OPEN_CHARCOAL_G = 100.0  # 未写明投入炭量时的默认单次添炭基准（30 分钟）
-
-_FUEL_WEIGHT_RE = re.compile(
-    r"(\d+(?:\.\d+)?|半)\s*(千克|公斤|kg|斤|两|克|g)(?![A-Za-z0-9_])",
-    re.IGNORECASE,
-)
-_WOOD_HINT_RE = re.compile(r"(?:干柴|硬柴|硬木柴|劈柴|柴火|木柴|薪柴|引火柴|引火料|柴)")
-_CHARCOAL_HINT_RE = re.compile(r"(?:闷炭|木炭|炭火|炭)")
-_FUEL_STOCK_PREFIX_RE = re.compile(r"(?:还剩|剩下|余下|剩余|库存|棚下剩|屋里剩|家里剩|一共还有|还有|共有|备了|囤了|攒了)\s*$")
-_WOOD_DIRECT_RE = re.compile(
-    r"(\d+(?:\.\d+)?|半)\s*(千克|公斤|kg|斤|两|克|g)(?![A-Za-z0-9_])\s*(?:的)?(?:干柴|硬柴|硬木柴|劈柴|柴火|木柴|薪柴|引火柴|引火料|柴)",
-    re.IGNORECASE,
-)
-_CHARCOAL_DIRECT_RE = re.compile(
-    r"(\d+(?:\.\d+)?|半)\s*(千克|公斤|kg|斤|两|克|g)(?![A-Za-z0-9_])\s*(?:的)?(?:闷炭|木炭|炭块|炭)",
-    re.IGNORECASE,
-)
+WOOD_MIN_PER_KG = 40.0
+CHARCOAL_MIN_PER_GRAM = 0.3
+DEFAULT_OPEN_WOOD_KG = 1.5
+DEFAULT_OPEN_CHARCOAL_G = 100.0
 
 
-def _weight_match_grams(raw_num: str, raw_unit: str) -> float:
-    val = 0.5 if raw_num == "半" else float(raw_num)
-    if val <= 0:
-        return 0.0
-    u = raw_unit.lower()
-    if u in ("千克", "公斤", "kg"):
-        return val * 1000.0
-    if u == "斤":
-        return val * 500.0
-    if u == "两":
-        return val * 50.0
-    if u in ("克", "g"):
-        return val
-    return 0.0
+def make_weather_lookup(seed_log, home: str = ""):
+    """全库唯一天气查询工厂（替代 view / step / heat 三处重复 _weather_text_of）。"""
+    seeds = (seed_log.load() or {}) if seed_log is not None else {}
+    known = sorted(k for k, v in seeds.items() if isinstance(v, dict) and v.get("weather"))
 
+    def _lookup(day) -> str:
+        d_str = day.isoformat() if hasattr(day, "isoformat") else str(day or "")[:10]
+        row = seeds.get(d_str)
+        if isinstance(row, dict) and row.get("weather"):
+            return str(row["weather"])
+        older = [k for k in known if k <= d_str]
+        return str(seeds[older[-1]]["weather"]) if older else "多云"
 
-def _extract_weight_grams(text: str) -> float:
-    """从结构化用量字段中解析燃料重量并统一换算为克；解析不到返回 0.0。"""
-    total_g = 0.0
-    for m in _FUEL_WEIGHT_RE.finditer(str(text or "")):
-        total_g += _weight_match_grams(m.group(1), m.group(2))
-    return total_g
-
-
-def _extract_clause_fuel_grams(clause: str, kind: str) -> float:
-    """从自然语言子句中精准提取紧邻柴/炭的投入重量，排除库存余量（「还剩 10kg 干柴」）与烤食物（「炭炉边烤 200g 红薯」）。"""
-    direct_re = _WOOD_DIRECT_RE if kind == "wood" else _CHARCOAL_DIRECT_RE
-    total_g = 0.0
-    for m in direct_re.finditer(str(clause or "")):
-        prefix = clause[max(0, m.start() - 8):m.start()]
-        if _FUEL_STOCK_PREFIX_RE.search(prefix):
-            continue
-        total_g += _weight_match_grams(m.group(1), m.group(2))
-    return total_g
+    return _lookup
 
 
 def estimate_open_stove_minutes(entry: dict, stove: str = "") -> int:
-    """对尚未写 end 的进行中生火段，按投入炉子的柴/炭重量折算燃烧时长（weather / heat 同源共用）。
-    未写明燃料重量时，按统一默认单次添料基准（1.5kg 柴 = 60 分钟，100g 炭 = 30 分钟）折算。"""
+    """对尚未写 end 的进行中生火段，按结构化 fuel_kg 或默认单次添料基准折算燃烧时长。"""
     kind = str(stove or entry.get("stove") or "").strip().lower()
     if kind not in ("wood", "charcoal"):
         return 0
-    hint_re = _WOOD_HINT_RE if kind == "wood" else _CHARCOAL_HINT_RE
-    total_g = 0.0
-    # 1) 优先从结构化 things / items 中的燃料消耗量提取
-    for key in ("things", "items"):
-        rows = entry.get(key)
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            what = str(row.get("what") or "").strip()
-            if what and what not in ("用掉一部分", "用完了", "用了", "烧了"):
-                continue
-            label = "%s %s %s" % (row.get("name") or "", row.get("kind") or "", row.get("note") or "")
-            if not hint_re.search(label):
-                continue
-            qty_txt = " ".join(str(row.get(k) or "") for k in ("used", "amount", "qty"))
-            g = _extract_weight_grams(qty_txt)
-            if g <= 0:
-                g = _extract_weight_grams(str(row.get("note") or ""))
-            if g > 0:
-                total_g += g
-    # 2) 若结构化字段未写重量，再从 doing / steps 文本中精准匹配紧邻柴/炭的投入重量（排除余量与烤食物）
-    if total_g <= 0:
-        parts = [str(entry.get("doing") or "")]
-        if isinstance(entry.get("steps"), list):
-            parts.extend(str(s or "") for s in entry["steps"])
-        blob = " ".join(parts)
-        for clause in re.split(r"[，。；;、\n]", blob):
-            g = _extract_clause_fuel_grams(clause, kind)
-            if g > 0:
-                total_g += g
+    fuel_kg = float(entry.get("fuel_kg") or 0.0)
     if kind == "wood":
-        kg = (total_g / 1000.0) if total_g > 0 else DEFAULT_OPEN_WOOD_KG
+        kg = fuel_kg if fuel_kg > 0 else DEFAULT_OPEN_WOOD_KG
         return max(1, min(360, int(round(kg * WOOD_MIN_PER_KG))))
-    grams = total_g if total_g > 0 else DEFAULT_OPEN_CHARCOAL_G
+    grams = (fuel_kg * 1000.0) if fuel_kg > 0 else DEFAULT_OPEN_CHARCOAL_G
     return max(1, min(240, int(round(grams * CHARCOAL_MIN_PER_GRAM))))
 
 
 def _split_stove_tracks(world, start_day: datetime.date, end_day: datetime.date, clip_until: datetime.datetime | None = None) -> tuple[list, list, list]:
-    """返回 (merged_spans, wood_spans, charcoal_spans) 三条炉火轨道：合并轨道供整体描述，独立轨道防双炉同燃互吞。"""
+    """复用 WorldIndex 统一炉火轨道（终结 weather/things/heat/variety 四套扫盘分裂）。"""
     if world is None:
         return [], [], []
-    from .world import parse_time as _parse_time, stove_active_in_entry as _stove_active
+    from .world_index import get_world_index
 
-    raw_spans: list[tuple[datetime.datetime, datetime.datetime, str]] = []
+    anchor = clip_until or datetime.datetime.combine(end_day, datetime.time(23, 59))
+    win_days = max(3, (anchor.date() - start_day).days + 2)
+    idx = get_world_index(world, anchor, window_days=win_days)
+    win_s = datetime.datetime.combine(start_day, datetime.time.min)
+    win_e = datetime.datetime.combine(end_day + datetime.timedelta(days=1), datetime.time.min)
     has_homes = hasattr(world, "home_at") and hasattr(world, "homes") and bool(world.homes())
-    cur_d = start_day
-    while cur_d <= end_day:
-        for entry in world.entries(cur_d.isoformat()):
-            if not _stove_active(entry):
-                continue
-            stove = str(entry.get("stove") or "").strip().lower()
-            if stove not in ("wood", "charcoal"):
-                continue
-            st = _parse_time(entry.get("start"))
-            if st is None:
-                continue
-            if clip_until is not None and st > clip_until:
-                continue
-            if entry.get("end"):
-                en = _parse_time(entry.get("end"))
-            else:
-                burn_mins = estimate_open_stove_minutes(entry, stove)
-                en = st + datetime.timedelta(minutes=burn_mins)
-            if en is None or en <= st:
-                continue
-            if has_homes and world.home_at(st) != "海边小镇":
-                continue
-            raw_spans.append((st, en, stove))
-        cur_d += datetime.timedelta(days=1)
-    if hasattr(world, "manual_stoves"):
-        for ms in world.manual_stoves(start_day, end_day):
-            stove = str(ms.get("stove") or "").strip().lower()
-            if stove not in ("wood", "charcoal"):
-                continue
-            st = _parse_time(ms.get("start"))
-            en = _parse_time(ms.get("end"))
-            if st is None or en is None or en <= st:
-                continue
-            if clip_until is not None and st > clip_until:
-                continue
-            if has_homes and world.home_at(st) != "海边小镇":
-                continue
-            raw_spans.append((st, en, stove))
+    raw_spans: list[tuple[datetime.datetime, datetime.datetime, str]] = []
+    for tr in idx.stove_tracks:
+        if tr.end <= win_s or tr.start >= win_e:
+            continue
+        if clip_until is not None and tr.start > clip_until:
+            continue
+        if has_homes and world.home_at(tr.start) != "海边小镇":
+            continue
+        raw_spans.append((tr.start, tr.end, tr.stove))
     if not raw_spans:
         return [], [], []
 
@@ -763,13 +670,10 @@ def _split_stove_tracks(world, start_day: datetime.date, end_day: datetime.date,
             atomic[-1] = (atomic[-1][0], b, chosen)
         else:
             atomic.append((a, b, chosen))
-    wood_spans = _merge_single_stove_spans(raw_spans, "wood")
-    charcoal_spans = _merge_single_stove_spans(raw_spans, "charcoal")
-    return atomic, wood_spans, charcoal_spans
+    return atomic, _merge_single_stove_spans(raw_spans, "wood"), _merge_single_stove_spans(raw_spans, "charcoal")
 
 
 def _stove_spans_from_world(world, start_day: datetime.date, end_day: datetime.date, clip_until: datetime.datetime | None = None) -> list[tuple[datetime.datetime, datetime.datetime, str]]:
-    """按纯结构化 stove 字段提取 [start_day, end_day] 内的船屋生火区间 [(start, end, 'wood'|'charcoal')]（同刻重叠时 wood 优先）。"""
     merged, _, _ = _split_stove_tracks(world, start_day, end_day, clip_until=clip_until)
     return merged
 

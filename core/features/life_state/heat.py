@@ -120,18 +120,7 @@ def _describe_cabin_xy(wx: float, wy: float) -> dict[str, Any]:
 
 
 def _weather_text_of(life):
-    seeds = life.seed_log.load() or {}
-    known = sorted(k for k, v in seeds.items() if isinstance(v, dict) and v.get("weather"))
-    home = str(life.cfg.get("world_home") or "").strip() or "穗织"
-
-    def text_of(day: datetime.date) -> str:
-        key = day.isoformat()
-        if key == "2026-11-17" and key not in seeds and home == "海边小镇":
-            return "北风寒潮南下，一夜间急转成「寒风」"
-        older = [k for k in known if k <= key]
-        return str(seeds[older[-1]]["weather"]) if older else "多云"
-
-    return text_of
+    return weather_mod.make_weather_lookup(getattr(life, "seed_log", None))
 
 
 def _last_place(item: dict) -> str:
@@ -150,83 +139,42 @@ def _num_text(val: float) -> str:
 
 
 def _active_stoves(world, now: datetime.datetime, home: str) -> dict[str, dict]:
-    """分别查看铁桶柴炉 (wood) 与小炭炉 (charcoal) 此刻是否正在燃烧及谁点着的。"""
+    """复用 WorldIndex 统一炉火轨道查询此刻柴炉/炭炉燃烧状态。"""
+    from .world_index import get_world_index
+
     flat = now.replace(tzinfo=None)
     result: dict[str, dict] = {
-        "wood": {"burning": False, "source": "", "who": "", "who_label": "", "start": "", "end": "", "remain_min": 0, "manual_id": "", "doing": "", "can_stop": False},
-        "charcoal": {"burning": False, "source": "", "who": "", "who_label": "", "start": "", "end": "", "remain_min": 0, "manual_id": "", "doing": "", "can_stop": False},
+        k: {"burning": False, "source": "", "who": "", "who_label": "", "start": "", "end": "", "remain_min": 0, "manual_id": "", "doing": "", "can_stop": False}
+        for k in ("wood", "charcoal")
     }
     if world is None or home != "海边小镇":
         return result
-
+    idx = get_world_index(world, flat, window_days=3)
     has_homes = hasattr(world, "home_at") and hasattr(world, "homes") and bool(world.homes())
-    candidates: dict[str, list[dict]] = {"wood": [], "charcoal": []}
-
-    # 1. 手动炉火
-    if hasattr(world, "manual_stoves"):
-        for ms in world.manual_stoves(flat.date() - datetime.timedelta(days=1), flat.date() + datetime.timedelta(days=1)):
-            kind = str(ms.get("stove") or "").strip().lower()
-            if kind not in candidates:
-                continue
-            st = parse_time(ms.get("start"))
-            en = parse_time(ms.get("end"))
-            if st is None or en is None or not (st <= flat < en):
-                continue
-            if has_homes and world.home_at(st) != "海边小镇":
-                continue
-            candidates[kind].append({
-                "burning": True,
-                "source": "manual",
-                "who": str(ms.get("by") or "master"),
-                "start": fmt_time(st),
-                "end": fmt_time(en),
-                "remain_min": max(1, int(round((en - flat).total_seconds() / 60.0))),
-                "manual_id": str(ms.get("id") or ""),
-                "doing": str(ms.get("note") or "主人手动生火"),
-                "can_stop": True,
-            })
-
-    # 2. 世界线炉火
-    for offset in (-1, 0):
-        day = (flat.date() + datetime.timedelta(days=offset)).isoformat()
-        for entry in world.entries(day):
-            if not stove_active_in_entry(entry):
-                continue
-            kind = str(entry.get("stove") or "").strip().lower()
-            if kind not in candidates:
-                continue
-            st = parse_time(entry.get("start"))
-            if st is None or st > flat:
-                continue
-            en = (
-                parse_time(entry.get("end"))
-                if entry.get("end")
-                else (st + datetime.timedelta(minutes=weather_mod.estimate_open_stove_minutes(entry, kind)))
-            )
-            if en is None or not (st <= flat < en):
-                continue
-            if has_homes and world.home_at(st) != "海边小镇":
-                continue
-            candidates[kind].append({
-                "burning": True,
-                "source": "world",
-                "who": str(entry.get("who") or ""),
-                "start": fmt_time(st),
-                "end": fmt_time(en),
-                "remain_min": max(1, int(round((en - flat).total_seconds() / 60.0))),
-                "manual_id": "",
-                "entry_id": str(entry.get("id") or ""),
-                "entry_date": day,
-                "doing": str(entry.get("doing") or ""),
-                "can_stop": False,
-            })
-
-    for kind, rows in candidates.items():
-        if not rows:
+    cands: dict[str, list[dict]] = {"wood": [], "charcoal": []}
+    for tr in idx.stove_tracks:
+        if tr.stove not in cands or not (tr.start <= flat < tr.end):
             continue
-        # 优先展示手动可控的（若同时在烧取最晚结束的）
-        rows.sort(key=lambda r: (1 if r.get("can_stop") else 0, str(r.get("end") or "")), reverse=True)
-        result[kind] = rows[0]
+        if has_homes and world.home_at(tr.start) != "海边小镇":
+            continue
+        is_m = tr.source == "manual"
+        cands[tr.stove].append({
+            "burning": True,
+            "source": tr.source,
+            "who": tr.who or ("master" if is_m else ""),
+            "start": fmt_time(tr.start),
+            "end": fmt_time(tr.end),
+            "remain_min": max(1, int(round((tr.end - flat).total_seconds() / 60.0))),
+            "manual_id": tr.entry_id if is_m else "",
+            "entry_id": "" if is_m else tr.entry_id,
+            "entry_date": "" if is_m else tr.start.date().isoformat(),
+            "doing": "主人手动生火" if is_m else "",
+            "can_stop": is_m,
+        })
+    for k, rows in cands.items():
+        if rows:
+            rows.sort(key=lambda r: (1 if r["can_stop"] else 0, r["end"]), reverse=True)
+            result[k] = rows[0]
     return result
 
 
@@ -543,71 +491,36 @@ def _temp_curve(life, now: datetime.datetime, text_of, home: str) -> list[dict]:
 
 
 def _recent_fire_history(life, now: datetime.datetime, home: str) -> list[dict]:
-    """汇总近 24 小时及即将进行的生火记录（含世界线与手动点火）。"""
+    """复用 WorldIndex 汇总近 24 小时及即将进行的生火记录。"""
+    from .world_index import get_world_index
+
     flat = now.replace(tzinfo=None)
     cutoff = flat - datetime.timedelta(hours=24)
-    world = life.world
-    rows = []
+    horizon = flat + datetime.timedelta(hours=4)
+    idx = get_world_index(life.world, flat, window_days=3)
     who_label = lambda w: "主人" if w == "master" else (life.bots.label_for(w) or str(w))
-
-    if hasattr(world, "manual_stoves"):
-        for ms in world.manual_stoves(cutoff.date(), flat.date() + datetime.timedelta(days=1)):
-            st = parse_time(ms.get("start"))
-            en = parse_time(ms.get("end"))
-            if st is None or en is None or en < cutoff:
-                continue
-            stove = str(ms.get("stove") or "")
-            active = st <= flat < en
-            rows.append({
-                "id": str(ms.get("id") or ""),
-                "source": "manual",
-                "stove": stove,
-                "stove_label": "铁桶柴炉" if stove == "wood" else "小炭炉",
-                "who": str(ms.get("by") or "master"),
-                "who_label": who_label(ms.get("by") or "master"),
-                "start": fmt_time(st),
-                "end": fmt_time(en),
-                "minutes": max(1, int(round((en - st).total_seconds() / 60.0))),
-                "active": active,
-                "stopped_early": bool(ms.get("stopped_at")),
-                "doing": str(ms.get("note") or "手动点火"),
-                "fuel": list(ms.get("fuel") or []),
-            })
-
-    for offset in (-1, 0):
-        day = (flat.date() + datetime.timedelta(days=offset)).isoformat()
-        for entry in world.entries(day):
-            if not stove_active_in_entry(entry):
-                continue
-            stove = str(entry.get("stove") or "").strip().lower()
-            if stove not in ("wood", "charcoal"):
-                continue
-            st = parse_time(entry.get("start"))
-            en = (
-                parse_time(entry.get("end"))
-                if entry.get("end")
-                else (st + datetime.timedelta(minutes=weather_mod.estimate_open_stove_minutes(entry, stove)) if st else None)
-            )
-            if st is None or en is None or en < cutoff or st > flat + datetime.timedelta(hours=4):
-                continue
-            rows.append({
-                "id": str(entry.get("id") or ""),
-                "entry_date": day,
-                "source": "world",
-                "stove": stove,
-                "stove_label": "铁桶柴炉" if stove == "wood" else "小炭炉",
-                "who": str(entry.get("who") or ""),
-                "who_label": who_label(entry.get("who") or ""),
-                "start": fmt_time(st),
-                "end": fmt_time(en),
-                "minutes": max(1, int(round((en - st).total_seconds() / 60.0))),
-                "active": st <= flat < en,
-                "stopped_early": False,
-                "doing": str(entry.get("doing") or ""),
-                "fuel": [],
-            })
-
-    rows.sort(key=lambda r: str(r.get("start") or ""), reverse=True)
+    rows = []
+    for tr in idx.stove_tracks:
+        if tr.end < cutoff or tr.start > horizon:
+            continue
+        who = tr.who or ("master" if tr.source == "manual" else "")
+        rows.append({
+            "id": tr.entry_id,
+            "entry_date": tr.start.date().isoformat() if tr.source == "world" else "",
+            "source": tr.source,
+            "stove": tr.stove,
+            "stove_label": "铁桶柴炉" if tr.stove == "wood" else "小炭炉",
+            "who": who,
+            "who_label": who_label(who),
+            "start": fmt_time(tr.start),
+            "end": fmt_time(tr.end),
+            "minutes": max(1, int(round((tr.end - tr.start).total_seconds() / 60.0))),
+            "active": tr.start <= flat < tr.end,
+            "stopped_early": False,
+            "doing": "手动点火" if tr.source == "manual" else "",
+            "fuel": [],
+        })
+    rows.sort(key=lambda r: r["start"], reverse=True)
     return rows[:24]
 
 
@@ -687,75 +600,36 @@ def heat_snapshot(life, now: datetime.datetime) -> dict[str, Any]:
     }
 
 
-def _plan_wood_deduction(batches: list[dict], need_kg: float, preferred_id: str = "") -> list[dict]:
-    """校验并规划干柴扣减方案（纯公斤，绝不欠账、支持指定批次优先再顺延 FIFO）。"""
+def _plan_fuel_deduction(batches: list[dict], need: float, *, key: str, unit: str, label: str, ndigits: int = 2, preferred_id: str = "", respect_explicit: bool = False) -> list[dict]:
+    """统一校验并规划柴/炭 FIFO 扣减方案（支持指定批次优先，绝不欠账）。"""
     ordered = list(batches)
     if preferred_id:
         hit = [b for b in ordered if b["id"] == preferred_id]
         if not hit:
-            raise ValueError("指定的干柴批次（%s）当前不可用或已用完" % preferred_id)
+            raise ValueError(f"指定的{label}批次（{preferred_id}）当前不可用或已用完")
         ordered = hit + [b for b in ordered if b["id"] != preferred_id]
-
-    total_avail = round(sum(float(b["kg"]) for b in ordered), 2)
-    if total_avail + 1e-6 < need_kg:
-        raise ValueError("可用干柴不足（本次需要 %s 公斤，当前仅剩 %s 公斤）" % (_num_text(need_kg), _num_text(total_avail)))
-
-    plan = []
-    remain = float(need_kg)
+    total_avail = round(sum(float(b[key]) for b in ordered), ndigits)
+    if total_avail + 1e-6 < need:
+        raise ValueError(f"可用{label}不足（本次需要 {_num_text(need)} {unit}，当前仅剩 {_num_text(total_avail)} {unit}）")
+    plan, remain = [], float(need)
     for b in ordered:
         if remain <= 1e-6:
             break
-        take_kg = round(min(float(b["kg"]), remain), 2)
-        new_left = max(0.0, round(float(b["kg"]) - take_kg, 2))
+        avail = float(b[key])
+        take = round(min(avail, remain), ndigits)
+        new_left = max(0.0, round(avail - take, ndigits))
         ended = new_left <= 1e-6
         plan.append({
-            "id": b["id"],
-            "name": b["name"],
-            "virtual": b["virtual"],
+            "id": b["id"], "name": b["name"], "virtual": b["virtual"],
             "what": "用完了" if ended else "用了",
-            "used": "%s公斤" % _num_text(take_kg),
-            "left": "0公斤" if ended else ("%s公斤" % _num_text(new_left) if b["explicit_qty"] else ""),
+            "used": f"{_num_text(take)}{unit}",
+            "left": f"0{unit}" if ended else (f"{_num_text(new_left)}{unit}" if (not respect_explicit or b.get("explicit_qty")) else ""),
         })
-        remain = round(remain - take_kg, 2)
-    return plan
-
-
-def _plan_charcoal_deduction(batches: list[dict], need_grams: int, preferred_id: str = "") -> list[dict]:
-    """校验并规划闷炭扣减方案（绝不欠账、支持指定批次优先再顺延 FIFO）。"""
-    ordered = list(batches)
-    if preferred_id:
-        hit = [b for b in ordered if b["id"] == preferred_id]
-        if not hit:
-            raise ValueError("指定的闷炭批次（%s）当前不可用或已用完" % preferred_id)
-        ordered = hit + [b for b in ordered if b["id"] != preferred_id]
-
-    total_avail = sum(int(b["left_g"]) for b in ordered)
-    if total_avail < need_grams:
-        raise ValueError("可用闷炭不足（本次需要 %d 克，当前仅剩 %d 克）" % (need_grams, total_avail))
-
-    plan = []
-    remain = float(need_grams)
-    for b in ordered:
-        if remain <= 1e-6:
-            break
-        avail = float(b["left_g"])
-        take = min(avail, remain)
-        new_left = max(0.0, round(avail - take, 1))
-        ended = new_left <= 1e-6
-        plan.append({
-            "id": b["id"],
-            "name": b["name"],
-            "virtual": b["virtual"],
-            "what": "用完了" if ended else "用了",
-            "used": "%s克" % _num_text(take),
-            "left": "0克" if ended else ("%s克" % _num_text(new_left)),
-        })
-        remain = round(remain - take, 1)
+        remain = round(remain - take, ndigits)
     return plan
 
 
 def _capture_fuel_rollback(store, plan: list[dict]) -> dict[str, Any]:
-    """扣减库存前捕获受影响物品的精确回滚快照。"""
     snap: dict[str, Any] = {"existing": {}, "created": []}
     if not hasattr(store, "_load"):
         return snap
@@ -765,11 +639,10 @@ def _capture_fuel_rollback(store, plan: list[dict]) -> dict[str, Any]:
     try:
         for row in plan:
             tid = str(row.get("id") or "")
-            if not tid or tid in snap["existing"]:
-                continue
-            cur = store.get(tid)
-            if cur is not None:
-                snap["existing"][str(cur.get("id"))] = copy.deepcopy(cur)
+            if tid and tid not in snap["existing"]:
+                cur = store.get(tid)
+                if cur is not None:
+                    snap["existing"][str(cur.get("id"))] = copy.deepcopy(cur)
     finally:
         if lock is not None:
             lock.release()
@@ -777,17 +650,14 @@ def _capture_fuel_rollback(store, plan: list[dict]) -> dict[str, Any]:
 
 
 def _rollback_fuel_snapshot(store, snap: dict[str, Any]) -> None:
-    """当多批次扣库存中途失败或后续写 manual_stoves 抛异常/返回空时，精确还原库存。"""
     if not snap or not hasattr(store, "_load"):
         return
     lock = getattr(store, "_lock", None)
     if lock is not None:
         lock.acquire()
     try:
-        data = store._load()
-        items = data.get("items") or []
-        created_ids = set(snap.get("created") or [])
-        existing = snap.get("existing") or {}
+        items = store._load().get("items") or []
+        created_ids, existing = set(snap.get("created") or ()), snap.get("existing") or {}
         if created_ids:
             items[:] = [x for x in items if str(x.get("id") or "") not in created_ids]
         for idx, it in enumerate(items):
@@ -803,30 +673,19 @@ def _rollback_fuel_snapshot(store, snap: dict[str, Any]) -> None:
             lock.release()
 
 
-def _commit_fuel_plan(
-    life,
-    flat: datetime.datetime,
-    plan: list[dict],
-    note: str,
-    stove_id: str = "",
-    *,
-    _rollback_out: dict[str, Any] | None = None,
-) -> list[dict]:
-    """将已通过校验的燃料扣减方案写入 things.json；多批次任一批失败时自动回滚已扣批次。"""
+def _commit_fuel_plan(life, flat: datetime.datetime, plan: list[dict], note: str, stove_id: str = "", *, _rollback_out: dict[str, Any] | None = None) -> list[dict]:
     store = life.things
     snap = _capture_fuel_rollback(store, plan)
     if _rollback_out is not None:
         _rollback_out.clear()
         _rollback_out.update(snap)
-    shelf = store.view(flat)
-    stamp = fmt_time(flat)
-    deducted = []
+    shelf, stamp, deducted = store.view(flat), fmt_time(flat), []
     try:
         for row in plan:
             tid = row["id"]
             found = shelf.find(tid)
             if found is None:
-                raise ValueError("找不到物品批次 %s，请刷新后重试" % tid)
+                raise ValueError(f"找不到物品批次 {tid}，请刷新后重试")
             if found.get("virtual"):
                 was_missing = store.get(tid) is None
                 store.materialize(found, shelf)
@@ -842,19 +701,14 @@ def _commit_fuel_plan(
                     if _rollback_out is not None:
                         _rollback_out["existing"] = snap["existing"]
             stage: dict[str, Any] = {
-                "at": stamp,
-                "what": row["what"],
-                "used": row["used"],
-                "by": "master",
-                "note": note,
-                "src": {"manual": "网页热源", **({"stove_id": stove_id} if stove_id else {})},
-                "recorded": stamp,
+                "at": stamp, "what": row["what"], "used": row["used"], "by": "master", "note": note,
+                "src": {"manual": "网页热源", **({"stove_id": stove_id} if stove_id else {})}, "recorded": stamp,
             }
             if row.get("left"):
                 stage["left"] = row["left"]
             err = store.add_stage(tid, stage)
             if err:
-                raise ValueError("扣减库存 %s 失败：%s" % (tid, err))
+                raise ValueError(f"扣减库存 {tid} 失败：{err}")
             deducted.append({"id": tid, "name": row["name"], "used": row["used"]})
     except Exception:
         _rollback_fuel_snapshot(store, snap)
@@ -863,96 +717,76 @@ def _commit_fuel_plan(
 
 
 def _record_master_fire_event(life, flat: datetime.datetime, stove: str, doing: str) -> None:
-    """往今日世界线写一条轻量瞬间事件（kind=event 永不裁剪活动或睡眠段，也不触发自动扣燃料）。"""
-    place = "船屋·船舱·柴炉边" if stove == "wood" else "船屋·船舱·灶台"
     try:
         life.world.add_entry(flat.date().isoformat(), {
-            "who": "master",
-            "kind": "event",
-            "start": fmt_time(flat),
-            "place": place,
-            "at_home": True,
-            "doing": doing,
-            "source": "manual",
+            "who": "master", "kind": "event", "start": fmt_time(flat),
+            "place": "船屋·船舱·柴炉边" if stove == "wood" else "船屋·船舱·灶台",
+            "at_home": True, "doing": doing, "source": "manual",
         })
     except Exception:
-        logger.warning("[super_enhance/heat] 写入世界线瞬间事件失败（不影响炉火与扣库存）", exc_info=True)
+        logger.warning("[super_enhance/heat] 写入世界线瞬间事件失败", exc_info=True)
 
 
 def _fmt_dur(minutes: int) -> str:
     m = max(1, int(minutes))
     if m < 60:
-        return "%d分钟" % m
+        return f"{m}分钟"
     h, r = divmod(m, 60)
-    return ("%d小时" % h) if r == 0 else ("%d小时%d分钟" % (h, r))
+    return f"{h}小时" if r == 0 else f"{h}小时{r}分钟"
 
 
 def _fmt_end_clock(start_t: datetime.datetime, end_t: datetime.datetime) -> str:
     hm = end_t.strftime("%H:%M")
-    return ("次日 %s" % hm) if end_t.date() > start_t.date() else hm
+    return f"次日 {hm}" if end_t.date() > start_t.date() else hm
 
 
 def _resolve_fuel_request(stove: str, action: str, payload: dict) -> tuple[float, int, str, str]:
-    """解析点火/添料燃料量与对应燃烧时长，优先读取滑块传入的结构化数值，未传时兼容旧 preset。"""
-    if stove == "wood":
-        raw = payload.get("kg")
-        if raw is not None and str(raw).strip() != "":
-            try:
-                kg = round(float(raw), 2)
-            except (TypeError, ValueError):
-                raise ValueError("干柴公斤数格式无效")
-            if kg < WOOD_SLIDER["min"] - 1e-6 or kg > WOOD_SLIDER["max"] + 1e-6:
-                raise ValueError(
-                    "单次用柴需在 %s～%s 公斤之间"
-                    % (_num_text(WOOD_SLIDER["min"]), _num_text(WOOD_SLIDER["max"]))
-                )
-            minutes = max(15, int(round(kg * WOOD_MIN_PER_KG)))
-            cost_text = "%s公斤干柴" % _num_text(kg)
-            label = "%s · %s" % (cost_text, _fmt_dur(minutes))
-            return kg, minutes, cost_text, label
-        if action == "refuel":
-            kg = float(WOOD_REFUEL["kg"])
-            minutes = int(WOOD_REFUEL["minutes"])
-            cost_text = "%s公斤干柴" % _num_text(kg)
-            return kg, minutes, cost_text, "%s · %s" % (cost_text, _fmt_dur(minutes))
-        preset_id = str(payload.get("preset") or "").strip()
-        preset = next((p for p in WOOD_PRESETS if p["id"] == preset_id), WOOD_PRESETS[0])
-        kg = float(preset["kg"])
-        minutes = int(preset["minutes"])
-        return kg, minutes, "%s公斤干柴" % _num_text(kg), str(preset["label"])
-
-    raw = payload.get("grams")
+    is_wood = stove == "wood"
+    field, slider, refuel, presets, rate, min_m, unit, nm = (
+        ("kg", WOOD_SLIDER, WOOD_REFUEL, WOOD_PRESETS, WOOD_MIN_PER_KG, 15, "公斤", "干柴")
+        if is_wood else
+        ("grams", CHARCOAL_SLIDER, CHARCOAL_REFUEL, CHARCOAL_PRESETS, CHARCOAL_MIN_PER_GRAM, 9, "克", "闷炭")
+    )
+    raw = payload.get(field)
     if raw is not None and str(raw).strip() != "":
         try:
-            grams = int(round(float(raw)))
+            amt = round(float(raw), 2) if is_wood else float(int(round(float(raw))))
         except (TypeError, ValueError):
-            raise ValueError("闷炭克数格式无效")
-        if grams < CHARCOAL_SLIDER["min"] or grams > CHARCOAL_SLIDER["max"]:
-            raise ValueError(
-                "单次用炭需在 %d～%d 克之间" % (CHARCOAL_SLIDER["min"], CHARCOAL_SLIDER["max"])
-            )
-        minutes = max(9, int(round(grams * CHARCOAL_MIN_PER_GRAM)))
-        cost_text = "%d克闷炭" % grams
-        label = "%s · %s" % (cost_text, _fmt_dur(minutes))
-        return float(grams), minutes, cost_text, label
+            raise ValueError(f"{nm}数量格式无效")
+        if amt < slider["min"] - 1e-6 or amt > slider["max"] + 1e-6:
+            raise ValueError(f"单次用{nm[1]}需在 {_num_text(slider['min'])}～{_num_text(slider['max'])} {unit}之间")
+        minutes = max(min_m, int(round(amt * rate)))
+        cost = f"{_num_text(amt)}{unit}{nm}"
+        return amt, minutes, cost, f"{cost} · {_fmt_dur(minutes)}"
     if action == "refuel":
-        grams = int(CHARCOAL_REFUEL["grams"])
-        minutes = int(CHARCOAL_REFUEL["minutes"])
-        cost_text = "%d克闷炭" % grams
-        return float(grams), minutes, cost_text, "%s · %s" % (cost_text, _fmt_dur(minutes))
-    preset_id = str(payload.get("preset") or "").strip()
-    preset = next((p for p in CHARCOAL_PRESETS if p["id"] == preset_id), CHARCOAL_PRESETS[0])
-    grams = int(preset["grams"])
-    minutes = int(preset["minutes"])
-    return float(grams), minutes, "%d克闷炭" % grams, str(preset["label"])
+        amt, minutes = float(refuel[field]), int(refuel["minutes"])
+        cost = f"{_num_text(amt)}{unit}{nm}"
+        return amt, minutes, cost, f"{cost} · {_fmt_dur(minutes)}"
+    pid = str(payload.get("preset") or "").strip()
+    preset = next((p for p in presets if p["id"] == pid), presets[0])
+    amt, minutes = float(preset[field]), int(preset["minutes"])
+    return amt, minutes, f"{_num_text(amt)}{unit}{nm}", str(preset["label"])
+
+
+def _commit_fire_with_rollback(life, flat: datetime.datetime, stove: str, plan: list[dict], note: str, manual_id: str, writer) -> tuple[dict, list[dict]]:
+    rb_snap: dict[str, Any] = {}
+    deducted = _commit_fuel_plan(life, flat, plan, note, manual_id, _rollback_out=rb_snap)
+    try:
+        rec = writer(deducted)
+        if not rec:
+            raise ValueError("写入手动炉火记录失败")
+        return rec, deducted
+    except Exception:
+        _rollback_fuel_snapshot(life.things, rb_snap)
+        raise
 
 
 def heat_action(life, payload: dict, now: datetime.datetime) -> dict[str, Any]:
-    """处理网页手动点火 / 添燃料续烧 / 提前熄火请求。"""
+    """处理网页手动挪位 / 点火 / 添燃料续烧 / 提前熄火请求。"""
     flat = now.replace(tzinfo=None, second=0, microsecond=0)
     home = str(life.cfg.get("world_home") or "").strip() or "穗织"
     if home != "海边小镇":
-        raise ValueError("当前住处（%s）没有海边船屋铁桶柴炉/小炭炉" % home)
+        raise ValueError(f"当前住处（{home}）没有海边船屋铁桶柴炉/小炭炉")
 
     action = str(payload.get("action") or "").strip().lower()
     stove = str(payload.get("stove") or "").strip().lower()
@@ -960,296 +794,95 @@ def heat_action(life, payload: dict, now: datetime.datetime) -> dict[str, Any]:
 
     if action == "move_master":
         has_xy = payload.get("x") is not None and payload.get("y") is not None
-        raw_place = str(payload.get("place") or "").strip()
-        raw_doing = str(payload.get("doing") or "").strip()
-        pos_val = None
-
+        raw_place, raw_doing, pos_val = str(payload.get("place") or "").strip(), str(payload.get("doing") or "").strip(), None
         if has_xy:
             try:
                 wx, wy = _clamp_cabin_xy(float(payload["x"]), float(payload["y"]))
             except (TypeError, ValueError):
                 raise ValueError("坐标格式无效")
             meta = _describe_cabin_xy(wx, wy)
-            place = meta["place"]
-            doing = raw_doing or meta["doing"]
-            at_home = True
-            sleep_ok = bool(meta["sleep_ok"])
-            label = meta["label"]
-            pos_val = {"x": wx, "y": wy}
+            place, doing, at_home, sleep_ok, label, pos_val = meta["place"], raw_doing or meta["doing"], True, bool(meta["sleep_ok"]), meta["label"], {"x": wx, "y": wy}
         elif raw_place:
             place = raw_place[:40]
             at_home = place.startswith("船屋")
-            if at_home:
-                sleep_ok = any(k in place for k in ("炕", "地铺", "吊床"))
-            else:
-                sleep_ok = False
+            sleep_ok = at_home and any(k in place for k in ("炕", "地铺", "吊床"))
             label = place.replace("船屋·船舱·", "").replace("船屋·", "")
-            doing = raw_doing or ("在%s" % label)
+            doing = raw_doing or f"在{label}"
         else:
             raise ValueError("请拖动到船屋任意位置，或输入想去的地方")
-
         with _HEAT_LOCK:
-            master_cur = life.world.current("master", flat)
-            if master_cur is not None and is_sleep(master_cur) and not master_cur.get("end"):
+            mcur = life.world.current("master", flat)
+            if mcur is not None and is_sleep(mcur) and not mcur.get("end"):
                 if not sleep_ok:
-                    raise ValueError("主人眼下还在睡，先起床再挪去%s（睡着时只能移到砖炕、地铺或吊床）" % label)
-                sleep_day = str(master_cur.get("start") or "")[:10] or flat.date().isoformat()
-                life.world.update(sleep_day, str(master_cur.get("id")), mode="normal", place=place)
+                    raise ValueError(f"主人眼下还在睡，先起床再挪去{label}（睡着时只能移到砖炕、地铺或吊床）")
+                sday = str(mcur.get("start") or "")[:10] or flat.date().isoformat()
+                life.world.update(sday, str(mcur.get("id")), mode="normal", place=place)
                 if pos_val is not None:
-                    life.world.patch_entry(sleep_day, str(master_cur.get("id")), {"pos": pos_val})
-                logger.info("[super_enhance/heat] 调整主人睡眠位置 -> %s (%s)", label, place)
-                return {
-                    "action": "move_master",
-                    "place": place,
-                    "pos": pos_val,
-                    "message": "已把主人的睡眠位置调到%s（对话注入已同步）" % label,
-                }
-
+                    life.world.patch_entry(sday, str(mcur.get("id")), {"pos": pos_val})
+                return {"action": "move_master", "place": place, "pos": pos_val, "message": f"已把主人的睡眠位置调到{label}（对话注入已同步）"}
             today = flat.date().isoformat()
-            trail = [
-                x for x in life.world.master_trail(today)
-                if not real_stop(x) and (parse_time(x.get("start")) is not None) and parse_time(x.get("start")) <= flat
-            ]
-            # 5 分钟内连续拖动/选位只保留最后一次，避免世界线被中间过程刷满
+            trail = [x for x in life.world.master_trail(today) if not real_stop(x) and (parse_time(x.get("start")) or datetime.datetime.max) <= flat]
             if trail:
-                last_m = trail[-1]
-                last_st = parse_time(last_m.get("start"))
-                if (
-                    str(last_m.get("who") or "") == "master"
-                    and is_event(last_m)
-                    and str(last_m.get("source") or "") == "manual"
-                    and str(last_m.get("src_quote") or "") == "heat_move"
-                    and last_st is not None
-                    and abs((flat - last_st).total_seconds()) <= 300
-                ):
-                    life.world.delete_entry(today, str(last_m.get("id")), _notify_drop=False)
-
-            entry_data: dict[str, Any] = {
-                "who": "master",
-                "kind": "event",
-                "start": fmt_time(flat),
-                "place": place,
-                "at_home": at_home,
-                "doing": doing,
-                "source": "manual",
-                "src_quote": "heat_move",
-            }
-            if pos_val is not None:
-                entry_data["pos"] = pos_val
-            rec = life.world.add_entry(today, entry_data)
-            logger.info("[super_enhance/heat] 手动移动主人位置 -> %s (%s, pos=%s)", label, place, pos_val)
-            return {
-                "action": "move_master",
-                "place": place,
-                "pos": pos_val,
-                "record": rec,
-                "message": "主人已移到%s（对话注入已同步）" % label,
-            }
+                lm = trail[-1]
+                lst = parse_time(lm.get("start"))
+                if str(lm.get("who") or "") == "master" and is_event(lm) and lm.get("source") == "manual" and lm.get("src_quote") == "heat_move" and lst and abs((flat - lst).total_seconds()) <= 300:
+                    life.world.delete_entry(today, str(lm.get("id")), _notify_drop=False)
+            rec = life.world.add_entry(today, {"who": "master", "kind": "event", "start": fmt_time(flat), "place": place, "at_home": at_home, "doing": doing, "source": "manual", "src_quote": "heat_move", **({"pos": pos_val} if pos_val is not None else {})})
+            return {"action": "move_master", "place": place, "pos": pos_val, "record": rec, "message": f"主人已移到{label}（对话注入已同步）"}
 
     if action == "extinguish":
         with _HEAT_LOCK:
-            ms_id = str(payload.get("manual_id") or "").strip()
-            if not ms_id:
-                stoves = _active_stoves(life.world, flat, home)
-                if stove in stoves and stoves[stove].get("manual_id"):
-                    ms_id = stoves[stove]["manual_id"]
+            ms_id = str(payload.get("manual_id") or "").strip() or (_active_stoves(life.world, flat, home).get(stove) or {}).get("manual_id") or ""
             if not ms_id:
                 raise ValueError("当前没有正在燃烧的手动炉火可熄灭")
             stopped = life.world.stop_manual_stove(ms_id, flat)
             if stopped is None:
                 raise ValueError("该炉火已熄灭或找不到记录")
             st_name = "铁桶柴炉" if stopped.get("stove") == "wood" else "小炭炉"
-            _record_master_fire_event(life, flat, str(stopped.get("stove") or "wood"), "封灭了%s（开始留余温降温）" % st_name)
-            logger.info("[super_enhance/heat] 手动熄灭 %s (%s)", st_name, ms_id)
-            return {"action": "extinguish", "record": stopped, "message": "已封灭%s，炉边与砖炕转入余温阶段" % st_name}
+            _record_master_fire_event(life, flat, str(stopped.get("stove") or "wood"), f"封灭了{st_name}（开始留余温降温）")
+            return {"action": "extinguish", "record": stopped, "message": f"已封灭{st_name}，炉边与砖炕转入余温阶段"}
 
-    if stove not in ("wood", "charcoal"):
-        raise ValueError("请选择铁桶柴炉（wood）或小炭炉（charcoal）")
+    if stove not in ("wood", "charcoal") or action not in ("ignite", "refuel"):
+        raise ValueError(f"不支持的操作或炉型：{action} / {stove}")
 
     with _HEAT_LOCK:
         fuel = _fuel_batches(life, flat)
-        stoves = _active_stoves(life.world, flat, home)
-        active_info = stoves[stove]
+        active = _active_stoves(life.world, flat, home)[stove]
         st_name = "铁桶柴炉" if stove == "wood" else "小炭炉"
-
-        if action == "ignite":
-            amt, minutes, cost_text, label = _resolve_fuel_request(stove, "ignite", payload)
-            if stove == "wood":
-                plan = _plan_wood_deduction(fuel["wood_batches"], float(amt), preferred_id=preferred_id)
-            else:
-                plan = _plan_charcoal_deduction(fuel["charcoal_batches"], int(round(amt)), preferred_id=preferred_id)
-
-            # 若此时同炉已有手动火在烧，直接在原结束时间基础上顺延，避免浪费燃料
-            if active_info.get("burning") and active_info.get("manual_id"):
-                old_end = parse_time(active_info["end"]) or flat
-                new_end = max(flat, old_end) + datetime.timedelta(minutes=minutes)
-                end_lbl = _fmt_end_clock(flat, new_end)
-                rb_snap: dict[str, Any] = {}
-                deducted = _commit_fuel_plan(
-                    life, flat, plan,
-                    "网页手动给%s添料续烧（+%s）" % (st_name, _fmt_dur(minutes)),
-                    active_info["manual_id"],
-                    _rollback_out=rb_snap,
-                )
-                try:
-                    rec = life.world.extend_manual_stove(
-                        active_info["manual_id"],
-                        new_end,
-                        fuel_extra=deducted,
-                        note="主人手动续烧%s至 %s" % (st_name, end_lbl),
-                    )
-                    if rec is None:
-                        raise ValueError("手动炉火记录已失效，未能续烧%s" % st_name)
-                except Exception:
-                    _rollback_fuel_snapshot(life.things, rb_snap)
-                    raise
-                _record_master_fire_event(life, flat, stove, "给%s添了%s续烧至 %s" % (st_name, cost_text, end_lbl))
-                logger.info("[super_enhance/heat] 手动续烧 %s +%dmin 扣 %s", st_name, minutes, deducted)
-                return {
-                    "action": "refuel",
-                    "record": rec,
-                    "deducted": deducted,
-                    "message": "已给%s添料续烧 +%s（至 %s，实扣 %s）" % (st_name, _fmt_dur(minutes), end_lbl, cost_text),
-                }
-
-            # 若此时同炉正由世界线烧着（无 manual_id），再添一把燃料按物理接力顺延燃烧时间，避免重叠浪费
-            if active_info.get("burning") and active_info.get("end"):
-                old_end = parse_time(active_info["end"]) or flat
-                base_end = max(flat, old_end)
-                new_end = base_end + datetime.timedelta(minutes=minutes)
-                end_lbl = _fmt_end_clock(flat, new_end)
-                rb_snap = {}
-                deducted = _commit_fuel_plan(
-                    life, flat, plan,
-                    "网页手动给%s添料续烧（+%s）" % (st_name, _fmt_dur(minutes)),
-                    _rollback_out=rb_snap,
-                )
-                try:
-                    rec = life.world.add_manual_stove(
-                        stove,
-                        flat,
-                        new_end,
-                        note="主人手动给%s添料接力续烧" % st_name,
-                        fuel=deducted,
-                        by="master",
-                        paid_start=base_end,
-                    )
-                    if not rec:
-                        raise ValueError("写入手动炉火记录失败，未能续烧%s" % st_name)
-                except Exception:
-                    _rollback_fuel_snapshot(life.things, rb_snap)
-                    raise
-                _record_master_fire_event(life, flat, stove, "往%s里添了%s续烧至 %s" % (st_name, cost_text, end_lbl))
-                logger.info("[super_enhance/heat] 手动添料续烧世界线 %s +%dmin 扣 %s", st_name, minutes, deducted)
-                return {
-                    "action": "refuel",
-                    "record": rec,
-                    "deducted": deducted,
-                    "message": "炉子正烧着，已顺手给%s添料续烧 +%s（至 %s，实扣 %s）" % (st_name, _fmt_dur(minutes), end_lbl, cost_text),
-                }
-
-            end_t = flat + datetime.timedelta(minutes=minutes)
-            end_lbl = _fmt_end_clock(flat, end_t)
-            rb_snap = {}
-            deducted = _commit_fuel_plan(
-                life, flat, plan,
-                "网页手动点燃%s（%s）" % (st_name, _fmt_dur(minutes)),
-                _rollback_out=rb_snap,
+        amt, minutes, cost_text, label = _resolve_fuel_request(stove, action, payload)
+        plan = (
+            _plan_fuel_deduction(fuel["wood_batches"], float(amt), key="kg", unit="公斤", label="干柴", ndigits=2, preferred_id=preferred_id, respect_explicit=True)
+            if stove == "wood" else
+            _plan_fuel_deduction(fuel["charcoal_batches"], float(int(round(amt))), key="left_g", unit="克", label="闷炭", ndigits=1, preferred_id=preferred_id)
+        )
+        dur_txt = _fmt_dur(minutes)
+        if active.get("burning") and active.get("manual_id"):
+            new_end = max(flat, parse_time(active["end"]) or flat) + datetime.timedelta(minutes=minutes)
+            end_lbl = _fmt_end_clock(flat, new_end)
+            rec, deducted = _commit_fire_with_rollback(
+                life, flat, stove, plan, f"网页手动给{st_name}添料续烧（+{dur_txt}）", active["manual_id"],
+                lambda ded: life.world.extend_manual_stove(active["manual_id"], new_end, fuel_extra=ded, note=f"主人手动续烧{st_name}至 {end_lbl}"),
             )
-            try:
-                rec = life.world.add_manual_stove(
-                    stove,
-                    flat,
-                    end_t,
-                    note="主人手动点起%s（%s）" % (st_name, label),
-                    fuel=deducted,
-                    by="master",
-                )
-                if not rec:
-                    raise ValueError("写入手动炉火记录失败，未能点燃%s" % st_name)
-            except Exception:
-                _rollback_fuel_snapshot(life.things, rb_snap)
-                raise
-            _record_master_fire_event(life, flat, stove, "亲手用%s点起了%s（烧%s，至 %s）" % (cost_text, st_name, _fmt_dur(minutes), end_lbl))
-            logger.info("[super_enhance/heat] 手动点火 %s %dmin 扣 %s", st_name, minutes, deducted)
-            return {
-                "action": "ignite",
-                "record": rec,
-                "deducted": deducted,
-                "message": "已点燃%s，预计烧 %s（至 %s，实扣 %s）" % (st_name, _fmt_dur(minutes), end_lbl, cost_text),
-            }
+            _record_master_fire_event(life, flat, stove, f"给{st_name}添了{cost_text}续烧至 {end_lbl}")
+            return {"action": "refuel", "record": rec, "deducted": deducted, "message": f"已给{st_name}添料续烧 +{dur_txt}（至 {end_lbl}，实扣 {cost_text}）"}
 
-        if action == "refuel":
-            amt, minutes, cost_text, _ = _resolve_fuel_request(stove, "refuel", payload)
-            if stove == "wood":
-                plan = _plan_wood_deduction(fuel["wood_batches"], float(amt), preferred_id=preferred_id)
-            else:
-                plan = _plan_charcoal_deduction(fuel["charcoal_batches"], int(round(amt)), preferred_id=preferred_id)
-
-            if active_info.get("burning") and active_info.get("manual_id"):
-                old_end = parse_time(active_info["end"]) or flat
-                new_end = max(flat, old_end) + datetime.timedelta(minutes=minutes)
-                end_lbl = _fmt_end_clock(flat, new_end)
-                rb_snap = {}
-                deducted = _commit_fuel_plan(
-                    life, flat, plan,
-                    "网页手动给%s添料续烧（+%s）" % (st_name, _fmt_dur(minutes)),
-                    active_info["manual_id"],
-                    _rollback_out=rb_snap,
-                )
-                try:
-                    rec = life.world.extend_manual_stove(
-                        active_info["manual_id"],
-                        new_end,
-                        fuel_extra=deducted,
-                        note="主人手动续烧%s至 %s" % (st_name, end_lbl),
-                    )
-                    if rec is None:
-                        raise ValueError("手动炉火记录已失效，未能续烧%s" % st_name)
-                except Exception:
-                    _rollback_fuel_snapshot(life.things, rb_snap)
-                    raise
-                _record_master_fire_event(life, flat, stove, "给%s添了%s续烧至 %s" % (st_name, cost_text, end_lbl))
-                return {
-                    "action": "refuel",
-                    "record": rec,
-                    "deducted": deducted,
-                    "message": "已给%s添料续烧 +%s（至 %s，实扣 %s）" % (st_name, _fmt_dur(minutes), end_lbl, cost_text),
-                }
-
-            # 如果此刻是她们在世界线里点着的火，热源区间从此刻 flat 覆盖续烧至 new_end 防断火且可熄火；
-            # 但 paid_start=base_end 精确记录手动扣柴仅覆盖新续出来的 [base_end, new_end]，[flat, base_end] 仍由世界线段按实扣柴，绝不漏扣
-            old_end = parse_time(active_info["end"]) if active_info.get("burning") and active_info.get("end") else flat
-            base_end = max(flat, old_end) if old_end is not None else flat
+        if action == "refuel" or (active.get("burning") and active.get("end")):
+            base_end = max(flat, parse_time(active["end"]) or flat) if (active.get("burning") and active.get("end")) else flat
             new_end = base_end + datetime.timedelta(minutes=minutes)
             end_lbl = _fmt_end_clock(flat, new_end)
-            rb_snap = {}
-            deducted = _commit_fuel_plan(
-                life, flat, plan,
-                "网页手动给%s添料续烧（+%s）" % (st_name, _fmt_dur(minutes)),
-                _rollback_out=rb_snap,
+            rec, deducted = _commit_fire_with_rollback(
+                life, flat, stove, plan, f"网页手动给{st_name}添料续烧（+{dur_txt}）", "",
+                lambda ded: life.world.add_manual_stove(stove, flat, new_end, note=f"主人手动给{st_name}添料接力续烧", fuel=ded, by="master", paid_start=base_end),
             )
-            try:
-                rec = life.world.add_manual_stove(
-                    stove,
-                    flat,
-                    new_end,
-                    note="主人手动给%s添料接力续烧" % st_name,
-                    fuel=deducted,
-                    by="master",
-                    paid_start=base_end,
-                )
-                if not rec:
-                    raise ValueError("写入手动炉火记录失败，未能续烧%s" % st_name)
-            except Exception:
-                _rollback_fuel_snapshot(life.things, rb_snap)
-                raise
-            _record_master_fire_event(life, flat, stove, "往%s里添了%s续烧至 %s" % (st_name, cost_text, end_lbl))
-            return {
-                "action": "refuel",
-                "record": rec,
-                "deducted": deducted,
-                "message": "已给%s添料续烧 +%s（至 %s，实扣 %s）" % (st_name, _fmt_dur(minutes), end_lbl, cost_text),
-            }
+            _record_master_fire_event(life, flat, stove, f"往{st_name}里添了{cost_text}续烧至 {end_lbl}")
+            prefix = "炉子正烧着，已顺手" if action == "ignite" else "已"
+            return {"action": "refuel", "record": rec, "deducted": deducted, "message": f"{prefix}给{st_name}添料续烧 +{dur_txt}（至 {end_lbl}，实扣 {cost_text}）"}
 
-    raise ValueError("不支持的操作：%s" % action)
+        end_t = flat + datetime.timedelta(minutes=minutes)
+        end_lbl = _fmt_end_clock(flat, end_t)
+        rec, deducted = _commit_fire_with_rollback(
+            life, flat, stove, plan, f"网页手动点燃{st_name}（{dur_txt}）", "",
+            lambda ded: life.world.add_manual_stove(stove, flat, end_t, note=f"主人手动点起{st_name}（{label}）", fuel=ded, by="master"),
+        )
+        _record_master_fire_event(life, flat, stove, f"亲手用{cost_text}点起了{st_name}（烧{dur_txt}，至 {end_lbl}）")
+        return {"action": "ignite", "record": rec, "deducted": deducted, "message": f"已点燃{st_name}，预计烧 {dur_txt}（至 {end_lbl}，实扣 {cost_text}）"}
