@@ -22,7 +22,7 @@ FRAGMENT_MINUTES, LINE_LIMIT, NEXT_MINUTES, NEXT_MAX, MASTER_STALE_MINUTES = 10,
 
 
 # 亚托莉固定搞砸概率（0.0 关闭；补写与聊天双端共用此开关）
-ATRI_MISHAP_RATE = 0.60
+ATRI_MISHAP_RATE = 0.70
 
 
 def roll_atri_mishap_step(rng=None) -> str:
