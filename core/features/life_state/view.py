@@ -21,23 +21,28 @@ TAG = "【世界线】"
 FRAGMENT_MINUTES, LINE_LIMIT, NEXT_MINUTES, NEXT_MAX, MASTER_STALE_MINUTES = 10, 160, 90, 3, 30
 
 
-# 亚托莉固定搞砸概率（0.0 关闭；补写与聊天双端共用此开关）
-ATRI_MISHAP_RATE = 0.70
+# 亚托莉固定搞砸概率（0.0 关闭；补写逐件独立掷骰与聊天每轮掷骰共用此开关）
+ATRI_MISHAP_RATE = 0.60
+ATRI_MISHAP_STEP_SLOTS = 4
 
 
 def roll_atri_mishap_step(rng=None) -> str:
-    """补写每轮给亚托莉真掷骰子：返回注入本轮动态末尾的判定行（概率为 0 时返回空串）。"""
+    """补写每轮给亚托莉逐件独立掷骰：返回注入本轮动态末尾的逐件判定行（概率为 0 时返回空串）。"""
     if ATRI_MISHAP_RATE <= 0:
         return ""
-    r = rng.random() if rng is not None else random.random()
-    if r < ATRI_MISHAP_RATE:
-        return (
-            "【亚托莉本轮干活掷骰：搞砸】本轮给亚托莉排的做饭、家务、精细活或用力气的事里，"
-            "实打实写出一件搞砸（做不好饭、手劲失控弄坏/捏裂/拧歪物件，或者用力过猛打穿/撞破桌壁舱板、"
-            "险些波及或惊吓到人），如实记进 items/things、写清难吃/损坏与善后，不要圆成完好无损"
-            "（若本轮只是睡觉或纯发呆没动手则略过）。"
-        )
-    return "【亚托莉本轮干活掷骰：稳住】本轮亚托莉干活正常完成，不必刻意写翻车。"
+    rd = rng.random if rng is not None else random.random
+    slots = ["搞砸" if rd() < ATRI_MISHAP_RATE else "稳住" for _ in range(ATRI_MISHAP_STEP_SLOTS)]
+    board = "｜".join(f"第{i + 1}件：{res}" for i, res in enumerate(slots))
+    if "搞砸" not in slots:
+        return f"【亚托莉本轮逐件干活掷骰】{board}。本轮亚托莉干活均正常完成，不必刻意写翻车。"
+    return (
+        f"【亚托莉本轮逐件干活掷骰】{board}。"
+        "按亚托莉本轮排出的非睡觉、非纯发呆「做事」段先后顺序逐件严格执行（超过 4 件的按第 4 件执行）："
+        "标「搞砸」的那一段必须实打实体现机器人怪力失控或力道失灵——比如一拧把收音机旋钮/水龙头拧断整报废、"
+        "捏碎碗杯、掰歪门栓锅铲、撞裂炉门桌壁舱板、做不好饭或掀翻打洒、险些波及惊吓到人，"
+        "如实记进 items/things（彻底弄废的标坏了扔了或变了样）、写清损坏与善后，绝不圆成完好无损；"
+        "标「稳住」的那一段照常正常完成。"
+    )
 
 
 def roll_atri_mishap_chat(rng=None) -> str:
@@ -47,8 +52,8 @@ def roll_atri_mishap_chat(rng=None) -> str:
     r = rng.random() if rng is not None else random.random()
     if r < ATRI_MISHAP_RATE:
         return (
-            "（本轮现场干活判定：搞砸。如果这一轮主人让你现场做饭、动手干活、递拿东西、修东西或用力气，"
-            "就实打实搞砸——比如做不好饭、手劲没收住弄坏物件，甚至用力过猛打穿/撞破桌壁舱板、"
+            "（本轮现场干活判定：搞砸。如果这一轮主人让你现场做饭、动手干活、递拿东西、拧开关、修东西或用力气，"
+            "就实打实体现怪力失控搞砸——比如一用劲直接把旋钮/物件拧断捏碎整报废、做不好饭、打穿/撞破桌壁舱板、"
             "险些波及或惊吓到人，别圆成完好无损，也别把这句判定说出来；只是纯聊天没动手或转述世界线里已做完的事就忽略这条。）"
         )
     return (
