@@ -1331,12 +1331,18 @@ class WorldStore:
                 self._save_state()
         return changed
 
-    def cursor(self, umo: str) -> float:
-        return float((self._load_state().get("cursors") or {}).get(str(umo)) or 0.0)
+    def cursor(self, umo: str) -> dict:
+        cur = (self._load_state().get("cursors") or {}).get(str(umo))
+        if isinstance(cur, dict):
+            return {"ts": float(cur.get("ts") or 0.0), "hash": str(cur.get("hash") or "")}
+        return {"ts": float(cur or 0.0), "hash": ""}
 
-    def set_cursor(self, umo: str, ts: float) -> None:
+    def set_cursor(self, umo: str, ts: float, text_hash: str = "") -> None:
         with self._lock:
-            self._load_state().setdefault("cursors", {})[str(umo)] = float(ts)
+            self._load_state().setdefault("cursors", {})[str(umo)] = {
+                "ts": float(ts),
+                "hash": str(text_hash or ""),
+            }
             self._save_state()
 
     def last_step(self) -> str:

@@ -165,7 +165,7 @@ async def world_loop(service) -> None:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.error("[super_enhance/life] 世界线后台循环出错：%s", e)
+                logger.error("[super_enhance/life] 世界线后台循环出错：%s", e, exc_info=True)
                 service.world.note_error("loop", "%s: %s" % (type(e).__name__, e))
             await asyncio.sleep(30.0)
     finally:

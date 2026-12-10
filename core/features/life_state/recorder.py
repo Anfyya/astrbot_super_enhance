@@ -278,8 +278,7 @@ class Recorder:
 
     def _advance_cursor(self, umo: str, item: dict, fallback_ts: float = 0.0) -> None:
         ts = float(item.get("ts") or fallback_ts)
-        try: self.world.set_cursor(umo, ts)
-        except TypeError: self.world.set_cursor(umo, ts, _digest(item.get("text")))
+        self.world.set_cursor(umo, ts, _digest(item.get("text")))
 
     def unprocessed_from(self, now: datetime.datetime) -> str:
         days = [datetime.datetime.fromtimestamp(ts, now.tzinfo).date().isoformat() for umo in self.sessions() if self.pending(umo, now) and (ts := self._cursor_info(umo)[0])]
