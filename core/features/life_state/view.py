@@ -224,7 +224,12 @@ def build_world_text(
         since_tag = f"（自 {str(sit.get('since') or '')[5:16]} 起）" if sit.get("since") else ""
         lines.append(f"【当前重大事态】{sit['summary']}{since_tag}（这是眼下最要紧的前因与现状，聊天、回应与态度都照这件事来，不要淡忘或按平时闲聊对待）")
 
-    raw = [x for x in world.entries(date_text, viewer) if parse_time(x.get("start")) and parse_time(x.get("start")) <= now]
+    yday_text = (today - datetime.timedelta(days=1)).isoformat()
+    raw = [
+        x for d in (yday_text, date_text)
+        for x in world.entries(d, viewer)
+        if parse_time(x.get("start")) and parse_time(x.get("start")) <= now
+    ]
     own_now = world.current(viewer, now)
     above = own_now
     if own_now is not None:
@@ -246,7 +251,7 @@ def build_world_text(
 
     tail = merge_close(raw)[-max(2, int(recent or 12)):]
     if tail:
-        today_lines, recent_cutoff, keep_full_from = [], now - datetime.timedelta(hours=3), max(0, len(tail) - 3)
+        today_lines, has_yday, recent_cutoff, keep_full_from = [], False, now - datetime.timedelta(hours=3), max(0, len(tail) - 3)
         for idx, item in enumerate(tail):
             if above is not None and not is_event(item) and str(item.get("id")) == str(above.get("id")) and str(item.get("start")) == str(above.get("start")):
                 continue
@@ -258,13 +263,17 @@ def build_world_text(
                 continue
             if not (text := _clip_tail(_entry_text(item, now), 72 if is_old else LINE_LIMIT)):
                 continue
+            is_prev_day = str(item.get("start") or "")[:10] != date_text
+            if is_prev_day:
+                has_yday = True
             if is_event(item):
-                today_lines.append(f"- {str(item.get('start'))[11:16] if is_old else str(item.get('start'))[5:16]}（顺带）{text}")
+                hm_tag = str(item.get("start"))[5:16] if (is_prev_day or not is_old) else str(item.get("start"))[11:16]
+                today_lines.append(f"- {hm_tag}（顺带）{text}")
             else:
-                span = timeutil.span_text(item.get("start"), eff_end_str, date_prefix=not is_old)
+                span = timeutil.span_text(item.get("start"), eff_end_str, date_prefix=is_prev_day or (not is_old))
                 today_lines.append(f"- {span} {text}")
         if today_lines:
-            lines.append("你今天：")
+            lines.append("你近期（含昨晚）：" if has_yday else "你今天：")
             lines.extend(today_lines)
 
     for item in world.intentions(viewer):
@@ -288,6 +297,12 @@ def build_world_text(
             item, text = cur, _entry_text(cur, now, detail=(lvl == "detail"))
         else:
             item, text = _latest_visible([x for x in world.entries(date_text, bot) if not is_event(x)], viewer, now)
+            if item is None:
+                y_item, y_text = _latest_visible([x for x in world.entries(yday_text, bot) if not is_event(x)], viewer, now)
+                if y_item is not None:
+                    y_anchor = parse_time(y_item.get("end")) or parse_time(y_item.get("start"))
+                    if y_anchor is not None and (now - y_anchor).total_seconds() <= 8 * 3600:
+                        item, text = y_item, y_text
         if item is not None:
             lines.append(f"{label(bot) or bot}：{text}（{_when(item)}）")
 
