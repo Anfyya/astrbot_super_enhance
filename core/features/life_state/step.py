@@ -1200,9 +1200,13 @@ class LifeStep:
                 continue
             if self.world.next_after(bot, end) is not None:
                 hole = self.hole_at(bot, end, flat)
-                if hole is None:
-                    continue
-                end = hole[0]
+                if hole is not None:
+                    end = hole[0]
+                else:
+                    front = self._frontier(bot, flat)
+                    if front is None:
+                        continue
+                    end = front[0]
             moment = end - datetime.timedelta(minutes=self.lead_minutes)
             if best is None or moment < best:
                 best = moment

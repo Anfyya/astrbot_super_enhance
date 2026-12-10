@@ -1019,8 +1019,7 @@ class WorldStore:
             if st is None or st > flat:
                 continue
             en = parse_time(e.get("end")) if e.get("end") else None
-            if en is None or en > flat:
-                best = e
+            best = e if (en is None or en > flat) else None
         return best
 
     def sleep_at(self, who: str, now: datetime.datetime) -> dict[str, Any] | None:
@@ -1081,14 +1080,18 @@ class WorldStore:
 
     def next_after(self, who: str, now: datetime.datetime) -> dict[str, Any] | None:
         flat = now.replace(tzinfo=None)
-        items = self.activities(who, flat, back_days=0) + [
+        items = self.activities(who, flat, back_days=1) + [
             x for x in self.entries((flat.date() + datetime.timedelta(days=1)).isoformat(), who) if not is_event(x)
         ]
         items.sort(key=lambda x: str(x.get("start") or ""))
         for e in items:
             st = parse_time(e.get("start"))
-            if st is not None and st > flat:
-                return e
+            if st is None or st < flat - datetime.timedelta(minutes=1):
+                continue
+            en = parse_time(e.get("end")) if e.get("end") else None
+            if en is not None and en <= flat:
+                continue
+            return e
         return None
 
     def first_hole(self, who: str, after: datetime.datetime, until: datetime.datetime):
