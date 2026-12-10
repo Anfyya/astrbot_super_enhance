@@ -1,7 +1,6 @@
-"""把世界线渲染成注入给模型的那一块【世界线】。
+"""把世界线渲染成注入给模型的那一块【世界线】（静态→慢变→实时动态 KV 缓存分层）。"""
 
-只给带时间的事实，不加任何引导语。自己能看细节，别人按 seen_by 决定看细节还是 public。
-"""
+from __future__ import annotations
 
 import datetime
 import random
@@ -11,22 +10,15 @@ from astrbot.api import logger
 
 from ...common import timeutil
 from . import raw_log as raw_log_mod
-from .world import (WorldStore, detail_of, doing_text, event_text_at, is_event, is_sleep, parse_time, plan_text, progress_of, public_of, real_stop,
-                    result_text, staged_of, visible_to)
+from .scenarios import get_scenario
+from .world import (
+    WorldStore, doing_text, is_event, is_sleep, parse_time, plan_text,
+    progress_of, public_of, real_stop, result_text, staged_of, visible_to,
+)
 
 WEEKDAYS_CN = timeutil.WEEKDAYS_CN
 TAG = "【世界线】"
-
-
-# 碎条目：记录员把一句话记成一条，常常只有一两分钟。只把这种碎条连成一段，
-# 正常的时段（补写写的几十分钟一段）保持原样，免得整天被合成一条。
-FRAGMENT_MINUTES = 10
-LINE_LIMIT = 160
-# 「你接下来打算」往后看多少分钟、最多列几件
-NEXT_MINUTES = 90
-NEXT_MAX = 3
-# 主人最近那条结束（没写结束的按开始算）过了这么久，就注明之后他没再说过（分钟）
-MASTER_STALE_MINUTES = 30
+FRAGMENT_MINUTES, LINE_LIMIT, NEXT_MINUTES, NEXT_MAX, MASTER_STALE_MINUTES = 10, 160, 90, 3, 30
 
 
 # 亚托莉固定搞砸概率（0.0 关闭；补写与聊天双端共用此开关）
@@ -66,118 +58,97 @@ def roll_atri_mishap_chat(rng=None) -> str:
 
 
 def _effective_ends(items: list) -> list:
-    """每条的实际结束时刻：写了结束就用它，没写就到下一件事（顺带的不算）开始为止；后面没有就是还在进行（None）。"""
     out = []
-    for index, item in enumerate(items):
+    for idx, item in enumerate(items):
         end = parse_time(item.get("end")) if item.get("end") else None
-        if end is None:
-            later = next((x for x in items[index + 1:] if not is_event(x)), None)
-            if later is not None:
-                end = parse_time(later.get("start"))
+        if end is None and (later := next((x for x in items[idx + 1:] if not is_event(x)), None)) is not None:
+            end = parse_time(later.get("start"))
         out.append(end)
     return out
 
 
 def _clip_tail(text: str, limit: int = LINE_LIMIT) -> str:
-    """太长就留后半截（越靠后的越新）。"""
     text = str(text or "").strip()
     return text if len(text) <= limit else "…" + text[-limit:]
 
 
-def merge_close(items: list, gap_minutes: int = FRAGMENT_MINUTES) -> list:
-    """连续的碎条目（每条不超过 FRAGMENT_MINUTES 分钟、彼此相隔不超过 gap_minutes）合成一段。
+def _entry_text(item: dict | None, now: datetime.datetime, *, detail: bool = True) -> str:
+    """渲染单条世界线内容（不带时刻前缀）；detail=False 只给 public。"""
+    if not isinstance(item, dict):
+        return ""
+    if not detail:
+        return public_of(item)
+    place = str(item.get("place") or "").strip()
+    end = parse_time(item.get("end")) if item.get("end") else None
+    ongoing = (not is_event(item)) and (end is None or end > now) and not real_stop(item)
+    body = staged_of(item, now) if (ongoing and item.get("steps")) else (
+        doing_text(item) + (result_text(item) if (not ongoing and not is_event(item)) else "")
+    )
+    if place and body and not body.startswith(place) and not body.startswith("在" + place):
+        return f"在{place}，{body}"
+    return body or (f"在{place}" if place else "")
 
-    合成后：起点取第一条，结束取最后一条（最后一条还在进行就保持开口），
-    地点取最后一条写了的，内容按先后连起来、太长只留后半截。
-    顺带的事、做到一半停下的段各占一行，不和别的并（并进去时段会丢、停下的原因会和别的事搅在一起）。
-    """
+
+def merge_close(items: list, gap_minutes: int = FRAGMENT_MINUTES) -> list:
+    """连续碎条目合成一段；顺带事件与中途停下的段各占一行不合并。"""
     items = list(items or [])
-    ends = _effective_ends(items)
-    out: list = []
-    run_open = False  # out[-1] 是不是一串碎条合成的、还能接着并
-    for index, item in enumerate(items):
-        start = parse_time(item.get("start"))
-        end = ends[index]
+    ends, out, run_open = _effective_ends(items), [], False
+    for idx, item in enumerate(items):
+        start, end = parse_time(item.get("start")), ends[idx]
         if is_event(item) or real_stop(item):
-            row = dict(item)
-            row["_eff_end"] = end.strftime("%Y-%m-%d %H:%M") if end else ""
-            out.append(row)
+            out.append(dict(item, _eff_end=end.strftime("%Y-%m-%d %H:%M") if end else ""))
             run_open = False
             continue
         short = start is not None and end is not None and (end - start).total_seconds() <= FRAGMENT_MINUTES * 60
         if out and run_open and (short or end is None):
-            prev = out[-1]
-            prev_end = parse_time(prev.get("_eff_end"))
-            if (
-                str(prev.get("who")) == str(item.get("who"))
-                and prev_end is not None
-                and start is not None
-                and abs((start - prev_end).total_seconds()) <= gap_minutes * 60
-            ):
+            prev, prev_end = out[-1], parse_time(out[-1].get("_eff_end"))
+            if str(prev.get("who")) == str(item.get("who")) and prev_end and start and abs((start - prev_end).total_seconds()) <= gap_minutes * 60:
                 merged = dict(prev)
                 merged["end"] = item.get("end") or ""
                 merged["_eff_end"] = item.get("end") or (end.strftime("%Y-%m-%d %H:%M") if end else "")
                 if str(item.get("place") or "").strip():
                     merged["place"] = item.get("place")
-                # 每一截各按自己的写（中途停下的那截写成「本来要……，但……」），合成的这一行不再算停下
-                merged["doing"] = _clip_tail("；".join(
-                    x for x in (doing_text(prev), doing_text(item)) if x
-                ), 400)
+                merged["doing"] = _clip_tail("；".join(x for x in (doing_text(prev), doing_text(item)) if x), 400)
                 merged["stopped"], merged["steps"], merged["stop_why"] = False, [], ""
-                merged["result"] = "" if item.get("stopped") else item.get("result")  # 结果只算最后一截的
+                merged["result"] = "" if item.get("stopped") else item.get("result")
                 merged["public"] = item.get("public") or prev.get("public")
-                out[-1] = merged
-                run_open = end is not None
+                out[-1], run_open = merged, (end is not None)
                 continue
-        row = dict(item)
-        row["_eff_end"] = end.strftime("%Y-%m-%d %H:%M") if end else ""
-        out.append(row)
+        out.append(dict(item, _eff_end=end.strftime("%Y-%m-%d %H:%M") if end else ""))
         run_open = bool(short)
     return out
 
 
 def _when(item: dict) -> str:
-    """「11-01 09:00–10:40」或「11-01 10:40 起」：时刻一律带日期，不说今天昨天。"""
     return timeutil.span_text(item.get("start"), item.get("end"), date_prefix=True)
 
 
 def _latest_visible(items: list, viewer: str, now: datetime.datetime):
-    """viewer 能看到的、最近开始的那一条，连同他看到的文字；都看不到返回 (None, "")。"""
     for item in reversed(items):
-        moment = parse_time(item.get("start"))
-        if moment is None or moment > now:
+        m = parse_time(item.get("start"))
+        if m is None or m > now or (level := visible_to(item, viewer)) == "none":
             continue
-        level = visible_to(item, viewer)
-        if level == "none":
-            continue
-        text = event_text_at(item, now, detail=level == "detail")
-        if text:
+        if (text := _entry_text(item, now, detail=(level == "detail"))):
             return item, text
     return None, ""
 
 
 def _plan_when(item: dict, today: datetime.date) -> str:
-    """打算的「10-20」加钟点：一律写日期，不说今天明天。"""
+    del today
     day = str(item.get("date") or "")[:10]
-    word = ""
-    if day:
-        try:
-            datetime.date.fromisoformat(day)
-            word = day[5:]
-        except ValueError:
-            word = day
+    try:
+        word = day[5:] if day and datetime.date.fromisoformat(day) else ""
+    except ValueError:
+        word = day
     return " ".join(x for x in (word, str(item.get("window") or "").strip()) if x)
 
 
 def _master_text(item: dict, text: str, label, viewer: str) -> str:
-    """主人动向那一行的文字：是她们写着和主人一起的段，就写成「和你一起：……」「和丛雨一起：……」；
-    若是 who=master 且带 with 对象（且正文未点名），补齐「跟你：」「跟丛雨：」防模糊代词「她」张冠李戴。"""
     who = str(item.get("who") or "")
     if who and who != "master":
         return "和%s一起：%s" % ("你" if who == viewer else (label(who) or who), text)
     if who == "master":
-        partners = []
-        raw_names = []
+        partners, raw_names = [], []
         for x in item.get("with") or []:
             key = str(x or "").strip()
             if not key or key == "master":
@@ -192,201 +163,163 @@ def _master_text(item: dict, text: str, label, viewer: str) -> str:
     return text
 
 
-def build_world_text(
-    world: WorldStore,
-    viewer: str,
-    now: datetime.datetime,
-    label,
-    recent: int = 12,
-    elsewhere: list | None = None,
-    scene: str = "",
-) -> str:
-    """拼出【世界线】块；viewer 是当前机器人的平台 id。
+def _master_status_line(world: WorldStore, viewer: str, now: datetime.datetime, label) -> str:
+    today, date_text = now.date(), now.date().isoformat()
+    master_cur = world.current("master", now)
+    if master_cur is not None and is_sleep(master_cur) and not master_cur.get("end"):
+        desc = _entry_text(master_cur, now, detail=True) or (master_cur.get("place") or "睡觉")
+        hm = str(master_cur.get("start") or "")[11:16] or timeutil.day_hm(master_cur.get("start"))
+        return f"主人：{desc}（{hm} 入睡，还在睡）"
 
-    elsewhere：主人最近在别的机器人那边的聊天 [(机器人, 第一句时刻, 最后一句时刻)]。
-    """
-    # 世界线里的时间都不带时区，统一口径免得比较报错
+    masters = world.master_trail(date_text)
+    y_masters = world.master_trail((today - datetime.timedelta(days=1)).isoformat())
+    item, text = _latest_visible(masters, viewer, now)
+    used_yday = False
+    if item is None:
+        yi, yt = _latest_visible(y_masters, viewer, now)
+        if yi is not None:
+            ya = parse_time(yi.get("end")) if yi.get("end") else parse_time(yi.get("start"))
+            if ya is not None and (now - ya).total_seconds() <= 8 * 3600:
+                item, text, masters, used_yday = yi, yt, y_masters, True
+    if item is None:
+        return f"主人：{date_text[5:]} 还没说过他自己在哪、在干什么"
+
+    is_m = str(item.get("who") or "") == "master"
+    moment = is_event(item) or (is_m and not item.get("end") and not str(item.get("place") or "").strip())
+    if is_m and is_sleep(item) and not item.get("end"):
+        hm = timeutil.day_hm(item.get("start")) if used_yday else (str(item.get("start") or "")[11:16] or timeutil.day_hm(item.get("start")))
+        line = f"主人：{_master_text(item, text, label, viewer)}（{hm} 入睡，还在睡）"
+    else:
+        if used_yday:
+            st_s, en_raw = timeutil.day_hm(item.get("start")), str(item.get("end") or "")
+            when_s = st_s if (moment or not en_raw) else f"{st_s}–{en_raw[11:16]}"
+        else:
+            when_s = str(item.get("start"))[11:16] if moment else _when(item)
+        line = f"主人：{_master_text(item, text, label, viewer)}（{when_s}）"
+    if not str(item.get("place") or "").strip():
+        trail = masters if used_yday else (y_masters + masters)
+        where, _ = _latest_visible([x for x in trail if str(x.get("place") or "").strip()], viewer, now)
+        if where is not None:
+            line += f"；最后说在{where.get('place')}（{timeutil.day_hm(where.get('start'))}）"
+    anchor = parse_time(item.get("end")) if item.get("end") else parse_time(item.get("start"))
+    if item.get("end") and anchor is not None and now - anchor > datetime.timedelta(minutes=MASTER_STALE_MINUTES):
+        line += "；这之后他没再说过自己在哪、在干什么"
+    return line
+
+
+def build_world_text(
+    world: WorldStore, viewer: str, now: datetime.datetime, label,
+    recent: int = 12, elsewhere: list | None = None, scene: str = "",
+) -> str:
+    """拼出【世界线】实时动态块；viewer 是当前机器人的平台 id。"""
     now = now.replace(tzinfo=None)
-    today = now.date()
-    date_text = today.isoformat()
-    day_tag = world.arrived_day_tag(now) if hasattr(world, "arrived_day_tag") else ""
-    week_part = "%s，%s" % (WEEKDAYS_CN[now.weekday()], day_tag) if day_tag else WEEKDAYS_CN[now.weekday()]
-    lines = [
-        "%s现在 %s %s（%s）" % (TAG, date_text, now.strftime("%H:%M"), week_part)
-    ]
+    today, date_text = now.date(), now.date().isoformat()
+    eff_scene = str(scene or (world.home_at(now) if hasattr(world, "home_at") else "") or "").strip()
+    day_tag = ""
+    if hasattr(world, "arrived_day_tag") and eff_scene:
+        try:
+            day_tag = world.arrived_day_tag(eff_scene, today)
+        except TypeError:
+            day_tag = world.arrived_day_tag(now)
+    week_part = f"{WEEKDAYS_CN[now.weekday()]}，{day_tag}" if day_tag else WEEKDAYS_CN[now.weekday()]
+    lines = [f"{TAG}现在 {date_text} {now.strftime('%H:%M')}（{week_part}）"]
+
     sit = world.active_situation() if hasattr(world, "active_situation") else None
     if sit and sit.get("summary"):
-        since_tag = ("（自 %s 起）" % str(sit.get("since") or "")[5:16]) if sit.get("since") else ""
-        lines.append(
-            "【当前重大事态】%s%s（这是眼下最要紧的前因与现状，聊天、回应与态度都照这件事来，不要淡忘或按平时闲聊对待）"
-            % (sit["summary"], since_tag)
-        )
+        since_tag = f"（自 {str(sit.get('since') or '')[5:16]} 起）" if sit.get("since") else ""
+        lines.append(f"【当前重大事态】{sit['summary']}{since_tag}（这是眼下最要紧的前因与现状，聊天、回应与态度都照这件事来，不要淡忘或按平时闲聊对待）")
 
-    raw = [x for x in world.entries(date_text, viewer)
-           if parse_time(x.get("start")) and parse_time(x.get("start")) <= now]
-    # 「你现在」= 覆盖此刻的那段事（顺带的事不算），带上做到百分之几；
-    # 分了步的只给到正在做的那步，后面的和结局不给
+    raw = [x for x in world.entries(date_text, viewer) if parse_time(x.get("start")) and parse_time(x.get("start")) <= now]
     own_now = world.current(viewer, now)
-    above = own_now  # 上面「你现在 / 你最近」已经写了的那段，下面「你今天」不再重复
+    above = own_now
     if own_now is not None:
-        # 闲着的不算进度
         pct = None if own_now.get("idle") else progress_of(own_now, now)
-        lines.append("你现在：%s（%s%s）" % (
-            event_text_at(own_now, now) or "（没写）", _when(own_now), "，做了 %d%%" % pct if pct is not None else ""))
-    else:
-        last = world.last_activity(viewer, now)
+        lines.append("你现在：%s（%s%s）" % (_entry_text(own_now, now) or "（没写）", _when(own_now), f"，做了 {pct}%" if pct is not None else ""))
+    elif (last := world.last_activity(viewer, now)) is not None:
         above = last
-        if last is not None:
-            lines.append("你最近：%s（%s）" % (event_text_at(last, now) or "（没写）", _when(last)))
+        lines.append(f"你最近：{_entry_text(last, now) or '（没写）'}（{_when(last)}）")
 
-    # 接下来排好的几件（只给先后和事名、不给钟点，也不给步骤和结局）：
-    # 免得她把后面的事说成已经做了，也免得她像报日程表一样按点报时间。
-    upcoming = []
-    for day in (today, today + datetime.timedelta(days=1)):
-        for item in world.entries(day.isoformat(), viewer):
-            start = parse_time(item.get("start"))
-            if start is None or start <= now or start > now + datetime.timedelta(minutes=NEXT_MINUTES):
-                continue
-            if is_event(item) or item.get("idle"):
-                continue
-            upcoming.append(item.get("doing") or item.get("place") or "")
+    upcoming = [
+        item.get("doing") or item.get("place") or ""
+        for day in (today, today + datetime.timedelta(days=1))
+        for item in world.entries(day.isoformat(), viewer)
+        if not is_event(item) and not item.get("idle")
+        and (st := parse_time(item.get("start"))) is not None and now < st <= now + datetime.timedelta(minutes=NEXT_MINUTES)
+    ]
     if upcoming:
-        # 2026-11-09 起写成「打算」：原来写「接下来（还没做）」，她当成定好的事，主人一问就护着它、
-        # 抠规矩字眼跟主人争（11-09 18:07 亚托莉「不许捞，我只是把碗搁在船板边上」）。
-        lines.append("你接下来打算：%s（只是打算，还没做，不一定会做；跟主人说的对不上，就照主人说的来，别拿它跟主人争）"
-                     % "；".join(upcoming[:NEXT_MAX]))
+        lines.append("你接下来打算：%s（只是打算，还没做，不一定会做；跟主人说的对不上，就照主人说的来，别拿它跟主人争）" % "；".join(upcoming[:NEXT_MAX]))
 
     tail = merge_close(raw)[-max(2, int(recent or 12)):]
     if tail:
-        today_lines = []
-        recent_cutoff = now - datetime.timedelta(hours=3)
-        keep_full_from = max(0, len(tail) - 3)
+        today_lines, recent_cutoff, keep_full_from = [], now - datetime.timedelta(hours=3), max(0, len(tail) - 3)
         for idx, item in enumerate(tail):
-            if above is not None and not is_event(item) and (
-                str(item.get("id")) == str(above.get("id")) and str(item.get("start")) == str(above.get("start"))
-            ):
-                continue  # 上面已经写过，同一段写两遍会被当成要特别提的事，一遍遍挂在嘴边
+            if above is not None and not is_event(item) and str(item.get("id")) == str(above.get("id")) and str(item.get("start")) == str(above.get("start")):
+                continue
             going = own_now is not None and str(item.get("id")) == str(own_now.get("id"))
             eff_end_str = item.get("end") or item.get("_eff_end") or ""
             ended = parse_time(eff_end_str) if eff_end_str else None
-            is_old_done = (not going) and (idx < keep_full_from) and (ended is not None and ended <= recent_cutoff)
-            if is_old_done and item.get("idle") and not item.get("asked"):
+            is_old = (not going) and (idx < keep_full_from) and (ended is not None and ended <= recent_cutoff)
+            if is_old and item.get("idle") and not item.get("asked"):
                 continue
-            limit = 72 if is_old_done else LINE_LIMIT
-            text = _clip_tail(event_text_at(item, now), limit)
-            if text:
-                if is_event(item):
-                    hm_tag = str(item.get("start"))[11:16] if is_old_done else str(item.get("start"))[5:16]
-                    today_lines.append("- %s（顺带）%s" % (hm_tag, text))
-                    continue
-                # 没写结束的那条到下一条开始为止；只有最后一条才算「起」
-                shown = dict(item, end=eff_end_str)
-                span = timeutil.span_text(shown.get("start"), shown.get("end"), date_prefix=not is_old_done)
-                today_lines.append("- %s %s" % (span, text))
+            if not (text := _clip_tail(_entry_text(item, now), 72 if is_old else LINE_LIMIT)):
+                continue
+            if is_event(item):
+                today_lines.append(f"- {str(item.get('start'))[11:16] if is_old else str(item.get('start'))[5:16]}（顺带）{text}")
+            else:
+                span = timeutil.span_text(item.get("start"), eff_end_str, date_prefix=not is_old)
+                today_lines.append(f"- {span} {text}")
         if today_lines:
             lines.append("你今天：")
             lines.extend(today_lines)
 
     for item in world.intentions(viewer):
-        tags = []
-        if "master" in (item.get("with") or []):
-            tags.append("和主人一起")
-        when = _plan_when(item, today)
-        if when:
-            tags.append(when)
+        tags = (["和主人一起"] if "master" in (item.get("with") or []) else []) + ([w] if (w := _plan_when(item, today)) else [])
         if item.get("now_at"):
-            tags.append("%s 答应了现在就去" % timeutil.day_hm(item.get("now_at")))
-        # 只给要做的事；怎么说起的（why，老打算是末尾带钟点的括号）不给她看，不然一遍遍提醒她当时的事
-        lines.append("你说过的打算：%s%s" % (plan_text(item), "（%s）" % "，".join(tags) if tags else ""))
-    eff_scene = str(scene or world.home_at(now) or "").strip()
-    for item in world.constraints(viewer, active_only=True, scene=eff_scene):
-        lines.append("主人定的规矩：%s（%s 起%s）" % (
-            item.get("text"),
-            str(item.get("since") or "")[5:16],
-            "，%s" % item.get("until") if item.get("until") else "",
-        ))
+            tags.append(f"{timeutil.day_hm(item.get('now_at'))} 答应了现在就去")
+        lines.append("你说过的打算：%s%s" % (plan_text(item), f"（{'，'.join(tags)}）" if tags else ""))
 
-    for bot in world.known_bots(exclude=viewer):
-        name = label(bot) or bot
-        cur = world.current(bot, now)
-        if cur is not None and visible_to(cur, viewer) != "none":
-            item = cur
-            text = event_text_at(cur, now, detail=visible_to(cur, viewer) == "detail")
-        else:
-            item, text = _latest_visible(
-                [x for x in world.entries(date_text, bot) if not is_event(x)], viewer, now)
-        if item is not None:
-            lines.append("%s：%s（%s）" % (name, text, _when(item)))
-
-    # 主人的动向：优先看此刻是否处于未结束的睡眠段（含跨夜入睡）；否则读今日动向
-    master_cur = world.current("master", now)
-    if master_cur is not None and is_sleep(master_cur) and not master_cur.get("end"):
-        sleep_desc = event_text_at(master_cur, now, detail=True) or (
-            master_cur.get("place") or "睡觉"
-        )
-        sleep_hm = str(master_cur.get("start") or "")[11:16] or timeutil.day_hm(master_cur.get("start"))
-        lines.append("主人：%s（%s 入睡，还在睡）" % (sleep_desc, sleep_hm))
-    else:
-        masters = world.master_trail(date_text)
-        item, text = _latest_visible(masters, viewer, now)
-        yday_text = (today - datetime.timedelta(days=1)).isoformat()
-        y_masters = world.master_trail(yday_text)
-        used_yesterday = False
-        if item is None:
-            y_item, y_text = _latest_visible(y_masters, viewer, now)
-            if y_item is not None:
-                y_anchor = parse_time(y_item.get("end")) if y_item.get("end") else parse_time(y_item.get("start"))
-                if y_anchor is not None and (now - y_anchor).total_seconds() <= 8 * 3600:
-                    item, text = y_item, y_text
-                    masters = y_masters
-                    used_yesterday = True
-        if item is not None:
-            moment = is_event(item) or (
-                str(item.get("who") or "") == "master" and not item.get("end") and not str(item.get("place") or "").strip())
-            if str(item.get("who") or "") == "master" and is_sleep(item) and not item.get("end"):
-                sleep_hm = timeutil.day_hm(item.get("start")) if used_yesterday else (str(item.get("start") or "")[11:16] or timeutil.day_hm(item.get("start")))
-                line = "主人：%s（%s 入睡，还在睡）" % (_master_text(item, text, label, viewer), sleep_hm)
-            else:
-                if used_yesterday:
-                    st_s = timeutil.day_hm(item.get("start"))
-                    en_raw = str(item.get("end") or "")
-                    when_s = st_s if (moment or not en_raw) else ("%s–%s" % (st_s, en_raw[11:16]))
-                else:
-                    when_s = str(item.get("start"))[11:16] if moment else _when(item)
-                line = "主人：%s（%s）" % (_master_text(item, text, label, viewer), when_s)
-            if not str(item.get("place") or "").strip():
-                search_trail = masters if used_yesterday else (y_masters + masters)
-                placed = [x for x in search_trail if str(x.get("place") or "").strip()]
-                where, _text = _latest_visible(placed, viewer, now)
-                if where is not None:
-                    line += "；最后说在%s（%s）" % (where.get("place"), timeutil.day_hm(where.get("start")))
-            anchor = parse_time(item.get("end")) if item.get("end") else parse_time(item.get("start"))
-            if item.get("end") and anchor is not None and now - anchor > datetime.timedelta(minutes=MASTER_STALE_MINUTES):
-                line += "；这之后他没再说过自己在哪、在干什么"
-            lines.append(line)
-        else:
-            lines.append("主人：%s 还没说过他自己在哪、在干什么" % date_text[5:])
-    # 主人在别的机器人那边聊着（只给从几点起、和谁、最近一句几点，不给说了什么）
-    # 2026-12-01：不对丛雨注入此条，避免无端触发吃醋与跨会话记账；亚托莉照旧。
-    for bot, first, last in elsewhere or []:
-        if viewer == "napcat":
+    for item in world.constraints(viewer, active_only=True):
+        c_scene = str(item.get("scene") or "").strip()
+        if c_scene and eff_scene and c_scene != eff_scene:
             continue
-        lines.append("主人 %s 起在和%s聊天，最近一句是 %s" % (
-            first.strftime("%m-%d %H:%M"), label(bot) or bot, last.strftime("%m-%d %H:%M")))
-    # 主人说过的他自己之后的安排（只给听到的人看；过了那天程序自己撤）
+        until_s = f"，{item.get('until')}" if item.get("until") else ""
+        lines.append(f"主人定的规矩：{item.get('text')}（{str(item.get('since') or item.get('created') or '')[5:16]} 起{until_s}）")
+
+    for bot in world.known_bots():
+        if bot == viewer:
+            continue
+        cur = world.current(bot, now)
+        if cur is not None and (lvl := visible_to(cur, viewer)) != "none":
+            item, text = cur, _entry_text(cur, now, detail=(lvl == "detail"))
+        else:
+            item, text = _latest_visible([x for x in world.entries(date_text, bot) if not is_event(x)], viewer, now)
+        if item is not None:
+            lines.append(f"{label(bot) or bot}：{text}（{_when(item)}）")
+
+    lines.append(_master_status_line(world, viewer, now, label))
+    for bot, first, last in (elsewhere or []):
+        if viewer != "napcat":
+            lines.append(f"主人 {first.strftime('%m-%d %H:%M')} 起在和{label(bot) or bot}聊天，最近一句是 {last.strftime('%m-%d %H:%M')}")
     for plan in world.intentions("master"):
         heard = [str(x) for x in (plan.get("heard_by") or [])]
-        if heard and viewer not in heard:
-            continue
-        when = _plan_when(plan, today)
-        lines.append("主人说过他要：%s%s" % (plan_text(plan), "（%s）" % when if when else ""))
-
+        if not heard or viewer in heard:
+            when = _plan_when(plan, today)
+            lines.append("主人说过他要：%s%s" % (plan_text(plan), f"（{when}）" if when else ""))
     return "\n".join(lines)
 
-# ---------- 服务层：世界线与主动消息状态 ----------
+
+# ---------- 服务层：静态 / 动态拆分（KV 缓存分层） ----------
+
+def _safe_append(blocks: list[str], name: str, fn) -> None:
+    try:
+        if (val := fn()):
+            blocks.append(val)
+    except Exception:
+        logger.warning("[super_enhance/life] %s注入失败", name, exc_info=True)
+
 
 def split_world_text(service, bot: str, now: datetime.datetime) -> tuple[str, str]:
-    """拆分聊天注入为（静态/天级进 system_prompt，动态现场进 extra_user_content_parts），提高前缀缓存命中率。"""
+    """拆分为（静态/天级进 system_prompt，动态现场进 extra_user_content_parts），严格保持静态→慢变→实时动态。"""
     try:
         recent = int(service.cfg.get("world_inject_recent", 12) or 12)
     except Exception:
@@ -394,160 +327,100 @@ def split_world_text(service, bot: str, now: datetime.datetime) -> tuple[str, st
     elsewhere = []
     try:
         tz = service.timezone
-        for other, first, last in raw_log_mod.master_chats_elsewhere(service, bot, now):
-            elsewhere.append((other, datetime.datetime.fromtimestamp(first, tz), datetime.datetime.fromtimestamp(last, tz)))
+        elsewhere = [
+            (o, datetime.datetime.fromtimestamp(f, tz), datetime.datetime.fromtimestamp(l, tz))
+            for o, f, l in raw_log_mod.master_chats_elsewhere(service, bot, now)
+        ]
     except Exception:
         logger.warning("[super_enhance/life] 查主人在别处的聊天失败", exc_info=True)
+
+    scene = str(service.cfg.get("world_home") or "").strip()
     try:
         service.things.view(now)
-        scene = str(service.cfg.get("world_home") or "").strip()
-        head = build_world_text(
-            service.world, bot, now, service.bots.label_for,
-            recent=recent, elsewhere=elsewhere, scene=scene,
-        )
+    except Exception:
+        logger.warning("[super_enhance/life] 存货视图预热失败，继续渲染世界线", exc_info=True)
+    try:
+        head = build_world_text(service.world, bot, now, service.bots.label_for, recent=recent, elsewhere=elsewhere, scene=scene)
     except Exception:
         logger.warning("[super_enhance/life] 世界线渲染失败", exc_info=True)
         head = ""
 
-    static_blocks: list[str] = []
-    dynamic_blocks: list[str] = []
+    static_blocks, dynamic_blocks = [], []
     bot_label = service.bots.label_for(bot) or ""
-    # 静态块严格按「100% 永久静态 → 配置级静态 → 极少变更 → 每日 0 点变」排列，最大化 KV 前缀缓存（且私聊/主动共享前缀）
     companion = getattr(service, "companionship", None)
+
+    # 1. 静态层：永久静态 → 配置级静态 → 极少变更 → 天级静态
     if companion is not None:
-        from .companionship import LIVING_NOTE
+        from .decisions import LIVING_NOTE
         static_blocks.append(LIVING_NOTE)
     if head:
-        # 她们住的这一带有哪些地方（固定事实那份地图，补写、记录员也照它写）
         static_blocks.append(map_text(service.cfg))
-        if str(service.cfg.get("world_home") or "").strip() == "海边小镇" and getattr(service, "money", None) is not None:
+        if scene == "海边小镇" and getattr(service, "money", None) is not None:
             static_blocks.append(service.money.chat_static_rules())
         static_blocks.extend((
-            NO_REPEAT_NOTE,
-            AI_VOICE_NOTES.get(bot_label, AI_VOICE_NOTE),
-            VARIETY_NOTE,
-            SHARED_FACT_NOTE,
-            SLEEP_NOTE,
-            VOICE_NOTES.get(bot_label, ""),
-            AFTER_VOICE_NOTES.get(bot_label, ""),
+            NO_REPEAT_NOTE, AI_VOICE_NOTES.get(bot_label, AI_VOICE_NOTE), VARIETY_NOTE,
+            SHARED_FACT_NOTE, SLEEP_NOTE, VOICE_NOTES.get(bot_label, ""), AFTER_VOICE_NOTES.get(bot_label, ""),
         ))
     static_blocks.append(VIEW_NOTE)
     if head:
-        static_blocks.append(
-            OUTFIT_STATIC_SEASIDE
-            if str(service.cfg.get("world_home") or "").strip() == "海边小镇"
-            else OUTFIT_STATIC_GENERIC
-        )
-        try:
-            static_blocks.append(service.world.arrived_static_text(now))
-        except Exception:
-            logger.warning("[super_enhance/life] 搬家背景注入失败", exc_info=True)
-    try:
-        static_blocks.append(service._ability_text(bot))
-    except Exception:
-        logger.warning("[super_enhance/life] 能力清单注入失败", exc_info=True)
+        static_blocks.append(OUTFIT_STATIC_SEASIDE if scene == "海边小镇" else OUTFIT_STATIC_GENERIC)
+        _safe_append(static_blocks, "搬家背景", lambda: service.world.arrived_static_text(scene, now))
+    _safe_append(static_blocks, "能力清单", lambda: service._ability_text(bot))
 
-    # 动态部分严格按「周/天级 → 半天/小时级 → 轮级 → 分钟级实时天气与当前世界线」排列
+    # 2. 动态层：周/天级 → 半天/小时级 → 轮级 → 分钟级实时天气与当前世界线
     if head and getattr(service, "frame_store", None) is not None:
-        try:
+        def _prog():
             from .variety import chat_progress_summary
             lbl_map = {b: (service.bots.label_for(b) or b) for b in service.enabled_bots()}
-            prog_txt = chat_progress_summary(
-                service.world,
-                service.frame_store.load(),
-                now.date().isoformat(),
-                labels=lbl_map,
-                archive=getattr(service, "frame_archive", None),
-                now_dt=now.replace(tzinfo=None),
+            return chat_progress_summary(
+                service.world, service.frame_store.load(), now.date().isoformat(),
+                labels=lbl_map, archive=getattr(service, "frame_archive", None), now_dt=now.replace(tzinfo=None),
             )
-            if prog_txt:
-                dynamic_blocks.append(prog_txt)
-        except Exception:
-            logger.warning("[super_enhance/life] 地点与手艺近况注入失败", exc_info=True)
-    try:
-        dynamic_blocks.append(service._training_text(bot, now))
-    except Exception:
-        logger.warning("[super_enhance/life] 在练的事注入失败", exc_info=True)
-    try:
-        dynamic_blocks.append(service._promise_text(bot, now))
-    except Exception:
-        logger.warning("[super_enhance/life] 约定注入失败", exc_info=True)
+        _safe_append(dynamic_blocks, "地点与手艺近况", _prog)
+    _safe_append(dynamic_blocks, "在练的事", lambda: service._training_text(bot, now))
+    _safe_append(dynamic_blocks, "约定", lambda: service._promise_text(bot, now))
     if head:
-        try:
-            dynamic_blocks.append(outfit_now_text(service, bot, now))
-        except Exception:
-            logger.warning("[super_enhance/life] 穿搭注入失败", exc_info=True)
-        try:
-            dynamic_blocks.append(supply_now_text(service, now))
-        except Exception:
-            logger.warning("[super_enhance/life] 电和补给注入失败", exc_info=True)
+        _safe_append(dynamic_blocks, "穿搭", lambda: outfit_now_text(service, bot, now))
+        _safe_append(dynamic_blocks, "电和补给", lambda: supply_now_text(service, now))
     if companion is not None:
         dynamic_blocks.append(companion.safe("render", bot, now, default=""))
     if head:
-        if str(service.cfg.get("world_home") or "").strip() == "海边小镇" and getattr(service, "money", None) is not None:
-            try:
+        if scene == "海边小镇" and getattr(service, "money", None) is not None:
+            def _money():
                 service.money.archive_settled(now, service.world)
-                dynamic_blocks.append(service.money.chat_now_text(now, service.world, bot, service.bots.label_for))
-            except Exception:
-                logger.warning("[super_enhance/life] 账面余额注入失败", exc_info=True)
-        try:
-            dynamic_blocks.append(mood_now_text(service, bot, now))
-        except Exception:
-            logger.warning("[super_enhance/life] 心情注入失败", exc_info=True)
-    if companion is not None:
-        try:
-            bots = service.enabled_bots() if hasattr(service, "enabled_bots") else None
-            dynamic_blocks.append(companion.safe("render_master_mood_chat", bot, now, bots=bots, default=""))
-        except Exception:
-            logger.warning("[super_enhance/life] 主人情绪注入失败", exc_info=True)
-    if head:
-        try:
-            dynamic_blocks.append(weather_now_text(service, now, bot=bot))
-        except Exception:
-            logger.warning("[super_enhance/life] 天气注入失败", exc_info=True)
+                return service.money.chat_now_text(now, service.world, bot, service.bots.label_for)
+            _safe_append(dynamic_blocks, "账面余额", _money)
+        _safe_append(dynamic_blocks, "心情", lambda: mood_now_text(service, bot, now))
+        _safe_append(dynamic_blocks, "天气", lambda: weather_now_text(service, now, bot=bot))
     dynamic_blocks.append(head)
     if head and bot_label == "亚托莉":
         mishap_line = roll_atri_mishap_chat()
         if mishap_line:
             dynamic_blocks.append(mishap_line)
-    return (
-        "\n".join(x for x in static_blocks if x),
-        "\n".join(x for x in dynamic_blocks if x),
-    )
+    return ("\n".join(x for x in static_blocks if x), "\n".join(x for x in dynamic_blocks if x))
 
 
 def world_text(service, bot: str, now: datetime.datetime) -> str:
-    """live 时给模型的【世界线】完整文本（静态前、动态后；供脚本或非拆分场景调用）。"""
-    static_text, dynamic_text = split_world_text(service, bot, now)
-    return "\n".join(x for x in (static_text, dynamic_text) if x)
+    s, d = split_world_text(service, bot, now)
+    return "\n".join(x for x in (s, d) if x)
 
-_SEASIDE_HOME_TOKENS = (
-    "船屋", "船舱", "砖炕", "火炕", "矮桌", "柴炉", "炭炉",
-    "小灶台", "储物舱", "吊床", "地铺", "船头甲板", "舱门", "海图书桌", "靠海书桌",
-)
 
+# ---------- 地点分区与实时温湿气味 ----------
 
 def _is_outside_place(place: str, at_home, home: str) -> bool:
-    """优先读结构化 at_home；仅当历史/记录员遗漏 at_home=None 且在海边小镇时，按地点是否指向船屋判断外出。"""
+    """是否已离开住处外出（走 scenarios.get_scenario(home).zones；甲板/院子仍属在家）。"""
     if at_home is False:
         return True
-    if at_home is True:
+    if at_home is True or not str(place or "").strip():
         return False
-    p = str(place or "").strip()
-    if not p:
-        return False
-    if home == "海边小镇":
-        return not any(k in p for k in _SEASIDE_HOME_TOKENS)
-    return False
+    return get_scenario(home).zones.classify(str(place).strip(), at_home=None) in ("away", "route")
 
 
 def _cabin_zone_of(place: str, *, sleeping: bool = False) -> str:
-    """根据当前地点判定船舱内热区：kang / near_wood / near_charcoal / far / mid。
-    仅明确在砖炕/火炕上才归 kang；通用睡觉段（未写明在炕上）按船舱地铺/中段 mid 算；柴炉与小灶台分属独立温区。"""
     p = str(place or "")
     if any(k in p for k in ("地铺", "地板", "吊床")):
         return "mid"
-    if any(k in p for k in ("炕",)):
+    if "炕" in p:
         return "kang"
     if sleeping:
         return "mid"
@@ -561,126 +434,73 @@ def _cabin_zone_of(place: str, *, sleeping: bool = False) -> str:
 
 
 def _local_cabin_temp_line(place: str, th: dict, *, sleeping: bool = False, _deg=str) -> str:
-    """只生成她此刻所处那一个船舱位置的单点温度与简要状态，不列其他区域温度。"""
-    zone = _cabin_zone_of(place, sleeping=sleeping)
-    loc = place or "船屋·船舱"
-    mode = th.get("mode", "cold")
-    stove = th.get("stove", "")
+    zone, loc = _cabin_zone_of(place, sleeping=sleeping), (place or "船屋·船舱")
+    mode, stove = th.get("mode", "cold"), th.get("stove", "")
     wood_mode = th.get("wood_mode") or (mode if stove == "wood" else "cold")
-    charcoal_mode = th.get("charcoal_mode") or (mode if stove == "charcoal" else "cold")
+    char_mode = th.get("charcoal_mode") or (mode if stove == "charcoal" else "cold")
     d_kang = float(th.get("kang_delta") or 0.0)
 
     if zone == "kang":
-        if wood_mode == "burning":
-            hint = "（铁桶柴炉正烧着，砖炕%s）" % ("已烧透暖和" if d_kang >= 10.0 else ("渐渐烘暖" if d_kang >= 4.0 else "热气还没全透上来"))
-        elif d_kang >= 2.0:
-            hint = "（砖炕里还留着柴炉余温）"
-        else:
-            hint = "（砖炕已凉）" if float(th.get("kang") or 0.0) <= 13.0 else ""
-        return "你此刻在%s，砖炕炕面温度约 %s 度%s。" % (loc, _deg(th["kang"]), hint)
-
+        hint = ("（铁桶柴炉正烧着，砖炕%s）" % ("已烧透暖和" if d_kang >= 10.0 else ("渐渐烘暖" if d_kang >= 4.0 else "热气还没全透上来"))
+                if wood_mode == "burning" else ("（砖炕里还留着柴炉余温）" if d_kang >= 2.0 else ("（砖炕已凉）" if float(th.get("kang") or 0.0) <= 13.0 else "")))
+        return f"你此刻在{loc}，砖炕炕面温度约 {_deg(th['kang'])} 度{hint}。"
     if zone == "near_wood":
         t_val = float(th.get("near_wood", th["near"]))
-        if wood_mode == "burning":
-            hint = "（铁桶柴炉正烧着）"
-        elif wood_mode == "cooling":
-            hint = "（柴炉刚停火，炉边还留着余温）"
-        else:
-            hint = "（铁桶柴炉没点，已凉透）" if t_val <= 12.0 else ""
-        return "你此刻在%s，炉边温度约 %s 度%s。" % (loc, _deg(t_val), hint)
-
+        hint = "（铁桶柴炉正烧着）" if wood_mode == "burning" else ("（柴炉刚停火，炉边还留着余温）" if wood_mode == "cooling" else ("（铁桶柴炉没点，已凉透）" if t_val <= 12.0 else ""))
+        return f"你此刻在{loc}，炉边温度约 {_deg(t_val)} 度{hint}。"
     if zone == "near_charcoal":
         t_val = float(th.get("near_charcoal", th["mid"]))
-        if charcoal_mode == "burning":
-            hint = "（小炭炉正烧着）"
-        elif charcoal_mode == "cooling":
-            hint = "（小炭炉刚停火，灶边留着余温）"
-        elif wood_mode == "burning":
-            hint = "（小炭炉没点，只借着舱里铁桶柴炉的一点暖气）"
-        else:
-            hint = "（小炭炉没点，灶边偏凉）" if t_val <= 12.0 else ""
-        return "你此刻在%s，灶台边温度约 %s 度%s。" % (loc, _deg(t_val), hint)
-
+        hint = ("（小炭炉正烧着）" if char_mode == "burning" else "（小炭炉刚停火，灶边留着余温）" if char_mode == "cooling"
+                else "（小炭炉没点，只借着舱里铁桶柴炉的一点暖气）" if wood_mode == "burning" else ("（小炭炉没点，灶边偏凉）" if t_val <= 12.0 else ""))
+        return f"你此刻在{loc}，灶台边温度约 {_deg(t_val)} 度{hint}。"
     if zone == "far":
-        return "你此刻在%s，身边温度约 %s 度。" % (loc, _deg(th["far"]))
-
-    if mode == "burning" and stove == "wood":
-        hint = "（铁桶柴炉正烧着）"
-    elif mode == "cooling":
-        hint = "（炉火刚停正在转凉）"
-    elif float(th["mid"]) <= 12.0:
-        hint = "（未生柴炉，屋里偏凉）"
-    else:
-        hint = ""
-    return "你此刻在%s，舱内温度约 %s 度%s。" % (loc, _deg(th["mid"]), hint)
+        return f"你此刻在{loc}，身边温度约 {_deg(th['far'])} 度。"
+    hint = "（铁桶柴炉正烧着）" if (mode == "burning" and stove == "wood") else ("（炉火刚停正在转凉）" if mode == "cooling" else ("（未生柴炉，屋里偏凉）" if float(th["mid"]) <= 12.0 else ""))
+    return f"你此刻在{loc}，舱内温度约 {_deg(th['mid'])} 度{hint}。"
 
 
 def weather_now_text(service, now: datetime.datetime, bot: str = "") -> str:
-    """此刻外头的天气现象，以及她当前所在那一个位置的唯一实时温度（不给多余温度）。"""
+    """此刻外头天气与她当前所在位置的唯一实时温度（复用 weather.make_weather_lookup）。"""
     from . import weather as weather_mod
-    seeds = service.seed_log.load() or {}
-    known = sorted(k for k, v in seeds.items() if isinstance(v, dict) and v.get("weather"))
-
-    def text_of(day):
-        key = day.isoformat()
-        if key == "2026-11-17" and key not in seeds and str(service.cfg.get("world_home") or "").strip() == "海边小镇":
-            return "北风寒潮南下，一夜间急转成「寒风」"
-        older = [k for k in known if k <= key]
-        return str(seeds[older[-1]]["weather"]) if older else "多云"
 
     home = str(service.cfg.get("world_home") or "").strip() or "穗织"
-    flat = now.replace(tzinfo=None)
-    world = getattr(service, "world", None)
+    text_of = weather_mod.make_weather_lookup(service.seed_log, home)
+    flat, world = now.replace(tzinfo=None), getattr(service, "world", None)
     th = weather_mod.cabin_temp_info(flat, world, text_of, home)
     cur = (world.current(bot, flat) or world.last_activity(bot, flat)) if (world is not None and bot) else None
-    place = str((cur or {}).get("place") or "").strip()
-    at_home = None if cur is None else cur.get("at_home")
-    sleeping = bool(cur is not None and is_sleep(cur))
-
-    # 在外头或船屋室外（甲板/船头/船顶/船篷/船舷且不含「舱」）只给当前屋外温度
-    is_deck_out = bool(place) and "舱" not in place and any(k in place for k in ("甲板", "船头", "船顶", "船篷", "船舷"))
-    outdoors = _is_outside_place(place, at_home, home) or is_deck_out
+    place, at_home, sleeping = str((cur or {}).get("place") or "").strip(), (None if cur is None else cur.get("at_home")), bool(cur and is_sleep(cur))
+    outdoors = get_scenario(home).zones.is_outside_place(place, at_home=at_home)
 
     sky_wind = weather_mod.sky_wind_text(flat, text_of, home)
     if home == "海边小镇":
         try:
             from . import tide as tide_mod
-            t_txt = tide_mod.tide_now_text(flat, home)
-            if t_txt:
-                sky_wind = sky_wind + "，" + t_txt
+            if (t_txt := tide_mod.tide_now_text(flat, home)):
+                sky_wind += "，" + t_txt
         except Exception:
             pass
-    out_deg = weather_mod._deg(th["outdoor"])
-    feels_deg = weather_mod._deg(th["feels"])
-    out_str = "约 %s 度" % out_deg + ("（体感 %s 度）" % feels_deg if th["outdoor"] - th["feels"] >= 1.5 else "")
+    out_str = f"约 {weather_mod._deg(th['outdoor'])} 度" + (f"（体感 {weather_mod._deg(th['feels'])} 度）" if th["outdoor"] - th["feels"] >= 1.5 else "")
 
     if outdoors:
         loc = place or ("甲板/船外" if home == "海边小镇" else "外头")
-        line = "此刻（%s）外头天气：%s；你此刻在%s，身边温度%s。" % (flat.strftime("%H:%M"), sky_wind, loc, out_str)
+        line = f"此刻（{flat.strftime('%H:%M')}）外头天气：{sky_wind}；你此刻在{loc}，身边温度{out_str}。"
     elif home == "海边小镇":
-        local_line = _local_cabin_temp_line(place, th, sleeping=sleeping, _deg=weather_mod._deg)
-        line = "此刻（%s）外头天气：%s。%s" % (flat.strftime("%H:%M"), sky_wind, local_line)
+        line = f"此刻（{flat.strftime('%H:%M')}）外头天气：{sky_wind}。{_local_cabin_temp_line(place, th, sleeping=sleeping, _deg=weather_mod._deg)}"
     else:
-        line = "此刻（%s）外头天气：%s。你此刻在屋里，室内温度约 %s 度。" % (
-            flat.strftime("%H:%M"), sky_wind, weather_mod._deg(th["cabin"])
-        )
+        line = f"此刻（{flat.strftime('%H:%M')}）外头天气：{sky_wind}。你此刻在屋里，室内温度约 {weather_mod._deg(th['cabin'])} 度。"
 
-    smell_line = ""
-    clutter_line = ""
-    if not outdoors and not sleeping:
-        store = getattr(service, "things", None)
-        if store is not None:
-            try:
-                from . import smell as smell_mod
-                shelf_now = store.here(store.view(flat), flat)
-                smell_line = smell_mod.cabin_smell_text(flat, store, shelf_now, world, home, temp_info=th)
-                clutter_line = smell_mod.cabin_clutter_text(flat, store, shelf_now, home)
-            except Exception:
-                smell_line = ""
-                clutter_line = ""
+    extra = ""
+    if not outdoors and not sleeping and (store := getattr(service, "things", None)) is not None:
+        try:
+            from . import smell as smell_mod
+            shelf_now = store.here(store.view(flat), flat)
+            extra = smell_mod.cabin_smell_text(flat, store, shelf_now, world, home, temp_info=th) + smell_mod.cabin_clutter_text(flat, store, shelf_now, home)
+        except Exception:
+            pass
+    return line + extra + "说到冷暖、穿衣或添柴时照你此刻身边这个实际温度说。"
 
-    return line + smell_line + clutter_line + "说到冷暖、穿衣或添柴时照你此刻身边这个实际温度说。"
 
+# ---------- 穿搭、心情、补给与地图 ----------
 
 DEFAULT_OUTFITS = {
     "丛雨": {
@@ -692,221 +512,88 @@ DEFAULT_OUTFITS = {
         "sleep": "奶白色微偏奶黄的蕾丝花边吊带睡裙（胸前带小黑蝴蝶结）配白色蓬松荷叶边灯笼短裤，光着脚",
     },
 }
-
-
-def current_outfit_of(world, bot: str, label: str, now: datetime.datetime) -> str:
-    """读取她此刻身上的真实穿搭：严格沿用最近一段已开始世界线上的结构化 outfit（不因进入睡觉段而瞬移换装）；尚未写过时才回退人设默认常服/睡衣。"""
-    from .world import is_sleep as _is_sleep, real_stop as _real_stop
-
-    flat = now.replace(tzinfo=None)
-    cur = world.current(bot, flat) if world is not None else None
-    sleeping = bool(cur is not None and _is_sleep(cur))
-    if world is not None:
-        latest = ""
-        for back in (4, 3, 2, 1, 0):
-            d_str = (flat.date() - datetime.timedelta(days=back)).isoformat()
-            for item in world.entries(d_str):
-                if str(item.get("who") or "") != str(bot) or item.get("kind") == "event" or _real_stop(item):
-                    continue
-                st = parse_time(item.get("start"))
-                if st is None or st > flat:
-                    continue
-                worn = str(item.get("outfit") or "").strip()
-                if worn:
-                    latest = worn
-        if latest:
-            return latest
-    defaults = DEFAULT_OUTFITS.get(str(label or "").strip()) or {
-        "awake": "平时的单薄常服（没有厚外套）",
-        "sleep": "单薄睡衣",
-    }
-    return defaults["sleep" if sleeping else "awake"]
-
-
 OUTFIT_STATIC_SEASIDE = (
     "（关于身上穿的衣裳与体感：海边船屋里没有从穗织带过来的冬衣围巾，除非物品清单里真有后来新买/新换的厚衣棉被，"
     "否则别凭空说自己穿着棉袄大衣；冷不冷、冻不冻脚，结合当下穿着薄厚和实时环境温度自然流露，不用刻意报衣服全名。）"
 )
 OUTFIT_STATIC_GENERIC = "（关于身上穿的衣裳与体感：结合当下穿着与实时环境温度自然感受，不用刻意报衣服全名。）"
+_OUTFIT_TAG_MAP = {"winter_coat": "冬装", "pajama": "睡衣", "pink_kimono": "粉白常服", "default": "常服", "冬装": "冬装", "睡衣": "睡衣", "粉白常服": "粉白常服", "常服": "常服"}
 
 
-_WINTER_COAT_WORDS = ("厚棉衣", "棉衣", "棉袄", "厚棉服", "棉服", "厚外套", "棉外套", "大衣")
-_PAJAMA_WORDS = ("睡衣", "睡裙", "吊带睡裙", "灯笼短裤", "和式睡衣")
-_PINK_KIMONO_WORDS = ("粉白", "粉白色", "樱花粉", "和式女仆", "复活后的常服", "复活后常服")
-_OUTFIT_PRE_OFF = (
-    "没有", "不含", "未带", "没带", "不带", "少了", "缺",
-    "没穿", "未穿", "不穿", "不用穿", "没披", "未披", "不披", "没套", "未套", "无",
-    "脱下", "脱了", "脱掉", "脱去", "换下", "收起", "收进", "搁下", "放下", "挂起", "挂在", "放在",
-)
-_OUTFIT_POST_OFF = (
-    "没穿", "未穿", "还没穿", "不穿", "没披", "未披", "没带", "没套",
-    "脱下", "脱了", "脱掉", "换下", "搁在", "搁着", "搁下",
-    "放在", "放进", "放回", "放好", "搭在主人", "给主人", "递给",
-    "收好", "收起", "收进", "叠好", "叠在", "叠放", "叠起来", "压在", "铺在",
-    "挂在", "挂着", "挂起", "晾着", "晾在",
-)
-_OUTFIT_POCKET_RE = re.compile(r"(?:衣兜里|口袋里|兜里|袖口|领口)[^，。；、]*")
+def _latest_outfit_record(world, bot: str, label: str, now: datetime.datetime) -> tuple[str, str]:
+    flat = now.replace(tzinfo=None)
+    sleeping = bool(world is not None and (cur := world.current(bot, flat)) is not None and is_sleep(cur))
+    if world is not None:
+        latest_text, latest_tag = "", ""
+        for back in (4, 3, 2, 1, 0):
+            for item in world.entries((flat.date() - datetime.timedelta(days=back)).isoformat(), bot):
+                if is_event(item) or real_stop(item) or (st := parse_time(item.get("start"))) is None or st > flat:
+                    continue
+                worn, tag = str(item.get("outfit") or "").strip(), str(item.get("outfit_tag") or "").strip()
+                if worn or tag:
+                    latest_text, latest_tag = (worn or latest_text), tag
+        if latest_text:
+            return latest_text, latest_tag
+    defaults = DEFAULT_OUTFITS.get(str(label or "").strip()) or {"awake": "平时的单薄常服（没有厚外套）", "sleep": "单薄睡衣"}
+    return defaults["sleep" if sleeping else "awake"], ("pajama" if sleeping else "default")
 
 
-def _clause_matches_any(outfit: str, words: tuple[str, ...]) -> bool:
-    text = str(outfit or "").strip()
-    if not text:
-        return False
-    for clause in re.split(r"[，。；、（）()]+", text):
-        c = clause.strip()
-        if not c:
-            continue
-        for w in words:
-            pos = c.find(w)
-            while pos != -1:
-                prefix = c[max(0, pos - 8):pos]
-                suffix = _OUTFIT_POCKET_RE.sub("", c[pos + len(w):])
-                if not any(off in prefix for off in _OUTFIT_PRE_OFF) and not any(off in suffix for off in _OUTFIT_POST_OFF):
-                    return True
-                pos = c.find(w, pos + len(w))
-    return False
-
-
-def is_wearing_winter_coat(outfit: str) -> bool:
-    """按当前注入的穿搭文案判断是否正穿着冬装厚棉衣（与聊天注入同源，绝不同步错位）。"""
-    return _clause_matches_any(outfit, _WINTER_COAT_WORDS)
-
-
-def is_wearing_pajamas(outfit: str) -> bool:
-    """按当前注入的穿搭文案判断是否正穿着睡衣/睡裙（只有真正换上睡衣才为 True）。"""
-    return _clause_matches_any(outfit, _PAJAMA_WORDS)
-
-
-def is_wearing_pink_kimono(outfit: str) -> bool:
-    """按当前注入的穿搭文案判断是否正穿着丛雨的粉白和式常服。"""
-    return _clause_matches_any(outfit, _PINK_KIMONO_WORDS)
+def current_outfit_of(world, bot: str, label: str, now: datetime.datetime) -> str:
+    return _latest_outfit_record(world, bot, label, now)[0]
 
 
 def outfit_state_for_label(service, char_name: str) -> tuple[str, str]:
-    """按角色名查询此刻与聊天注入完全一致的 (立绘档位 '冬装'|'睡衣'|'粉白常服'|'常服', 当前穿搭文案)。"""
+    """按角色名查询 (立绘档位 '冬装'|'睡衣'|'粉白常服'|'常服', 穿搭文案)，优先读结构化 outfit_tag。"""
     want = str(char_name or "").strip()
-    if service is None or not want:
+    if service is None or not want or getattr(service, "bots", None) is None:
         return "常服", ""
-    world = getattr(service, "world", None)
-    bots = getattr(service, "bots", None)
-    bot_id = ""
-    if bots is not None:
-        for b in (getattr(service, "enabled_bots", lambda: [])() or []):
-            if str(bots.label_for(b) or "").strip() == want:
-                bot_id = str(b)
-                break
+    bot_id = next((str(b) for b in (getattr(service, "enabled_bots", lambda: [])() or []) if str(service.bots.label_for(b) or "").strip() == want), "")
     if not bot_id:
         return "常服", ""
     now = service._now() if hasattr(service, "_now") else datetime.datetime.now()
-    worn = current_outfit_of(world, bot_id, want, now)
-    if is_wearing_winter_coat(worn):
-        return "冬装", worn
-    if is_wearing_pajamas(worn):
+    worn, tag = _latest_outfit_record(getattr(service, "world", None), bot_id, want, now)
+    if (mapped := _OUTFIT_TAG_MAP.get(tag.lower() if tag.isascii() else tag)):
+        return mapped, worn
+    if "睡衣" in worn or "睡裙" in worn:
         return "睡衣", worn
-    if is_wearing_pink_kimono(worn):
-        return "粉白常服", worn
-    return "常服", worn
+    if "棉衣" in worn or "棉袄" in worn or "大衣" in worn:
+        return "冬装", worn
+    return ("粉白常服", worn) if "粉白" in worn else ("常服", worn)
 
 
 def outfit_now_text(service, bot: str, now: datetime.datetime) -> str:
-    """聊天实时注入她此刻身上穿的衣裳与铺盖实情（固定规则已放入 static_blocks 吃缓存）。"""
-    world = getattr(service, "world", None)
     label = service.bots.label_for(bot) if getattr(service, "bots", None) is not None else bot
-    worn = current_outfit_of(world, bot, label or bot, now)
-    return "你现在身上穿的：%s。" % worn
+    return f"你现在身上穿的：{current_outfit_of(getattr(service, 'world', None), bot, label or bot, now)}。"
 
 
 def mood_now_text(service, bot: str, now: datetime.datetime) -> str:
-    """她现在的心情：补写给每段写了「这段她什么心情」，取已经开始（含正在进行中）的最近一段写了的那句；
-    今天一段都没写（刚上线、补写还没写到），退回每天 0 点抽的起床时的心情。
-
-    11-07 以前是一整天都给 0 点抽的那句：世界线里补写早让她消了气（「腮帮子慢慢松开了」），
-    聊天这边还一直是「有点小脾气」，一晚上都冲着主人。
-
-    2026-11-26 修复 1–2 小时滞后：之前跳过了进行中的段（ended is None or ended > flat），
-    导致补写已经重排出新心情段时聊天还卡在上一段；同时接入主人情绪更新时间戳校验，
-    若主人刚发火/闹情绪且 updated_ts 晚于该段 start 时间戳，说明该 mood 是发火前写的过期「美滋滋」，
-    直接跳过不注入（也不退回 0 点起床心情）。
-
-    心情得连着由头写明白（补写第 23 条）：11-07 21:54、22:05 亚托莉看到的是「有点不服气，还想接着捣鼓」，
-    补写那段写的是她在跟收音机较劲，聊天只看得到这一句，冲着主人说「会忍不住笑话你的」「可要说你了」。
-    起床时的心情是 0 点抽的，本来就说不上由头，这里也照实说不是冲着谁来的。"""
-    flat = now.replace(tzinfo=None)
-    today = flat.date().isoformat()
-    tz = getattr(service, "timezone", None) or getattr(getattr(service, "world", None), "tz", None)
+    """她现在的心情：取今天已开始最近一段的 mood；尚无时退回起床时的心情。"""
+    flat, today = now.replace(tzinfo=None), now.replace(tzinfo=None).date().isoformat()
     latest = ""
-    latest_start = None
     for item in service.world.activities(bot, flat):
-        start = parse_time(item.get("start"))
-        if start is None or start > flat or str(item.get("start") or "")[:10] != today:
-            continue
-        mood_val = str(item.get("mood") or "").strip()
-        if mood_val:
-            latest = mood_val
-            latest_start = start
-
-    # 主人生气/情绪紧张且状态更新时间晚于该段 start（发火前写的过期 mood）：跳过不注入
-    companion = getattr(service, "companionship", None)
-    if companion is not None:
-        bots = service.enabled_bots() if hasattr(service, "enabled_bots") else None
-        mv = companion.safe("mood_view_for", bot, now, bots=bots, default=None)
-        if isinstance(mv, dict):
-            self_level = int(mv.get("self_level") or 0)
-            peer_level = int(mv.get("peer_level") or 0)
-            is_peer_tense = str(mv.get("rel") or "") == "other" and peer_level >= 2
-            ref_ts = max(float(mv.get("level_changed_ts") or 0.0), float(mv.get("updated_ts") or 0.0))
-            if (self_level >= 2 or is_peer_tense) and ref_ts > 0:
-                if latest and latest_start is not None:
-                    start_dt = latest_start.replace(tzinfo=tz) if tz is not None else latest_start
-                    if ref_ts > start_dt.timestamp():
-                        return ""
-                else:
-                    day_start = datetime.datetime.combine(flat.date(), datetime.time.min)
-                    day_dt = day_start.replace(tzinfo=tz) if tz is not None else day_start
-                    if ref_ts > day_dt.timestamp():
-                        return ""
-
+        st = parse_time(item.get("start"))
+        if st is not None and st <= flat and str(item.get("start") or "")[:10] == today and (m := str(item.get("mood") or "").strip()):
+            latest = m
     if latest:
-        return "你现在的心情：%s。自然地透在说话的语气里，用不着说出来。" % latest
-    seeds = service.seed_log.load() or {}
-    seed = seeds.get(today)
+        return f"你现在的心情：{latest}。自然地透在说话的语气里，用不着说出来。"
+    seed = (service.seed_log.load() or {}).get(today)
     mood = str(((seed or {}).get("moods") or {}).get(bot) or "").strip() if isinstance(seed, dict) else ""
-    if not mood:
-        return ""
-    return "你今天起床时的心情：%s。这是起床就带着的，不是冲着谁来的，一天里会跟着发生的事变。自然地透在说话的语气里，用不着说出来。" % mood
-
-
-def _weather_text_of(service):
-    seeds = service.seed_log.load() or {}
-    known = sorted(k for k, v in seeds.items() if isinstance(v, dict) and v.get("weather"))
-
-    def text_of(day):
-        key = day.isoformat()
-        if key == "2026-11-17" and key not in seeds and str(service.cfg.get("world_home") or "").strip() == "海边小镇":
-            return "北风寒潮南下，一夜间急转成「寒风」"
-        older = [k for k in known if k <= key]
-        return str(seeds[older[-1]]["weather"]) if older else "多云"
-
-    return text_of
+    return f"你今天起床时的心情：{mood}。这是起床就带着的，不是冲着谁来的，一天里会跟着发生的事变。自然地透在说话的语气里，用不着说出来。" if mood else ""
 
 
 def supply_now_text(service, now: datetime.datetime) -> str:
-    """此刻镇上有没有电、家里煤油和淡水桶够不够、补给船哪天来（只在住海边时有；跟补写用的是同一份）。"""
     from . import supply as supply_mod, weather as weather_mod
+
     home = str(service.cfg.get("world_home") or "").strip() or "穗织"
-    base = supply_mod.chat_text(now, _weather_text_of(service), home, world=getattr(service, "world", None))
-    water_line = ""
-    store = getattr(service, "things", None)
+    base = supply_mod.chat_text(now, weather_mod.make_weather_lookup(service.seed_log, home), home, world=getattr(service, "world", None))
+    water_line, store = "", getattr(service, "things", None)
     if home in weather_mod.SEA_HOMES and store is not None and hasattr(store, "water_status_text"):
         try:
             flat = now.replace(tzinfo=None)
-            shelf_now = store.here(store.view(flat), flat)
-            water_line = store.water_status_text(shelf_now, flat, for_step=False)
+            water_line = store.water_status_text(store.here(store.view(flat), flat), flat, for_step=False)
         except Exception:
-            water_line = ""
-    if base and water_line:
-        return base + "\n" + water_line
-    return base or water_line
+            pass
+    return (base + "\n" + water_line) if (base and water_line) else (base or water_line)
 
 
 _HOORI_ATRI_RE = re.compile(r"- \*\*穗织（另一处地方）\*\*：.*?(?=\n\s*\n\s*---)", re.S)
@@ -914,32 +601,23 @@ _HOORI_MURA_RE = re.compile(r"([ \t]*)这是你住的地方穗织：.*?(?=\n\s*\
 
 
 def compact_hoori_map(system_prompt: str) -> str:
-    """住海边小镇时，把人设里那段整镇《穗织》旅游手册压成两句话老家记忆，省 token 且避免住处冲突。"""
     if not system_prompt:
         return system_prompt
     out = _HOORI_ATRI_RE.sub(
         "- **穗织（老家与从前的住处）**：\n"
         "  群山深处的温泉古镇（建实神社供奉神刀丛雨丸、朝武家老宅、温泉街甜品店田心屋、镇上商店街、鹈茅学院与驹川诊所、后山与河溪）；11 月初已随主人搬到海边小镇，现住码头船屋。",
-        system_prompt,
-        count=1,
+        system_prompt, count=1,
     )
-    out = _HOORI_MURA_RE.sub(
+    return _HOORI_MURA_RE.sub(
         r"\1你的老家是穗织：群山深处的温泉古镇（建实神社供奉着神刀丛雨丸，旁有朝武家老宅；镇上有温泉街、甜品店田心屋、商店街、鹈茅学院、驹川诊所与山林河溪）。11月初你已随主人、亚托莉搬来海边小镇码头边的船屋一同生活。",
-        out,
-        count=1,
+        out, count=1,
     )
-    return out
 
 
 def map_text(cfg) -> str:
-    """配置里的固定事实（优先读聊天精简版 chat_world_notes，留空则读完整版 world_notes）。"""
     text = str(cfg.get("chat_world_notes") or cfg.get("world_notes") or "").strip()
-    lines = [x.strip().lstrip("-• ").strip() for x in text.splitlines() if x.strip()]
-    # 「某某的地图（她们现在住在这一带，写地点从这里挑）：」这种标题是写给补写看的，聊天这份不要
-    lines = [x for x in lines if "写地点从这里挑" not in x]
-    if not lines:
-        return ""
-    return (MAP_HEAD % (str(cfg.get("world_home") or "").strip() or "穗织")) + "\n".join("- " + x for x in lines)
+    lines = [x.strip().lstrip("-• ").strip() for x in text.splitlines() if x.strip() and "写地点从这里挑" not in x]
+    return "" if not lines else (MAP_HEAD % (str(cfg.get("world_home") or "").strip() or "穗织")) + "\n".join("- " + x for x in lines)
 
 
 MAP_HEAD = (

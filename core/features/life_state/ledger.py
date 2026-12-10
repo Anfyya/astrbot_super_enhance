@@ -1,13 +1,4 @@
-"""三本小账：能力清单 / 约定 / 在练的事，各存一个 JSON 文件。
-
-- **能力清单**（abilities.json）：角色在主人训练下后来学会、或长期改变的事。
-  人设是她最初的样子，这里记的是「后来」；普通聊天、主动对话和日程生成
-  都会注入。
-- **约定**（promises.json）：对话里答应下来的事（哪天、几点、做什么、跟谁）。
-  当天的直接改写日程那一段，以后的在那天生成日程时必须排进去。
-- **在练的事**（trainings.json）：主人交代、或她自己要练的本事。要练多久开练时定好，
-  练了多久由程序按日程里练这件事的时段累计，够数就算练成（见 training.py）。
-"""
+"""三本小账：能力清单（abilities.json）/ 约定（promises.json）/ 在练的事（trainings.json）。"""
 
 import datetime
 import math
@@ -24,8 +15,6 @@ MAX_TRAINING_HOURS = 80.0
 TRAINING_KEEP_DAYS = 30
 PROMISE_KEEP_DAYS = 14
 
-
-# 记账时间用本地时间（容器系统时区是 UTC）；service 启动时按配置的时区改
 _TZ = timeutil.zone()
 
 
@@ -40,12 +29,10 @@ def _now_text() -> str:
 
 
 def _clean(text, limit: int) -> str:
-    value = re.sub(r"\s+", " ", str(text or "")).strip()
-    return value[:limit]
+    return re.sub(r"\s+", " ", str(text or "")).strip()[:limit]
 
 
 def _norm(text: str) -> str:
-    """去重用：去掉空白和标点后比较。"""
     return re.sub(r"[\s，。,.!！?？、；;：:「」『』\"'（）()]+", "", str(text or ""))
 
 
@@ -56,8 +43,12 @@ def _date(text) -> datetime.date | None:
         return None
 
 
+def _strip_id(item_id) -> str:
+    return str(item_id or "").strip().lstrip("#＃")
+
+
 class _JsonBook:
-    """单文件 JSON：懒加载，写入走临时文件 + 原子替换。"""
+    """单文件 JSON 基类：懒加载、原子保存与通用列表 CRUD。"""
 
     def __init__(self, path: Path, blank: dict) -> None:
         self.path = Path(path)
@@ -67,9 +58,8 @@ class _JsonBook:
 
     def _load(self) -> dict:
         with self._lock:
-            if self._data is not None:
-                return self._data
-            self._data = jsonio.load_object(self.path, self._blank, merge=True)
+            if self._data is None:
+                self._data = jsonio.load_object(self.path, self._blank, merge=True)
             return self._data
 
     def _save(self) -> None:
@@ -80,14 +70,29 @@ class _JsonBook:
         with self._lock:
             data = self._load()
             try:
-                value = int(data.get("next_id") or 1)
+                val = int(data.get("next_id") or 1)
             except Exception:
-                value = 1
-            data["next_id"] = value + 1
-            return value
+                val = 1
+            data["next_id"] = val + 1
+            return val
 
+    def items(self) -> list[dict]:
+        raw = self._load().setdefault("items", [])
+        return [x for x in raw if isinstance(x, dict)]
 
-# ---------------------------------------------------------------- 能力清单
+    def get(self, item_id: str) -> dict | None:
+        wanted = _strip_id(item_id)
+        return next((x for x in self.items() if str(x.get("id")) == wanted), None)
+
+    def delete(self, item_id: str) -> bool:
+        wanted = _strip_id(item_id)
+        rows = self.items()
+        kept = [x for x in rows if str(x.get("id")) != wanted]
+        if len(kept) == len(rows):
+            return False
+        self._load()["items"] = kept
+        self._save()
+        return True
 
 
 class AbilityBook(_JsonBook):
@@ -97,65 +102,49 @@ class AbilityBook(_JsonBook):
         super().__init__(path, {"version": 1, "next_id": 1, "bots": {}})
 
     def entries(self, bot: str) -> list[dict]:
-        bots = self._load().setdefault("bots", {})
-        items = bots.get(str(bot))
+        items = self._load().setdefault("bots", {}).get(str(bot))
         return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
 
     def add(self, bot: str, text: str, source: str, since: str = "") -> tuple[dict, bool]:
-        """记一条；同样的内容已存在就原样返回（created=False）。"""
-        bot = str(bot or "").strip()
-        text = _clean(text, MAX_ABILITY_LEN)
+        bot, text = str(bot or "").strip(), _clean(text, MAX_ABILITY_LEN)
         if not bot:
             raise ValueError("不知道是哪个角色")
         if not text:
             raise ValueError("内容是空的")
-        items = self.entries(bot)
-        key = _norm(text)
-        for item in items:
-            if _norm(item.get("text")) == key:
-                return item, False
+        items, key = self.entries(bot), _norm(text)
+        for it in items:
+            if _norm(it.get("text")) == key:
+                return it, False
         if len(items) >= MAX_ABILITIES:
-            raise ValueError("能力清单已满（%d 条），请先合并或删掉旧的" % MAX_ABILITIES)
-        item = {
-            "id": str(self._next_id()),
-            "text": text,
-            "since": _clean(since, 10) or timeutil.now(_TZ).date().isoformat(),
-            "source": source,
-            "updated": _now_text(),
-        }
+            raise ValueError(f"能力清单已满（{MAX_ABILITIES} 条），请先合并或删掉旧的")
+        item = {"id": str(self._next_id()), "text": text, "since": _clean(since, 10) or timeutil.now(_TZ).date().isoformat(), "source": source, "updated": _now_text()}
         items.append(item)
         self._load()["bots"][bot] = items
         self._save()
         return item, True
 
-    def get(self, bot: str, item_id: str) -> dict | None:
-        wanted = str(item_id or "").strip().lstrip("#＃")
-        for item in self.entries(bot):
-            if str(item.get("id")) == wanted:
-                return item
-        return None
+    def get(self, bot: str, item_id: str) -> dict | None:  # type: ignore[override]
+        wanted = _strip_id(item_id)
+        return next((x for x in self.entries(bot) if str(x.get("id")) == wanted), None)
 
-    def update(
-        self, bot: str, item_id: str, text: str, since: str = "", source: str = ""
-    ) -> dict:
+    def update(self, bot: str, item_id: str, text: str, since: str = "", source: str = "") -> dict:
         text = _clean(text, MAX_ABILITY_LEN)
         if not text:
             raise ValueError("内容是空的")
-        wanted = str(item_id or "").strip().lstrip("#＃")
-        for item in self.entries(bot):
-            if str(item.get("id")) == wanted:
-                item["text"] = text
-                if since:
-                    item["since"] = _clean(since, 10)
-                if source:
-                    item["source"] = source
-                item["updated"] = _now_text()
-                self._save()
-                return item
-        raise ValueError("找不到这一条")
+        item = self.get(bot, item_id)
+        if item is None:
+            raise ValueError("找不到这一条")
+        item["text"] = text
+        if since:
+            item["since"] = _clean(since, 10)
+        if source:
+            item["source"] = source
+        item["updated"] = _now_text()
+        self._save()
+        return item
 
-    def delete(self, bot: str, item_id: str) -> bool:
-        wanted = str(item_id or "").strip().lstrip("#＃")
+    def delete(self, bot: str, item_id: str) -> bool:  # type: ignore[override]
+        wanted = _strip_id(item_id)
         items = self.entries(bot)
         kept = [x for x in items if str(x.get("id")) != wanted]
         if len(kept) == len(items):
@@ -165,32 +154,20 @@ class AbilityBook(_JsonBook):
         return True
 
     def render(self, bot: str) -> str:
-        """注入用：一行一条；没有就返回空串。"""
-        lines = []
-        for item in self.entries(bot):
-            since = str(item.get("since") or "").strip()
-            lines.append(
-                "- #%s %s%s"
-                % (item.get("id"), item.get("text"), "（%s 起）" % since if since else "")
-            )
-        return "\n".join(lines)
-
-
-# ---------------------------------------------------------------- 约定
+        out = []
+        for it in self.entries(bot):
+            since = str(it.get("since") or "").strip()
+            out.append(f"- #{it.get('id')} {it.get('text')}" + (f"（{since} 起）" if since else ""))
+        return "\n".join(out)
 
 
 def promise_with_for(item: dict, bot: str, label_fn) -> str:
-    """约定里的「和谁」换成 bot 自己的视角。
-
-    「和谁」是答应的那位写的：丛雨记「和亚托莉一起做布丁」，到了亚托莉那边应该是「和丛雨」，
-    原样照抄就成了亚托莉「和亚托莉」一起做。答应的那位自己看，原样返回。
-    """
-    with_text = str(item.get("with") or "").strip()
-    by = str(item.get("by") or "").strip()
+    """约定里的「和谁」换成 bot 自己的视角。"""
+    with_text, by = str(item.get("with") or "").strip(), str(item.get("by") or "").strip()
     if not bot or not by or bot == by:
         return with_text
     names = []
-    for other in item.get("bots") or []:
+    for other in item.get("bots") or ():
         if other == bot:
             continue
         try:
@@ -203,67 +180,32 @@ def promise_with_for(item: dict, bot: str, label_fn) -> str:
 
 
 class PromiseBook(_JsonBook):
-    """对话里答应下来的事。一条约定可以同时属于几个角色（bots）。"""
+    """对话里答应下来的事。"""
 
     def __init__(self, path: Path) -> None:
         super().__init__(path, {"version": 1, "next_id": 1, "items": []})
 
-    def items(self) -> list[dict]:
-        raw = self._load().setdefault("items", [])
-        return [x for x in raw if isinstance(x, dict)]
-
-    def add(
-        self,
-        bots: list[str],
-        date_text: str,
-        time_text: str,
-        what: str,
-        with_text: str,
-        by: str,
-        source: str,
-    ) -> dict:
+    def add(self, bots: list[str], date_text: str, time_text: str, what: str, with_text: str, by: str, source: str) -> dict:
         what = _clean(what, MAX_PROMISE_LEN)
         if not what:
             raise ValueError("约定内容是空的")
         if _date(date_text) is None:
-            raise ValueError("日期不对：%s" % date_text)
-        # 同一天、同一时间、同样内容的约定只记一次
+            raise ValueError(f"日期不对：{date_text}")
         key = (_norm(what), date_text, time_text)
-        for item in self.items():
-            if item.get("status") != "open":
-                continue
-            if (_norm(item.get("what")), item.get("date"), item.get("time")) == key:
-                merged = sorted(set(item.get("bots") or []) | set(bots))
-                item["bots"] = merged
+        for it in self.items():
+            if it.get("status") == "open" and (_norm(it.get("what")), it.get("date"), it.get("time")) == key:
+                it["bots"] = sorted(set(it.get("bots") or ()) | set(bots))
                 self._save()
-                return item
-        item = {
-            "id": str(self._next_id()),
-            "bots": sorted(set(b for b in bots if b)),
-            "date": date_text,
-            "time": time_text,
-            "what": what,
-            "with": _clean(with_text, 40),
-            "status": "open",
-            "by": by,
-            "source": source,
-            "created": _now_text(),
-        }
+                return it
+        item = {"id": str(self._next_id()), "bots": sorted(set(b for b in bots if b)), "date": date_text, "time": time_text, "what": what, "with": _clean(with_text, 40), "status": "open", "by": by, "source": source, "created": _now_text()}
         self._load()["items"].append(item)
         self._save()
         return item
 
-    def get(self, item_id: str) -> dict | None:
-        wanted = str(item_id or "").strip().lstrip("#＃")
-        for item in self.items():
-            if str(item.get("id")) == wanted:
-                return item
-        return None
-
     def set_status(self, item_id: str, status: str, note: str = "") -> dict:
         item = self.get(item_id)
         if item is None:
-            raise ValueError("找不到约定 #%s" % str(item_id).lstrip("#＃"))
+            raise ValueError(f"找不到约定 #{_strip_id(item_id)}")
         item["status"] = status
         if note:
             item["note"] = _clean(note, 80)
@@ -271,132 +213,75 @@ class PromiseBook(_JsonBook):
         self._save()
         return item
 
-    def delete(self, item_id: str) -> bool:
-        wanted = str(item_id or "").strip().lstrip("#＃")
-        items = self.items()
-        kept = [x for x in items if str(x.get("id")) != wanted]
-        if len(kept) == len(items):
-            return False
-        self._load()["items"] = kept
-        self._save()
-        return True
-
     def open_for(self, bot: str, start: str, days: int = 7) -> list[dict]:
-        """某角色从 start 起 days 天内还没完成的约定，按日期时间排序。"""
         first = _date(start)
         if first is None:
             return []
         last = first + datetime.timedelta(days=max(1, days) - 1)
-        out = []
-        for item in self.items():
-            if item.get("status") != "open" or bot not in (item.get("bots") or []):
-                continue
-            day = _date(item.get("date"))
-            if day is not None and first <= day <= last:
-                out.append(item)
+        out = [it for it in self.items() if it.get("status") == "open" and bot in (it.get("bots") or ()) and (_date(it.get("date")) is not None) and first <= _date(it.get("date")) <= last]
         out.sort(key=lambda x: (x.get("date") or "", x.get("time") or "99:99"))
         return out
 
     def prune(self, today: str) -> int:
-        """太旧的约定（无论状态）直接丢掉，免得文件越长越大。"""
         first = _date(today)
         if first is None:
             return 0
         cutoff = first - datetime.timedelta(days=PROMISE_KEEP_DAYS)
-        items = self.items()
-        kept = [x for x in items if (_date(x.get("date")) or first) >= cutoff]
-        removed = len(items) - len(kept)
-        if removed:
+        rows = self.items()
+        kept = [x for x in rows if (_date(x.get("date")) or first) >= cutoff]
+        if len(kept) < len(rows):
             self._load()["items"] = kept
             self._save()
-        return removed
-
-
-# ---------------------------------------------------------------- 事件
+        return len(rows) - len(kept)
 
 
 def parse_hours(value, field: str = "时长") -> float:
-    """「12」「12.5」「12小时」「30分钟」「1小时30分钟」→ 小时数；空串返回 0；负数或非有限值抛 ValueError。"""
     if isinstance(value, bool):
-        raise ValueError("%s要写成非负小时数：%s" % (field, value))
+        raise ValueError(f"{field}要写成非负小时数：{value}")
     if isinstance(value, (int, float)):
         val = float(value)
         if not math.isfinite(val) or val < 0:
-            raise ValueError("%s不能为负数或无效数字：%s" % (field, value))
+            raise ValueError(f"{field}不能为负数或无效数字：{value}")
         return val
     text = str(value if value is not None else "").strip()
     if not text:
         return 0.0
-    if re.search(r"(?:^|[\s:：=])-\s*\d", text) or text.startswith(("负", "−")):
-        raise ValueError("%s不能为负数：%s" % (field, text))
-    low_txt = text.lower()
-    if low_txt in ("nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"):
-        raise ValueError("%s不能为无效数字：%s" % (field, text))
+    low = text.lower()
+    if re.search(r"(?:^|[\s:：=])-\s*\d", text) or text.startswith(("负", "−")) or low in ("nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"):
+        raise ValueError(f"{field}不能为负数或无效数字：{text}")
     if "天" in text and "小时" not in text and "分" not in text:
-        raise ValueError("%s要写成小时数（一天练几小时自己算好），不要写天数：%s" % (field, text))
-    # 组合格式：如 "1小时30分钟" / "1个小时30分"
+        raise ValueError(f"{field}要写成小时数，不要写天数：{text}")
     hm = re.search(r"(\d+(?:\.\d+)?)\s*(?:个)?小时\s*(\d+(?:\.\d+)?)\s*分(?:钟)?", text)
     if hm:
         return float(hm.group(1)) + float(hm.group(2)) / 60.0
-    # 含 "半小时" / "1个半小时"
     if "半小时" in text or "半个小时" in text:
         pre = re.search(r"(\d+(?:\.\d+)?)\s*个?半(?:个)?小时", text)
         return (float(pre.group(1)) + 0.5) if pre else 0.5
-    # 纯分钟：如 "30分钟" / "45分" / "90min"
-    if ("分钟" in text or "分" in text or re.search(r"\bmins?\b", low_txt)) and "小时" not in text and "时辰" not in text:
-        mm = re.search(r"\d+(?:\.\d+)?", text)
-        if not mm:
-            raise ValueError("%s要写成小时数，例如 12：%s" % (field, text))
-        return float(mm.group(0)) / 60.0
-    match = re.search(r"\d+(?:\.\d+)?", text)
-    if not match:
-        raise ValueError("%s要写成小时数，例如 12：%s" % (field, text))
-    hours = float(match.group(0))
+    m = re.search(r"\d+(?:\.\d+)?", text)
+    if not m:
+        raise ValueError(f"{field}要写成小时数，例如 12：{text}")
+    hours = float(m.group(0))
     if not math.isfinite(hours):
-        raise ValueError("%s不能为无效数字：%s" % (field, text))
-    if "时辰" in text:
-        hours *= 2
-    return hours
+        raise ValueError(f"{field}不能为无效数字：{text}")
+    if ("分钟" in text or "分" in text or re.search(r"\bmins?\b", low)) and "小时" not in text and "时辰" not in text:
+        return hours / 60.0
+    return hours * 2 if "时辰" in text else hours
 
 
 def parse_id_list(value) -> list[str]:
-    """「7, 8」「#7#8」「[7,8]」→ ["7", "8"]。"""
     if isinstance(value, (list, tuple)):
         value = ",".join(str(x) for x in value)
-    seen: list[str] = []
-    for one in re.findall(r"\d+", str(value or "")):
-        if one not in seen:
-            seen.append(one)
-    return seen
+    return list(dict.fromkeys(re.findall(r"\d+", str(value or ""))))
 
 
 class TrainingBook(_JsonBook):
-    """在练的事。每条属于一个角色；status：open（在练）/ done（练成）/ cancelled。
-
-    字段：what 练什么、standard 练成的标准、arrangement 怎么练（主人的安排）、
-    need_hours 一共要练多少小时、base_hours 开始记之前已经练了的（或手动补的）小时、
-    log 每天在日程里练了多少分钟（今天的不进 log，现算）、
-    ability_after 练成后能力清单写成什么、replaces 练成后替换掉的能力清单旧条目编号。
-    """
+    """在练的事：status = open / done / cancelled。"""
 
     def __init__(self, path: Path) -> None:
         super().__init__(path, {"version": 1, "next_id": 1, "items": []})
 
-    def items(self) -> list[dict]:
-        raw = self._load().setdefault("items", [])
-        return [x for x in raw if isinstance(x, dict)]
-
-    def get(self, item_id: str) -> dict | None:
-        wanted = str(item_id or "").strip().lstrip("#＃")
-        for item in self.items():
-            if str(item.get("id")) == wanted:
-                return item
-        return None
-
     def open_for(self, bot: str) -> list[dict]:
-        return [
-            x for x in self.items() if x.get("bot") == bot and x.get("status") == "open"
-        ]
+        return [x for x in self.items() if x.get("bot") == bot and x.get("status") == "open"]
 
     def for_bot(self, bot: str) -> list[dict]:
         return [x for x in self.items() if x.get("bot") == bot]
@@ -404,50 +289,23 @@ class TrainingBook(_JsonBook):
     @staticmethod
     def _check_hours(value: float, field: str, low: float) -> float:
         if value < low or value > MAX_TRAINING_HOURS:
-            raise ValueError("%s要在 %g 到 %g 小时之间：%g" % (field, low, MAX_TRAINING_HOURS, value))
+            raise ValueError(f"{field}要在 {low:g} 到 {MAX_TRAINING_HOURS:g} 小时之间：{value:g}")
         return round(value, 2)
 
-    def add(
-        self,
-        bot: str,
-        what: str,
-        standard: str,
-        need_hours: float,
-        *,
-        arrangement: str = "",
-        base_hours: float = 0.0,
-        ability_after: str = "",
-        replaces=None,
-        source: str = "tool",
-        created: str = "",
-    ) -> dict:
-        bot = str(bot or "").strip()
-        what = _clean(what, 60)
-        if not bot:
-            raise ValueError("不知道是哪个角色")
-        if not what:
-            raise ValueError("练什么没写")
+    def add(self, bot: str, what: str, standard: str, need_hours: float, *, arrangement: str = "", base_hours: float = 0.0, ability_after: str = "", replaces=None, source: str = "tool", created: str = "") -> dict:
+        bot, what = str(bot or "").strip(), _clean(what, 60)
+        if not bot or not what:
+            raise ValueError("不知道是哪个角色" if not bot else "练什么没写")
         key = _norm(what)
-        for item in self.open_for(bot):
-            if _norm(item.get("what")) == key:
-                raise ValueError("这件事已经在练了（#%s），要改用修改" % item.get("id"))
-        need = self._check_hours(float(need_hours or 0), "要练多久", 0.5)
-        base = self._check_hours(float(base_hours or 0), "已经练了多久", 0.0)
+        for it in self.open_for(bot):
+            if _norm(it.get("what")) == key:
+                raise ValueError(f"这件事已经在练了（#{it.get('id')}），要改用修改")
         item = {
-            "id": str(self._next_id()),
-            "bot": bot,
-            "what": what,
-            "standard": _clean(standard, 120),
-            "arrangement": _clean(arrangement, 120),
-            "need_hours": need,
-            "base_hours": base,
-            "log": {},
-            "ability_after": _clean(ability_after, MAX_ABILITY_LEN),
-            "replaces": parse_id_list(replaces),
-            "status": "open",
-            "source": source,
-            "created": created or _now_text(),
-            "updated": _now_text(),
+            "id": str(self._next_id()), "bot": bot, "what": what, "standard": _clean(standard, 120),
+            "arrangement": _clean(arrangement, 120), "need_hours": self._check_hours(float(need_hours or 0), "要练多久", 0.5),
+            "base_hours": self._check_hours(float(base_hours or 0), "已经练了多久", 0.0), "log": {},
+            "ability_after": _clean(ability_after, MAX_ABILITY_LEN), "replaces": parse_id_list(replaces),
+            "status": "open", "source": source, "created": created or _now_text(), "updated": _now_text(),
         }
         self._load()["items"].append(item)
         self._save()
@@ -456,14 +314,13 @@ class TrainingBook(_JsonBook):
     def update(self, item_id: str, **fields) -> dict:
         item = self.get(item_id)
         if item is None:
-            raise ValueError("找不到在练的事 #%s" % str(item_id).lstrip("#＃"))
-        for name, limit in (("what", 60), ("standard", 120), ("arrangement", 120),
-                            ("ability_after", MAX_ABILITY_LEN)):
+            raise ValueError(f"找不到在练的事 #{_strip_id(item_id)}")
+        for name, limit in (("what", 60), ("standard", 120), ("arrangement", 120), ("ability_after", MAX_ABILITY_LEN)):
             if fields.get(name) is not None:
-                value = _clean(fields[name], limit)
-                if name == "what" and not value:
+                val = _clean(fields[name], limit)
+                if name == "what" and not val:
                     raise ValueError("练什么不能空")
-                item[name] = value
+                item[name] = val
         if fields.get("need_hours") is not None:
             item["need_hours"] = self._check_hours(float(fields["need_hours"]), "要练多久", 0.5)
         if fields.get("base_hours") is not None:
@@ -477,7 +334,7 @@ class TrainingBook(_JsonBook):
     def set_status(self, item_id: str, status: str, when: str = "", note: str = "") -> dict:
         item = self.get(item_id)
         if item is None:
-            raise ValueError("找不到在练的事 #%s" % str(item_id).lstrip("#＃"))
+            raise ValueError(f"找不到在练的事 #{_strip_id(item_id)}")
         item["status"] = status
         if status == "done":
             item["completed_at"] = when or _now_text()
@@ -499,30 +356,14 @@ class TrainingBook(_JsonBook):
         item.update(fields)
         self._save()
 
-    def delete(self, item_id: str) -> bool:
-        wanted = str(item_id or "").strip().lstrip("#＃")
-        items = self.items()
-        kept = [x for x in items if str(x.get("id")) != wanted]
-        if len(kept) == len(items):
-            return False
-        self._load()["items"] = kept
-        self._save()
-        return True
-
     def prune(self, today: str) -> int:
-        """练成 / 取消超过 30 天的丢掉；在练的一直留着。"""
         first = _date(today)
         if first is None:
             return 0
         cutoff = first - datetime.timedelta(days=TRAINING_KEEP_DAYS)
-        items = self.items()
-        kept = [
-            x for x in items
-            if x.get("status") == "open"
-            or (_date(str(x.get("completed_at") or x.get("updated") or "")[:10]) or first) >= cutoff
-        ]
-        removed = len(items) - len(kept)
-        if removed:
+        rows = self.items()
+        kept = [x for x in rows if x.get("status") == "open" or (_date(str(x.get("completed_at") or x.get("updated") or "")[:10]) or first) >= cutoff]
+        if len(kept) < len(rows):
             self._load()["items"] = kept
             self._save()
-        return removed
+        return len(rows) - len(kept)

@@ -127,8 +127,6 @@ class SuperEnhance(Star):
         self.life = LifeStateService(
             context, SectionConfig(raw, "life_state"), data_dir
         )
-        # 裁判/记录员情绪变档时实时推送 WebUI 胶囊刷新（未开网页时 notify 自动静默空操作）
-        self.life.on_mood_notify = lambda: common_live.notify("master_mood")
         # 每日自动 /compact v2 改为夜间主人睡下后触发（而非 0 点打断熬夜聊天）
         self.context_tools.daily.sleep_check = self.life.is_master_sleeping
         self.life.on_master_sleep = self.context_tools.daily.on_master_sleep
