@@ -700,51 +700,6 @@ class LifeStep:
             self._run_lock_loop = cur_loop
         return self._run_lock
 
-    _CRISIS_STATE_RE = re.compile(
-        r"打晕|击晕|敲晕|昏迷|晕着|晕了过去|晕过去|人事不省|制住|按住|按倒|绑起来|绑好|绑住|捆住|捆起来|捆好|"
-        r"看守|看管|盯紧|防备|戒备|冒牌货|偷袭|叉出去|赶出去|驱逐|关出去|扔下水|违抗|审问|对质|下狠手|不再手软"
-    )
-    _CRISIS_WINDOW_MINUTES = 150
-
-    def _crisis_context(self, flat: datetime.datetime) -> list[str]:
-        """判断船屋此刻是否处于未解严令/人身控制/重大冲突局势（用于免除日常和睦前提与强制插曲校验）。"""
-        flat = flat.replace(tzinfo=None)
-        hits: list[str] = []
-        today = flat.date().isoformat()
-        try:
-            for item in (self.world.intentions() or []):
-                if not isinstance(item, dict):
-                    continue
-                i_date = str(item.get("date") or "")[:10]
-                if i_date and i_date != today and not item.get("now_at"):
-                    continue
-                blob = f"{item.get('text') or ''} {item.get('why') or ''}"
-                if self._CRISIS_STATE_RE.search(blob):
-                    hits.append(clean_text(item.get("text") or item.get("why"), 40))
-        except Exception:
-            pass
-        lo = flat - datetime.timedelta(minutes=self._CRISIS_WINDOW_MINUTES)
-        hi = flat + datetime.timedelta(minutes=15)
-        days = sorted({lo.date().isoformat(), flat.date().isoformat(), hi.date().isoformat()})
-        try:
-            for d_txt in days:
-                for item in (self.world.entries(d_txt, "") or []):
-                    if not isinstance(item, dict):
-                        continue
-                    st = parse_time(item.get("start"))
-                    en = parse_time(item.get("end")) if item.get("end") else None
-                    if st is None:
-                        continue
-                    ref_t = en if (en is not None and en > st) else st
-                    if ref_t < lo or st > hi:
-                        continue
-                    blob = f"{item.get('doing') or ''} {item.get('result') or ''} {item.get('stop_why') or ''}"
-                    if self._CRISIS_STATE_RE.search(blob):
-                        hits.append(clean_text(item.get("doing") or item.get("stop_why"), 40))
-        except Exception:
-            pass
-        return hits
-
     def _tasks_world_fingerprint(self, tasks: dict, flat: datetime.datetime) -> dict:
         """对本次待排程各 bot 的当前段与后续活动段、有效打算、生效约束以及主人的睡眠/外出大状态拍轻量指纹，防挂起期间被改写后覆盖脏盘。"""
         from . import view as view_mod
@@ -1354,7 +1309,6 @@ class LifeStep:
         cand_map: dict | None = None,
         frames_data: list[dict] | None = None,
         pools_data=None,
-        crisis_active: bool = False,
         situation: dict | None = None,
     ) -> str:
         """当天的随机起点与 V2 框架候选（含短编号 [T1]/[G1]/[I1]/[A1]/[F1] 及对应地点/手艺历史进度）。"""
@@ -1406,18 +1360,13 @@ class LifeStep:
                 "本轮**暂停日常随机插曲、豁免强采纳**；严禁擅自切回轻松日常、抽签游玩或无关杂事，"
                 "请围绕当前事态忠实推进（照看、跑腿求助、守候、处理危机或安静守着），直到事态明确平息。"
             )
-        elif crisis_active:
-            lines.append(
-                "- **【当前正处于严令/冲突/看管局势】**：本轮**豁免强制采纳日常插曲**，严禁把主人下达的防备/制住/打晕/捆绑/看管命令脑补成开玩笑而擅自松手、倒热水赔不是或替对方掖被子，更严禁过二十分钟就切回画海图/铺被窝/互教本事等岁月静好日常；请忠实延续当前局势（如执行命令、看守警戒、晕迷/受制、等待主人后续发话），直到主人明确收场。"
-            )
         elif len(names) >= 2:
             lines.append(
-                "- %s感情很好：不写她们之间吵架、闹别扭、冷战或互相误会。" % "和".join(names)
+                "- %s平时感情很好，不无缘无故吵架、闹别扭或冷战；但若聊天、世界线或备忘里真有尚未翻篇的矛盾、火气或清算，须顺着真实情绪写，两人正闹僵时跳过上方「两人一起」玩闹/互教类候选，各自排单人活动或只冷淡打照面。" % "和".join(names)
             )
 
         suppress_routine_pool = bool(
-            (situation and situation.get("active") and str(situation.get("summary") or "").strip())
-            or crisis_active
+            situation and situation.get("active") and str(situation.get("summary") or "").strip()
         )
         action_lines: list[str] = []
         if not suppress_routine_pool:
@@ -1441,7 +1390,7 @@ class LifeStep:
 
         if suppress_routine_pool:
             lines.append(
-                "- 本轮因处于上述重大事态/局势，已暂不投放日常随机活动候选：请顺着当前事态用 `from=\"continue:...\"` 或 `state=\"闲着\"` 自然推进，不要穿插无关日常娱乐。"
+                "- 本轮因处于上述重大事态，已暂不投放日常随机活动候选：请顺着当前事态用 `from=\"continue:...\"` 或 `state=\"闲着\"` 自然推进，不要穿插无关日常娱乐。"
             )
         elif action_lines:
             lines.append(
@@ -2782,10 +2731,9 @@ class LifeStep:
         win_seed, night = self._draw_window_for(tasks, now, labels)
         self._last_cand_map = self._build_candidate_catalog(win_seed, labels, night) if win_seed else {}
         active_sit = self.world.active_situation()
-        crisis_now = bool(active_sit) or bool(self._crisis_context(now.replace(tzinfo=None)))
         seed_text = self._seed_text(
             win_seed, labels, night, cand_map=self._last_cand_map, frames_data=self._frames(),
-            crisis_active=crisis_now, situation=active_sit,
+            situation=active_sit,
         ) if win_seed else ""
         weather_text = ""
         try:
@@ -3647,6 +3595,7 @@ class LifeStep:
             shelf = None
         inv_state = self._live_inventory_state(tasks, flat, shelf)
         seaside = self.home == "海边小镇"
+        active_situation_now = bool(self.world.active_situation())
         comp_ref = getattr(self, "companionship", None)
         chat_intent_ids = {
             str(x.get("id"))
@@ -4473,7 +4422,8 @@ class LifeStep:
                             bot_self_filler_cnt += 1
                         seg_mins_empty = round(seg_dur_min)
                         if (
-                            not (raw.get("items") or [])
+                            not active_situation_now
+                            and not (raw.get("items") or [])
                             and not (raw.get("with") or [])
                             and raw.get("send_msg") is not True
                             and seg_mins_empty > 30
@@ -4807,13 +4757,7 @@ class LifeStep:
                 and _is_active_rest_or_banish_rule(str(c.get("text") or ""))
                 for c in (self.world.constraints(active_only=True, scene=self.home) or [])
             )
-            bot_crisis_exempt = bool(self.world.active_situation()) or bool(self._crisis_context(flat)) or any(
-                self._CRISIS_STATE_RE.search(
-                    f"{_raw.get('doing') or ''} {_raw.get('result') or ''} {_raw.get('mood') or ''}"
-                )
-                for _idx, _raw, _s, _e, _st_code in bot_kept
-                if isinstance(_raw, dict)
-            )
+            bot_crisis_exempt = active_situation_now
             bot_busy_exempt = bot_busy_minutes >= 60.0
             if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not bot_has_sleep and not bot_mood_exempt and not bot_health_exempt and not bot_crisis_exempt and not bot_busy_exempt:
                 action_kinds = V2_ACTION_ORIGIN_KINDS | {"accident", "foiled"}
