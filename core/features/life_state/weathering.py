@@ -94,8 +94,7 @@ WATER_THAW_WORDS = ("化冻", "化开", "融化", "浇化")
 _WATER_LITERS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:升|L\b)", re.IGNORECASE)
 _WATER_ML_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:毫升|ml\b)", re.IGNORECASE)
 _WATER_NEW_EMPTY_WHATS = frozenset(("买回来", "收到", "做好了", "捡到", "捡回来", "换回来"))
-STRUCTURED_FUEL_CUTOFF = "2026-11-18 12:00"
-FUEL_WORDS = ("柴火", "干柴", "湿柴", "薪柴", "木柴", "主柴", "细柴", "碎柴", "柴料", "漂流木", "海漂木", "浮木", "引火料", "引火柴", "引火细料", "枯枝", "修枝木", "实木边料")
+# V3 炉柴识别纯走结构化枚举（STOVE_WOOD_KINDS / purpose='fuel'），历史旧物品已由 migrate_v3.py 一次性迁移完毕。
 CONDITION_VALUES = {
     "fuel_state": ("wet", "drying", "ready"),
     "fuel_source": ("land_deadwood", "pruning", "workshop", "reclaimed", "supplier", "drift_unknown", "sea_salvage"),
@@ -170,16 +169,8 @@ def dry_asserted(text: str) -> bool:
     return asserted(cleaned, RESET_DRY + ("已干燥", "干燥", "干柴", "干枯枝", "高潮线以上")) and not asserted(cleaned, WET_WORDS + GREEN_WORDS)
 
 
-def _is_legacy_item(item: dict) -> bool:
-    created = str(item.get("created") or "").strip()
-    return bool(created and created < STRUCTURED_FUEL_CUTOFF)
-
-
-_MATCH_STICK_RE = re.compile(r"(?<!引)火柴")
-
-
 def fuel_item(item: dict) -> bool:
-    """炉柴识别：2026-11-18 12:00 起新物品只认精确枚举 kind（燃柴/薪柴/引火料）或显式 purpose='fuel'，零关键词猜测。"""
+    """炉柴识别（V3 纯结构化）：只认精确枚举 kind（燃柴/薪柴/引火料）或显式 purpose='fuel'，零关键词猜词。"""
     raw_kind = item.get("kind")
     if isinstance(raw_kind, str):
         if raw_kind in STOVE_WOOD_KINDS:
@@ -189,26 +180,9 @@ def fuel_item(item: dict) -> bool:
     elif raw_kind:
         if re.sub(r"\s+", "", str(raw_kind)) in STOVE_WOOD_KINDS:
             return True
-    stages = item.get("stages") or []
-    for stage in stages:
-        if isinstance(stage, dict) and stage.get("purpose") == "fuel":
+    for stage in item.get("stages") or ():
+        if isinstance(stage, dict) and str(stage.get("purpose") or "").strip() == "fuel":
             return True
-        if isinstance(stage, dict) and stage.get("purpose") and str(stage.get("purpose")).strip() == "fuel":
-            return True
-    if not _is_legacy_item(item):
-        return False
-    name = str(item.get("name") or "")
-    kind_s = str(raw_kind or "")
-    if ("火柴" in name and _MATCH_STICK_RE.search(name)) or ("火柴" in kind_s and _MATCH_STICK_RE.search(kind_s)):
-        return False
-    for word in FUEL_WORDS:
-        if word in name or word in kind_s:
-            return True
-    for stage in stages:
-        if isinstance(stage, dict):
-            w = stage.get("weather")
-            if isinstance(w, dict) and ("fuel_source" in w or "fuel_state" in w or "fuel_wet" in w):
-                return True
     return False
 
 
@@ -616,13 +590,8 @@ def fuel_properties(item: dict, stages: list) -> dict:
 
 
 def usable_stove_wood(item: dict, now: datetime.datetime, day_text, home_at, fire_lit_fn=None) -> bool:
-    """判断一件木料此刻能否直接放进铁桶柴炉生火（新物品纯按结构化 kind/purpose 与 weather 判定；旧物品兼容历史排除）。"""
+    """判断一件木料此刻能否直接放进铁桶柴炉生火（纯按结构化 kind/purpose 与 weather 判定）。"""
     if not fuel_item(item):
-        return False
-    stages = list(item.get("stages") or [])
-    has_fuel_purpose = any(str(s.get("purpose") or "").strip() == "fuel" for s in stages if isinstance(s, dict))
-    label_text = " ".join(str(item.get(k) or "") for k in ("name", "kind"))
-    if _is_legacy_item(item) and not has_fuel_purpose and any(w in label_text for w in ("修补", "补船")):
         return False
     flat = now.replace(tzinfo=None)
     meta = wood_fuel_meta(item, flat)
@@ -771,13 +740,11 @@ def storage_conditions(stage: dict) -> dict:
     return out
 
 
-from .food import MONTH_TEMP as _FOOD_MONTH_TEMP, SEA_COLD_SNAP_START, SEA_MONTH_TEMP_LEGACY
+from .food import MONTH_TEMP as _FOOD_MONTH_TEMP, TEMP_BY_HOME as _FOOD_TEMP_BY_HOME
 
 
 def _month_temp(home: str, moment: datetime.datetime) -> float:
-    if home == "海边小镇" and moment < SEA_COLD_SNAP_START:
-        return SEA_MONTH_TEMP_LEGACY[moment.month - 1]
-    return (_FOOD_MONTH_TEMP.get(home) or (2, 3, 7, 12, 17, 21, 25, 26, 22, 15, 9, 4))[moment.month - 1]
+    return (_FOOD_TEMP_BY_HOME.get(home) or _FOOD_MONTH_TEMP)[moment.month - 1]
 
 
 @functools.lru_cache(maxsize=4096)

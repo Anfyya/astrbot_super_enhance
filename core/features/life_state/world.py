@@ -436,10 +436,8 @@ def _normalize_entry_fields(raw: dict[str, Any], *, now_str: str = "", existing:
     if cook_val not in ("fry", "boil", "steam", "roast", "raw", "bake", "stew"):
         cook_val = ""
 
-    # V3 合并实体动作：兼容读取 old items 与 things，落盘统一存进 things
+    # V3 唯一实体动作数组：只认 things（历史 items 已由 migrate_v3.py 一次性迁完）
     things_ops = list(pick("things", []) or [])
-    if isinstance(raw.get("items"), list) and raw.get("items"):
-        things_ops = things_ops + list(raw["items"])
 
     rec: dict[str, Any] = {
         "id": str(pick("id", "") or ""),
@@ -1332,10 +1330,8 @@ class WorldStore:
         return changed
 
     def cursor(self, umo: str) -> dict:
-        cur = (self._load_state().get("cursors") or {}).get(str(umo))
-        if isinstance(cur, dict):
-            return {"ts": float(cur.get("ts") or 0.0), "hash": str(cur.get("hash") or "")}
-        return {"ts": float(cur or 0.0), "hash": ""}
+        cur = (self._load_state().get("cursors") or {}).get(str(umo)) or {}
+        return {"ts": float(cur.get("ts") or 0.0), "hash": str(cur.get("hash") or "")}
 
     def set_cursor(self, umo: str, ts: float, text_hash: str = "") -> None:
         with self._lock:

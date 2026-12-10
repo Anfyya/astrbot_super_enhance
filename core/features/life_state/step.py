@@ -27,11 +27,10 @@ from .recorder import norm_time
 from .facts import fact_batch
 from .decisions import (DECISION_TOPICS, DECISION_TOPIC_LABELS, GLOBAL_DAILY_ASK_LIMIT,
                         format_decision_line, normalize_decision_topic, topic_ask_limit)
-from .scenarios import get_scenario
+from .scenarios import get_scenario, localize
+from .scenarios.seaside import STEP_LIFECYCLE_RULES
 from .world_index import get_world_index
-from .living_rules import STEP_LIFECYCLE_RULES
 from .money import AUTONOMOUS_SELL_LIMIT, SEASIDE_PRICE_GUIDE, fmt_yuan, normalize_step_money_list, validate_step_segments_money
-from .things import FactConflict
 from .things import (CAT_FOOD, CAT_ITEM, END_STEPS, ITEM_END_STEPS, ITEM_MID_STEPS, ITEM_START_STEPS, KEEPS, KINDS, MEASURED_KINDS, MID_STEPS,
                      SPOTS, START_STEPS, _same_name, capacity_of, cat_of, checked_place, container_of, had_before, is_charcoal, is_ended, is_sealed,
                      is_strict_qty, is_strict_weight_qty, norm_kind, norm_state, parse_amount, spots_for, staple_of, norm_step, split_keep, step_no,
@@ -42,7 +41,6 @@ from . import smell as smell_mod
 from . import tide as tide_mod
 from . import supply as supply_mod
 from .view import roll_atri_mishap_step
-from .homewords import localize
 from .menu import meal_slots, meals_text
 from .variety import (
     DRAWN_ORIGIN_KINDS,
@@ -2724,7 +2722,7 @@ class LifeStep:
             "lamp": False, "kerosene": False, "water": False, "send_msg": False, "msg_at": "",
             "msg_purpose": "", "msg_kind": "", "public": "", "with": [], "training": "", "intent": "",
             "from": "self", "origin": {"kind": "self", "text": ""}, "mood": str(ref.get("mood") or "").strip(),
-            "outfit": str(ref.get("outfit") or "").strip(), "things": [], "items": [], "money": [],
+            "outfit": str(ref.get("outfit") or "").strip(), "things": [], "money": [],
             "seen_by": [bot], "source": "step", "created": fmt_time(created),
         }
 

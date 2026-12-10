@@ -8386,11 +8386,11 @@
     var withs = (e["with"] || []).map(function (x) { return worldLabel(d, x); });
     var others = e["public"] || e.place || "";
     // 默认每段只留做了什么、地点、心情；分步、结果、东西、来源点开再看。正在做的那段一直开着（进度要落在步骤上）。
-    // 主动消息显示「主动说（段头/段尾）」悬停看 msg_purpose；历史日期若仅有旧 importance 仍灰字兼容展示
+    // 主动消息显示「主动说（段头/段尾）」悬停看 msg_purpose
     var msgAtWord = e.msg_at === "start" ? "段头" : "段尾";
     var msgTag = e.send_msg
       ? h("span", { class: "tag acc", title: e.msg_purpose || "这段设置了主动发消息", text: "主动说（" + msgAtWord + "）" })
-      : (+e.importance > 0 ? h("span", { class: "tag", title: "历史旧版重要程度存档", text: "重要 " + e.importance }) : null);
+      : null;
     var srcTag = h("span", { class: "tag" + (e.source === "manual" ? " acc" : ""), text: WORLD_SRC[e.source] || e.source || "" });
     var openKey = date + ":" + e.id, pinned = going || where === "now";
     if (pinned || S.wOpen[openKey]) { row.classList.add("wopen"); }

@@ -39,10 +39,6 @@ from .world import (
 FILE_NAME = "things.json"
 
 
-class FactConflict(ValueError):
-    """保留异常类型供外部旧导入兼容；things.py 内部不再抛出此异常阻断世界线。"""
-
-
 def _wmap(groups: tuple[tuple[str, tuple[str, ...]], ...]) -> tuple[tuple[str, str], ...]:
     return tuple((w, tgt) for tgt, words in groups for w in words)
 
@@ -164,8 +160,7 @@ MAX_NAME, MAX_PLACE, MAX_LEFT, MAX_ORIGIN, MAX_QUOTE, MAX_NOTE = 30, 60, 20, 60,
 MAX_LOOK, MAX_INSIDE, MAX_ITEM_STATE, MAX_ITEM_KIND, ITEM_LIST_MAX = 120, 300, 40, 10, 60
 PLACE_FIELDS, MAX_PLACE_PART, MAX_BY = ("area", "at", "detail"), 16, 4
 SAME_STEP_MINUTES, SAME_NEW_MINUTES, SETTLE_DAYS, SCAN_DAYS, SEG_SAME_MINUTES, LOOKAHEAD_DAYS = 20, 45, 7, 31, 30, 45
-MASTER_DONE_MINUTES, MASTER_LEGACY_DONE_MINUTES = 40, 60
-MASTER_OPEN_EAT_SINCE = datetime.datetime(2026, 11, 27, 18, 43)
+MASTER_DONE_MINUTES = 40
 MASTER_UNTOUCHED_MINUTES, MASTER_UNTOUCHED_MAX_MINUTES, SOON_AT, HURRY_AT = 30, 180, 0.5, 0.8
 MASTER_PLACE_RE = re.compile(r"主人·?跟前")
 
@@ -521,13 +516,9 @@ def _master_due_info(item: dict) -> tuple[datetime.datetime, dict, str] | None:
     stages = item["stages"]
     last = stages[0] if len(stages) == 1 else max(stages, key=lambda s: (str(s.get("at") or ""), int(s.get("_i", 0))))
     open_eat = _master_open_eat_stage(stages)
-    if str(last.get("what") or "").strip() in END_STEPS or (open_eat is None and (str(last.get("at") or "") >= "2026-11-27 18:43" or "主人" not in str(last.get("place") or ""))) or is_ended(item) is not None or not _is_master_eatable(item, open_eat or last) or (m := parse_time(last.get("at"))) is None:
+    if open_eat is None or str(last.get("what") or "").strip() in END_STEPS or is_ended(item) is not None or not _is_master_eatable(item, open_eat) or (m := parse_time(last.get("at"))) is None:
         return None
-    if open_eat is not None:
-        return m + datetime.timedelta(minutes=MASTER_DONE_MINUTES), last, "主人开吃 %d 分钟后没人再动，程序当主人吃完了" % MASTER_DONE_MINUTES
-    if m < MASTER_OPEN_EAT_SINCE and MASTER_PLACE_RE.search(str(last.get("place") or "")):
-        return m + datetime.timedelta(minutes=MASTER_LEGACY_DONE_MINUTES), last, "历史记录到主人跟前 %d 分钟没人再动，沿用旧规当主人吃完了" % MASTER_LEGACY_DONE_MINUTES
-    return None
+    return m + datetime.timedelta(minutes=MASTER_DONE_MINUTES), last, "主人开吃 %d 分钟后没人再动，程序当主人吃完了" % MASTER_DONE_MINUTES
 
 def _next_master_due_for(items: dict, now: datetime.datetime, candidates: set[str] | None = None) -> datetime.datetime | None:
     return min((info[0] for it in ((items[k] for k in candidates if k in items) if candidates is not None else items.values()) if (info := _master_due_info(it)) is not None and info[0] > now), default=None)
@@ -554,7 +545,7 @@ def master_untouched_foods(items: dict, now: datetime.datetime, *, min_minutes: 
             continue
         last = max(stages, key=lambda s: (str(s.get("at") or ""), int(s.get("_i", 0))))
         if (MASTER_PLACE_RE.search(str(last.get("place") or "")) and _is_master_eatable(item, last) and str(last.get("what") or "").strip() not in ("开吃", "吃了一部分")
-                and _master_open_eat_stage(stages) is None and (m := parse_time(last.get("at"))) is not None and m >= MASTER_OPEN_EAT_SINCE
+                and _master_open_eat_stage(stages) is None and (m := parse_time(last.get("at"))) is not None
                 and (el := (now - m).total_seconds() / 60.0) >= min_minutes and (max_minutes <= 0 or el <= max_minutes)):
             out.append({"id": str(tid or item.get("id") or ""), "name": str(item.get("name") or "").strip() or str(tid), "at": str(last.get("at") or "").strip(), "by": str(last.get("by") or "").strip(), "minutes": int(el)})
     return sorted(out, key=lambda x: (x["at"], x["id"]))

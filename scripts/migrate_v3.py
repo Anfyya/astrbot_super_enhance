@@ -24,11 +24,41 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import re
 import shutil
 from pathlib import Path
 from typing import Any
+
+# ---------- 离线一次性迁移常量（只在此处跑一次，运行时热路径彻底删除） ----------
+
+_OLD_KEEPS = {
+    "阴凉处": ("", "阴凉处"),
+    "冰箱里": ("", "冰箱"),
+    "冻着": ("", "冻着"),
+    "太阳底下": ("敞着放", "太阳底下"),
+}
+_STOVE_WOOD_KINDS = ("燃柴", "薪柴", "引火料")
+_LEGACY_FUEL_CUTOFF = "2026-11-18 12:00"
+_LEGACY_FUEL_WORDS = (
+    "柴火", "干柴", "湿柴", "薪柴", "木柴", "主柴", "细柴", "碎柴", "柴料",
+    "漂流木", "海漂木", "浮木", "引火料", "引火柴", "引火细料", "枯枝", "修枝木", "实木边料",
+)
+_MATCH_STICK_RE = re.compile(r"(?<!引)火柴")
+_LEGACY_ORIGIN_KINDS = ("twist", "night_twist", "pastime")
+_END_STEPS = frozenset(("吃完了", "用完了", "丢了", "坏了扔了", "卖了", "送人了", "换出去了"))
+_MASTER_PLACE_RE = re.compile(r"(?:^|[·・\s/])主人(?:跟前|手里|手上|面前|$)")
+
+
+def _migrate_keep_spot(row: dict[str, Any]) -> None:
+    """一次性将历史 OLD_KEEPS（阴凉处/冰箱里/冻着/太阳底下）拆迁到标准 (keep, spot)。"""
+    keep = re.sub(r"\s+", "", str(row.get("keep") or ""))
+    if keep in _OLD_KEEPS:
+        new_keep, new_spot = _OLD_KEEPS[keep]
+        row["keep"] = new_keep
+        if not str(row.get("spot") or "").strip():
+            row["spot"] = new_spot
 
 # ---------- 离线一次性标签推导规则（只在迁移时跑一次，绝不进入运行时热路径） ----------
 
@@ -147,6 +177,16 @@ def migrate_world_state(ws: dict[str, Any]) -> dict[str, Any]:
             "notices": list(comp.get("notices") or []),
             "seq": int(comp.get("seq") or 0),
         }
+    # 一次性统一 cursors 为标准 {"ts": float, "hash": str}
+    raw_cursors = out.get("cursors")
+    if isinstance(raw_cursors, dict):
+        norm_cursors = {}
+        for umo, cur in raw_cursors.items():
+            if isinstance(cur, dict):
+                norm_cursors[str(umo)] = {"ts": float(cur.get("ts") or 0.0), "hash": str(cur.get("hash") or "")}
+            else:
+                norm_cursors[str(umo)] = {"ts": float(cur or 0.0), "hash": ""}
+        out["cursors"] = norm_cursors
     return out
 
 
@@ -158,6 +198,53 @@ def migrate_things(th: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw, dict):
             continue
         it = dict(raw)
+        stages = [dict(s) for s in (it.get("stages") or []) if isinstance(s, dict)]
+        # 1. 一次性拆迁 OLD_KEEPS
+        for st in stages:
+            _migrate_keep_spot(st)
+        # 2. 一次性迁移 2026-11-18 12:00 前的老炉柴物品至结构化 kind/purpose
+        created = str(it.get("created") or "").strip()
+        raw_kind = re.sub(r"\s+", "", str(it.get("kind") or ""))
+        name = str(it.get("name") or "")
+        if created and created < _LEGACY_FUEL_CUTOFF and raw_kind not in _STOVE_WOOD_KINDS:
+            has_fuel_purpose = any(str(s.get("purpose") or "").strip() == "fuel" for s in stages)
+            is_match = ("火柴" in name and _MATCH_STICK_RE.search(name)) or ("火柴" in raw_kind and _MATCH_STICK_RE.search(raw_kind))
+            is_repair_wood = (not has_fuel_purpose) and any(w in (name + " " + raw_kind) for w in ("修补", "补船"))
+            hit_fuel_word = any(w in name or w in raw_kind for w in _LEGACY_FUEL_WORDS)
+            hit_fuel_wx = any(
+                isinstance(s.get("weather"), dict) and any(k in s["weather"] for k in ("fuel_source", "fuel_state", "fuel_wet"))
+                for s in stages
+            )
+            if not is_match and not is_repair_wood and (has_fuel_purpose or hit_fuel_word or hit_fuel_wx):
+                it["kind"] = "燃柴"
+                if stages and not str(stages[0].get("purpose") or "").strip():
+                    stages[0]["purpose"] = "fuel"
+        # 3. 一次性结单 2026-11-27 18:43 之前停留在主人跟前超 60 分钟的历史未结食物
+        if str(it.get("cat") or "") == "food" and stages:
+            last = max(stages, key=lambda s: (str(s.get("at") or ""), int(s.get("_i", 0))))
+            last_at = str(last.get("at") or "").strip()
+            if (
+                str(last.get("what") or "").strip() not in _END_STEPS
+                and last_at and last_at < "2026-11-27 18:43"
+                and _MASTER_PLACE_RE.search(str(last.get("place") or ""))
+            ):
+                try:
+                    dt = datetime.datetime.strptime(last_at[:16], "%Y-%m-%d %H:%M") + datetime.timedelta(minutes=60)
+                    stages.append({
+                        "at": dt.strftime("%Y-%m-%d %H:%M"),
+                        "what": "吃完了",
+                        "left": "",
+                        "place": last.get("place") or "",
+                        "by": "master",
+                        "keep": last.get("keep") or "",
+                        "spot": last.get("spot") or "",
+                        "state": last.get("state") or "",
+                        "note": "V3离线迁移：历史主人跟前超时自动结单",
+                        "_auto": True,
+                    })
+                except Exception:
+                    pass
+        it["stages"] = stages
         it["tags"] = infer_entity_tags(it)
         new_items.append(it)
     out["items"] = new_items
@@ -172,17 +259,31 @@ def migrate_world_day(doc: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw, dict):
             continue
         e = dict(raw)
-        # 合并旧 items 到 things
+        # 1. 合并旧 items 到 things，并拆迁旧 OLD_KEEPS
         old_items = e.pop("items", None)
         if isinstance(old_items, list) and old_items:
             existing_things = list(e.get("things") or [])
             e["things"] = existing_things + old_items
-        # 补显式布尔 sleep（仅针对老数据无 sleep 字段时）
+        if isinstance(e.get("things"), list):
+            for op in e["things"]:
+                if isinstance(op, dict):
+                    _migrate_keep_spot(op)
+        # 2. 清理历史旧字段 importance
+        e.pop("importance", None)
+        # 3. 统一历史 origin.kind 旧枚举（twist/night_twist/pastime -> frame）
+        orig = e.get("origin")
+        if isinstance(orig, dict) and str(orig.get("kind") or "") in _LEGACY_ORIGIN_KINDS:
+            e["origin"] = {**orig, "kind": "frame"}
+        # 4. 固化 2026-11-16 之前码头补给段的显式 kerosene 标记
+        st_s = str(e.get("start") or "").strip()
+        if st_s and st_s < "2026-11-16 00:00" and "码头" in str(e.get("place") or "") and e.get("things"):
+            e["kerosene"] = True
+        # 5. 补显式布尔 sleep（仅针对老数据无 sleep 字段时）
         if e.get("sleep") is None:
             doing = str(e.get("doing") or "")
             if _SLEEP_DOING_RE.search(doing) and not _NOT_SLEEP_RE.search(doing):
                 e["sleep"] = True
-        # 补结构化 outfit_tag
+        # 6. 补结构化 outfit_tag
         if e.get("outfit") and not e.get("outfit_tag"):
             e["outfit_tag"] = infer_outfit_tag(e["outfit"])
         new_entries.append(e)

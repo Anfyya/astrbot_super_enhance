@@ -28,8 +28,6 @@ CATEGORY_LABELS = dict(FRAME_CATEGORIES)
 # 统一 origin 抽签来源集合（集中单一事实来源，供 step.py 强制采纳校验与前端高亮共用）
 DRAWN_ORIGIN_KINDS = frozenset((
     "frame", "together", "accident", "foiled", "idle", "night_idle",
-    # 兼容历史 30 天世界线中已落盘的旧枚举（展示与回填用）
-    "twist", "night_twist", "pastime",
 ))
 
 # 活跃抽签来源（新引擎产出）

@@ -27,7 +27,6 @@ MAX_POSTPONES, TIMELY_STALE_MINUTES, DONE_SKIP_MINUTES = 72, 25, 12
 DAY_START_HOUR, SENT_TODAY_LIMIT, SENT_TEXT_LEN = 4, 20, 80
 IDLE_POKE_DAY, IDLE_POKE_NIGHT = (3600, 5400), (2700, 4500)
 MSG_KINDS = ("routine", "casual")
-_LEGACY_KINDS = frozenset({"morning", "night", "middle", "done", "out", "back", "meal"})
 _META_KEYS = ("minute", "purpose", "entry_key", "msg_at", "msg_kind", "promise", "training", "done", "question", "extra", "food_ids")
 
 
@@ -203,8 +202,8 @@ class ProactivePlanner:
             return 0
         removed = 0
         for job in await self._list_jobs(cron):
-            dp, sk = _job_date(str(getattr(job, "name", "") or "")), str((getattr(job, "payload", None) or {}).get("se_kind") or "").strip()
-            if (dp and dp != str(keep_date)) or sk in _LEGACY_KINDS:
+            dp = _job_date(str(getattr(job, "name", "") or ""))
+            if dp and dp != str(keep_date):
                 removed += int(await self._delete_job(cron, job.job_id))
         return removed
 
@@ -302,7 +301,7 @@ class ProactivePlanner:
         wanted_mins, have = {m for m, _ in wanted}, set()
         for job in await self._list_jobs(cron, bot=bot, date_text=date_text):
             meta = self._meta_of(job, dict(getattr(job, "payload", None) or {}))
-            if meta["kind"] in _LEGACY_KINDS or meta["kind"] == "training" or (meta["kind"] == "promise" and meta.get("minute") not in wanted_mins):
+            if meta["kind"] == "training" or (meta["kind"] == "promise" and meta.get("minute") not in wanted_mins):
                 await self._delete_job(cron, job.job_id)
             else:
                 have.add((meta["kind"], meta.get("minute")))

@@ -88,8 +88,6 @@ DEFAULT_SPOT = "屋里"
 # 没熟透：中间还生着（煎、煮的时候火候不到），吃了要闹肚子，回锅煎透煮透（热了一下）就好；生着的坏得也快些
 STATES = {"整的": 1.0, "切开了": 1.5, "碰伤了": 1.3, "没熟透": 1.3}
 DEFAULT_STATE = "整的"
-# 一栏的时候的老放法：后四样其实是放在哪（太阳底下那会儿指摆在晒得到的地方，算敞着）
-OLD_KEEPS = {"阴凉处": ("", "阴凉处"), "冰箱里": ("", "冰箱"), "冻着": ("", "冻着"), "太阳底下": ("敞着放", "太阳底下")}
 # 怎么放：按顺序认，先认细的（「盖布」是罩着，「盖上」是收着，「活养」「网兜」先于「吊」）
 KEEP_WORDS = (
     ("活养", "活养着"), ("网兜", "活养着"), ("竹篓", "活养着"), ("蟹笼", "活养着"),
@@ -167,14 +165,12 @@ def _match(text: str, words) -> str:
 
 
 def norm_keep(value) -> str:
-    """怎么放 → 固定的几样；写的其实是放在哪（老的「冰箱里」这种）或认不出的，空着（照上一步）。"""
+    """怎么放 → 固定的几样；认不出的空着（照上一步）。"""
     text = _clean(value)
     if not text:
         return ""
     if text in KEEPS:
         return text
-    if text in OLD_KEEPS:
-        return OLD_KEEPS[text][0]
     return _match(text, KEEP_WORDS) or next((k for k in KEEPS if text in k or k in text), "")
 
 
@@ -185,8 +181,6 @@ def norm_spot(value) -> str:
         return ""
     if text in SPOTS:
         return text
-    if text in OLD_KEEPS:
-        return OLD_KEEPS[text][1]
     return _match(text, SPOT_WORDS) or next((k for k in SPOTS if text in k or k in text), "")
 
 
@@ -209,8 +203,7 @@ def split_keep(keep, spot="", place="") -> tuple:
     cover = norm_keep(keep)
     where = norm_spot(spot)
     if not where:
-        text = _clean(keep)
-        where = OLD_KEEPS[text][1] if text in OLD_KEEPS else _match(text, SPOT_WORDS)
+        where = _match(_clean(keep), SPOT_WORDS)
     if not where:
         where = _match(_clean(place), PLACE_SPOT_WORDS)
     if where == "船舷海里活养" and cover in ("", "挂着通风", "泡在水里"):
@@ -222,10 +215,7 @@ def split_keep(keep, spot="", place="") -> tuple:
 
 # 穗织是山里的温泉镇：各月平均气温（摄氏度），按月中取值、日子之间线性插
 MONTH_TEMP = (2, 3, 7, 12, 17, 21, 25, 26, 22, 15, 9, 4)
-# 海边小镇：2026-11-16 及以前沿用原暖海边曲线（老世界线与存货历史不变）；
-# 2026-11-17 00:00 强寒潮南下断崖入冬，切入偏北山湾冷海港曲线（1~2 月寒夜探 -10℃，白天最高守住 ≥+3℃ 化冻不封港）
-SEA_COLD_SNAP_START = datetime.datetime(2026, 11, 17, 0, 0)
-SEA_MONTH_TEMP_LEGACY = (6.5, 7.0, 9.5, 14.0, 17.5, 20.0, 23.5, 25.5, 23.5, 19.0, 14.5, 9.5)
+# 海边小镇：偏北山湾冷海港曲线（1~2 月寒夜探 -10℃，白天最高守住 ≥+3℃ 化冻不封港）
 SEA_MONTH_TEMP = (-1.5, -1.0, 4.0, 9.5, 14.5, 18.5, 22.5, 24.5, 19.5, 12.5, 4.5, 0.5)
 TEMP_BY_HOME = {"海边小镇": SEA_MONTH_TEMP}
 HOME_TAG = "::"
@@ -242,10 +232,6 @@ def split_home(text) -> tuple:
 
 def _table_of(weather_text, moment: datetime.datetime | None = None) -> tuple:
     home = split_home(weather_text)[0]
-    if home == "海边小镇":
-        if moment is not None and moment < SEA_COLD_SNAP_START:
-            return SEA_MONTH_TEMP_LEGACY
-        return SEA_MONTH_TEMP
     return TEMP_BY_HOME.get(home, MONTH_TEMP)
 # 天气（daily_seeds 里抽的那几种）→（比平常高几度，屋里一天里上下差几度）；按顺序认，先认细的
 WEATHER_SHIFT = (
@@ -392,13 +378,7 @@ def _compute_room_temp(moment: datetime.datetime, weather_text) -> float:
     home = split_home(weather_text)[0]
     shift, amp = weather_shift_at(moment, weather_text)
     raw = month_temp(moment, _table_of(weather_text, moment)) + shift + amp * _swing(moment)
-    if home == "海边小镇" and moment >= SEA_COLD_SNAP_START:
-        # 2026-11-17 00:00~06:00 寒潮过境：室内与室外同步 6 小时平滑过渡，避免屋外 7℃ 时无火船舱断崖跌至 3.5℃
-        snap_hours = (moment - SEA_COLD_SNAP_START).total_seconds() / 3600.0
-        if 0.0 <= snap_hours < 6.0:
-            legacy_raw = month_temp(moment, SEA_MONTH_TEMP_LEGACY) + shift + amp * _swing(moment)
-            frac = snap_hours / 6.0
-            raw = legacy_raw * (1.0 - frac) + max(raw, 3.5) * frac
+    if home == "海边小镇":
         # 船屋浮在不结冰的港湾海水上且有木舱遮挡，未生火时舱内最低约 3.5℃，水缸蔬菜不结冰
         return max(raw, 3.5)
     return raw
@@ -408,24 +388,16 @@ def _compute_outdoor_temp(moment: datetime.datetime, weather_text) -> float:
     home = split_home(weather_text)[0]
     shift, amp = weather_shift_at(moment, weather_text)
     sw = _swing(moment)
-    if home == "海边小镇" and moment >= SEA_COLD_SNAP_START:
+    if home == "海边小镇":
         base = month_temp(moment, SEA_MONTH_TEMP) + shift
         amp_out = amp * OUTDOOR_SWING
         # 隆冬晴冷/寒风夜山坡陆风辐射降温探底 -10℃，同时保证每天下午最高温必 ≥ +3.5℃（白天化冻、港湾与龙头绝不冻毁）
         peak = base + amp_out
         if sw >= 0 and peak < 3.5:
-            val = base + amp_out * sw + (3.5 - peak) * sw
-        elif sw < 0 and base <= -2.5:
-            val = max(-10.0, base + (amp_out + 0.7) * sw)
-        else:
-            val = max(-10.0, base + amp_out * sw)
-        # 2026-11-17 00:00~06:00 寒潮过境：6 小时内从前一日暖秋余温急剧俯冲入冬
-        snap_hours = (moment - SEA_COLD_SNAP_START).total_seconds() / 3600.0
-        if 0.0 <= snap_hours < 6.0:
-            legacy_val = month_temp(moment, SEA_MONTH_TEMP_LEGACY) + shift + amp_out * sw
-            frac = snap_hours / 6.0
-            return legacy_val * (1.0 - frac) + val * frac
-        return val
+            return base + amp_out * sw + (3.5 - peak) * sw
+        if sw < 0 and base <= -2.5:
+            return max(-10.0, base + (amp_out + 0.7) * sw)
+        return max(-10.0, base + amp_out * sw)
     return month_temp(moment, _table_of(weather_text, moment)) + shift + amp * OUTDOOR_SWING * sw
 
 
@@ -494,7 +466,7 @@ def spot_temp(spot: str, moment: datetime.datetime, weather_text, warm_hours=Non
             return LUKEWARM_TEMP
     temp = room_temp(moment, weather_text)
     if spot == "阴凉处":
-        if split_home(weather_text)[0] == "海边小镇" and moment >= SEA_COLD_SNAP_START:
+        if split_home(weather_text)[0] == "海边小镇":
             return max(3.0, temp - 2.5)
         return temp - 4.0
     return temp

@@ -274,7 +274,7 @@ class Recorder:
 
     def _cursor_info(self, umo: str) -> tuple[float, str]:
         cur = self.world.cursor(umo)
-        return (float(cur.get("ts") or 0), str(cur.get("hash") or "")) if isinstance(cur, dict) else (float(cur or 0), "")
+        return float(cur["ts"]), str(cur["hash"])
 
     def _advance_cursor(self, umo: str, item: dict, fallback_ts: float = 0.0) -> None:
         ts = float(item.get("ts") or fallback_ts)

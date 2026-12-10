@@ -229,7 +229,7 @@ def _build_world_index(world, flat: datetime.datetime, *, window_days: int, rev:
                         idx.store_kerosene_refills.append(k_moment)
                     else:
                         idx.kerosene_pickups.append(k_moment)
-                elif has_supply_th or (k_moment < datetime.datetime(2026, 11, 16, 0, 0) and "码头" in place_s and e.get("things")):
+                elif has_supply_th:
                     idx.kerosene_pickups.append(k_moment)
 
             # 3. 打水/接水事件
@@ -239,7 +239,7 @@ def _build_world_index(world, flat: datetime.datetime, *, window_days: int, rev:
             if e.get("water") is True or orig_item == "wx_rain_collect":
                 idx.water_fetches.append({"at": eff_end, "start": st, "who": who, "id": eid, "item": orig_item})
 
-            # 4. 实体动作流（合并 things / 兼容遗留 items）
+            # 4. 实体动作流（V3 统一 things）
             ops = e.get("things") if isinstance(e.get("things"), list) else []
             if ops:
                 idx.entity_ops.append({
