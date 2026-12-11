@@ -276,6 +276,8 @@ class DecisionStore:
         topic: str,
         question: str,
         now: datetime.datetime | None = None,
+        sent: bool = True,
+        ask_after: str = "",
         bound_date: str = "",
         bound_entry_id: str = "",
         extra: dict[str, Any] | None = None,
@@ -283,11 +285,12 @@ class DecisionStore:
         moment = _flat(now or self.world.now_local())
         norm_topic = normalize_decision_topic(topic)
         q = clean_text(question, 220)
+        init_status = "pending" if sent else "idea"
         with self.world._lock:
             b = self._bucket()
-            # 同主题、同问题已有挂起项则复用
+            # 同主题、同问题已有挂起/待发项则复用
             for d in b["decisions"]:
-                if d.get("status") == "pending" and d.get("topic") == norm_topic and d.get("question") == q:
+                if d.get("status") in ("pending", "idea") and d.get("topic") == norm_topic and d.get("question") == q:
                     return dict(d)
             b["seq"] = int(b.get("seq") or 0) + 1
             rec: dict[str, Any] = {
@@ -295,11 +298,12 @@ class DecisionStore:
                 "bot": str(bot or ""),
                 "topic": norm_topic,
                 "question": q,
-                "status": "pending",
+                "status": init_status,
                 "choice": "",
                 "quote": "",
                 "created": fmt_time(moment),
-                "asked_at": fmt_time(moment),
+                "asked_at": fmt_time(moment) if sent else "",
+                "ask_after": str(ask_after or ""),
                 "closed_at": "",
                 "close_reason": "",
                 "bound_date": str(bound_date or ""),
@@ -316,7 +320,7 @@ class DecisionStore:
             b["decisions"].append(rec)
             if len(b["decisions"]) > MAX_DECISIONS:
                 # 只裁最早已关闭的
-                closed = [i for i, x in enumerate(b["decisions"]) if x.get("status") != "pending"]
+                closed = [i for i, x in enumerate(b["decisions"]) if x.get("status") not in ("pending", "idea")]
                 for idx in reversed(closed[: len(b["decisions"]) - MAX_DECISIONS]):
                     b["decisions"].pop(idx)
             self._save()
@@ -347,6 +351,8 @@ class DecisionStore:
         with self.world._lock:
             for d in self._bucket()["decisions"]:
                 if d.get("id") == dec_id:
+                    if d.get("status") == "idea":
+                        d["status"] = "pending"
                     d["asked_at"] = fmt_time(moment)
                     self._save()
                     return
@@ -355,7 +361,7 @@ class DecisionStore:
         moment = _flat(self.world.now_local())
         with self.world._lock:
             for d in self._bucket()["decisions"]:
-                if d.get("id") == dec_id and d.get("status") == "pending":
+                if d.get("id") == dec_id and d.get("status") in ("pending", "idea"):
                     d["status"] = "cancelled"
                     d["closed_at"] = fmt_time(moment)
                     d["close_reason"] = clean_text(reason, 80)
@@ -363,12 +369,20 @@ class DecisionStore:
                     self._save()
                     return
 
-    def pending_decisions(self, now: datetime.datetime | None = None, *, bot: str = "", topic: str = "") -> list[dict[str, Any]]:
+    def pending_decisions(
+        self,
+        now: datetime.datetime | None = None,
+        *,
+        bot: str = "",
+        topic: str = "",
+        include_idea: bool = True,
+    ) -> list[dict[str, Any]]:
         self._expire_decisions(now)
+        allowed = ("pending", "idea") if include_idea else ("pending",)
         with self.world._lock:
             out = []
             for d in self._bucket()["decisions"]:
-                if d.get("status") != "pending":
+                if d.get("status") not in allowed:
                     continue
                 if bot and d.get("bot") != bot:
                     continue
@@ -414,7 +428,10 @@ class DecisionStore:
         with self.world._lock:
             cnt = 0
             for d in self._bucket()["decisions"]:
-                if str(d.get("created") or "")[:10] != day:
+                if d.get("status") == "idea":
+                    continue
+                ref = str(d.get("asked_at") or d.get("created") or "")
+                if ref[:10] != day:
                     continue
                 if norm_t and d.get("topic") != norm_t:
                     continue
@@ -510,7 +527,7 @@ class DecisionStore:
             os_txt = self.owner_state_text(bot, moment)
             if os_txt:
                 lines.append(f"- 主人此刻：{os_txt}")
-        pending = self.pending_decisions(moment)
+        pending = self.pending_decisions(moment, include_idea=False)
         if pending:
             lines.append("- 待主人拍板事项（没收到回话前保持挂起，别擅自替主人定）：")
             for d in pending:

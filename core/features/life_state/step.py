@@ -2442,7 +2442,12 @@ class LifeStep:
         # decision（请当家主人拍板）：按 topic 分栏登记；未来时刻或主人睡着时先存为 idea，当下且醒着时立即发消息
         topic = normalize_decision_topic(ask.get("topic") if isinstance(ask, dict) else "")
         dec = companion.safe(
-            "open_decision", who, question, when, sent=False, topic=topic,
+            "open_decision",
+            bot=who,
+            topic=topic,
+            question=question,
+            now=when,
+            sent=False,
             ask_after=fmt_time(ask_at) if is_future_ask else "",
         ) if companion is not None else None
         dec_id = str((dec or {}).get("id") or "")
