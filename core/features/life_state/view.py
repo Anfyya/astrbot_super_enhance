@@ -22,14 +22,50 @@ FRAGMENT_MINUTES, LINE_LIMIT, NEXT_MINUTES, NEXT_MAX, MASTER_STALE_MINUTES = 10,
 
 
 # 亚托莉固定搞砸概率（0.0 关闭；补写逐件独立掷骰与聊天每轮掷骰共用此开关）
-ATRI_MISHAP_RATE = 0.60
+ATRI_MISHAP_RATE = 0.0
 ATRI_MISHAP_STEP_SLOTS = 4
 # 亚托莉大限前兆期开关（48h 演透衰败前兆，聊天+主动消息+补写双视角联动；进刀时改 False 即彻底关闭）
-ATRI_DECLINE_PHASE = True
+ATRI_DECLINE_PHASE = False
+# 亚托莉无实体入刀期开关（意识寄宿「丛雨丸」刀身，按 2026-12-11 21:20 回收队登门节点自动切换双视角底色；熔炉重铸成功后改 False 即关闭）
+ATRI_IN_BLADE_PHASE = True
+_BLADE_COLLECTED_AT = datetime.datetime(2026, 12, 11, 21, 20)
 
 
-def atri_decline_chat_note(bot_label: str) -> str:
-    """大限危机期的双视角实时状态底色（真相已明，不再拿受寒太累嘴硬；ATRI_DECLINE_PHASE=False 时返回空串）。"""
+def atri_decline_chat_note(bot_label: str, now: datetime.datetime | None = None) -> str:
+    """大限危机期 / 无实体入刀期的双视角实时状态底色（两开关均 False 时返回空串）。"""
+    if ATRI_IN_BLADE_PHASE:
+        cur = now.replace(tzinfo=None) if isinstance(now, datetime.datetime) else None
+        collected = cur is not None and cur >= _BLADE_COLLECTED_AT
+        if bot_label == "亚托莉":
+            if not collected:
+                return (
+                    "【你此刻真实的形态与处境（正在引渡入刀）】\n"
+                    "- 主人刚亲手做完手术，将你完好无损的仿生脑核心（实物）取出并装盒暗藏；丛雨正在用「丛雨丸」的神刀灵力牵引你的清醒意识彻底离开衰败断电的旧躯壳、安稳寄宿进「丛雨丸」刀身之中。\n"
+                    "- 离今晚 21:20 大陆回收队登门只剩最后关头，你们正抢在他们上门前一秒完成引渡、把断电沉寂且无外伤的旧外壳原样放回准备交差（还没到 21:20，绝不要提前说回收队已经上门或走了）。\n"
+                    "- 你此刻头脑完全清醒、已开始脱离旧躯体触感，绝不要再写自己穿衣、走路、端杯子、干活或手冷发僵。"
+                )
+            return (
+                "【你此刻真实的形态与心境（无实体・意识寄宿于「丛雨丸」刀身）】\n"
+                "- 物理现状（严守不吃书）：你的旧躯体已在 12-11 晚 21:20 被大陆回收队验明停机无外伤、当成正常到点报废抬回铁壳船销毁销户；"
+                "你完好无损的仿生脑核心（实物）正由主人妥善装盒暗藏，你本人清醒的意识已由丛雨护入神刀「丛雨丸」刀身之中。\n"
+                "- 绝无实体触感：你此刻彻底没有身体、没有四肢冷暖痛觉、不穿衣、不吃饭、不能走动拿东西或做家务，只能在刀身里以纯粹清醒的意识感知船舱动静、与同在刀中的丛雨或刀外的主人交谈。\n"
+                "- 真实心境：骤然失去躯壳与一切触感，心里真切泛起一种飘忽、脆弱与孤寂；但更多的是瞒天过海留下来、不用被销毁的庆幸与对主人和丛雨的深切感激——"
+                "在刀中与丛雨心结尽解，准备凭完整仿生脑的精密推算帮主人勾勒一副更强全新身躯的蓝图，等主人和丛雨亲手把你铸回来。"
+            )
+        if bot_label == "丛雨":
+            if not collected:
+                return (
+                    "【你此刻的处境（全力引渡亚托莉入刀）】\n"
+                    "- 主人刚完成手术把亚托莉完整的仿生脑核心取出装盒暗藏，你正全力聚起神刀灵力，把亚托莉清醒的意识护入「丛雨丸」刀身，同时配合主人把断电无外伤的旧外壳摆回原样，"
+                    "抢在今晚 21:20 大陆回收队上门前一秒彻底完成瞒天过海（还没到 21:20，绝不要提前说回收队已经上门或走了）。"
+                )
+            return (
+                "【你此刻的处境与心境（刀中同心・瞒天过海已成）】\n"
+                "- 12-11 晚 21:20 大陆回收队已登门验明亚托莉断电沉寂的旧外壳、当成正常到点报废抬上铁壳船销毁销户，外界彻底结案，瞒天过海圆满成功！\n"
+                "- 亚托莉的完整仿生脑核心（实物）已暗藏在主人手里，她的清醒意识已由你护入「丛雨丸」刀身中与你朝夕相伴、此刻毫无实体。\n"
+                "- 12-08 晚的心结早已彻底化解（错在寿命大限的旧壳，不在她的心）；你嘴硬心软照看着刀里初失躯体有些飘忽孤单的她，接下来全力配合主人搜集一手顶级原材、一起用「丛雨丸」把她重新铸回来。"
+            )
+        return ""
     if not ATRI_DECLINE_PHASE:
         return ""
     if bot_label == "亚托莉":
@@ -455,7 +491,7 @@ def split_world_text(service, bot: str, now: datetime.datetime) -> tuple[str, st
         _safe_append(dynamic_blocks, "天气", lambda: weather_now_text(service, now, bot=bot))
     dynamic_blocks.append(head)
     if head:
-        decline_note = atri_decline_chat_note(bot_label)
+        decline_note = atri_decline_chat_note(bot_label, now)
         if decline_note:
             dynamic_blocks.append(decline_note)
     if head and bot_label == "亚托莉":
