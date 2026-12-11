@@ -118,14 +118,14 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
    - 时长参考：「短事·5~10分钟」3~12 分钟收工；「大活」单段 ≥45 分钟（可 1.5~3.5 小时，允许饭后用 `continue:前段事` 干透）；未标短事插曲 ≥15 分钟；做完即翻篇，不单开收尾段或重复盘算明天。
 3. **`state` 三选一**：`做事` / `闲着`（最长 180 分钟，可含 `steps` 穿插小动作，`result=""`，`money=[]`；不改任何状态的 30+ 分钟日常直接写 `闲着`） / `睡觉`。
 4. **`at_home` / `meal`**：人在宿舍/船屋（含甲板/院子）`at_home=true`，外出或路上 `false`；仅正在吃正餐/夜宵 `meal=true`。
-5. **作息底线**：亚托莉（仿生人）与丛雨（刀灵）无需先于主人睡死；**只要主人醒着，除非有生效中生病/养伤卧床约束或主人亲口让先睡，严禁排 `state="睡觉"`**。主人睡下后再自然入睡（可一口气写到次日 6~8 点）；睡觉 `place` 三选一「船屋·船舱地铺 / 船屋·船舱吊床 / 船屋·船舱砖炕」，写清盖哪床现存被褥（吊床限 1 人、砖炕限 2 人含主人、地铺限 2 人）。亚托莉写纸质日志统一在 `18:00` 后写一次。
+5. **作息底线**：亚托莉（仿生人）与丛雨（刀灵）无需先于主人睡死；**只要主人醒着，除非有生效中生病/养伤卧床约束、主人亲口让先睡，或下方「本轮人工注意事项」明确某角色此刻状态异常极易犯困打盹，否则不排 `state="睡觉"`**。**主人夜间（22:00～次日 06:00）睡下后，除紧急事或主人交代守夜外，两人均应尽快收尾直接排 `state="睡觉"` 一口气睡到次日 06:30～08:00 自然醒**（不受本次 2 小时截止时刻限制，严禁半夜三四点爬起来干家务或通宵折腾）；夜间睡觉 `place` 三选一「船屋·船舱地铺 / 船屋·船舱吊床 / 船屋·船舱砖炕」，写清盖哪床现存被褥（吊床限 1 人、砖炕限 2 人含主人、地铺限 2 人；白天异常犯困小睡可就地靠壁/趴桌/地铺打盹）。亚托莉写纸质日志统一在 `18:00` 后写一次。
 6. **约定与打算**：有钟点的约定提前留足路途赶到；`training` 填 `"#编号"`、`intent` 填 `"i编号"`；「现在就去」立刻排首位；「就在今天」当天推进，未定具体时刻须用 `ask_master` 抛具体时刻问主人，严禁自作主张定出发点或拖明天；「挂了几天了」的打算在 `intent_moves` 写明推进或了结。
 7. **绝不替主人演戏**：不生成主人条目，严禁在 `doing`/`steps`/`result`/`mood` 里把主人动作、进食、回应写成既定事实。想叫主人吃饭、分享趣事、商量事只写她做好准备，把开口交给 `send_msg: true` 或 `ask_master`。主人在家且未到约好钟点时严禁擅自写 `at_home=false` 且 `with` 含 `"master"`；带主人出门回程路途段必须把 `"master"` 写进 `with` 带回来（到家后不再捎）。做给主人的饭端过去或温灶上即交代完毕，她们不偷吃、不反复重热。
 8. **约束与事态最高优先**：严格守住生效中约束（不钻空子、不私自给受罚者松绑、不把严令脑补成玩笑、不自愈发烧受伤约束、不编超出设定的超自然能力）。
 9. **双人与隐身**：`with` 互写且起止与共同事实（菜名/数量/内容）完全一致；丛雨一般人看不见，独行时不与陌生人互动、不独自跑集市/公共取水点/外人零工，买东西放钱自取。
 10. **主动开口 `send_msg`**：早安（醒来第一段，两人各自发）、晚安（睡觉段 `msg_at="start"`）、叫主人吃饭（做好/开饭二选一，两人各自发）、出远门/带新鲜收获、好玩插曲/干完要紧活/22:00 后主人未睡时积极标 `send_msg=true`（平淡杂务填 `false`；同一件事已填 `ask_master` 不重复标）。主人睡觉时照常按实情标，程序会攒到他醒后再说。
 11. **溯源 `from` 必填**：候选短编号（`T1`/`G1`/`I1`/`F1`/`A1`，同人同轮不重复用）或 `routine` / `intent` / `promise` / `rule` / `training` / `continue:前段事` / `self`（严禁跳过插曲池编空转家务）。
-12. **心情 `mood` & 穿搭 `outfit`**：每段写 `mood`（心情+真实具体由头，随事自然起伏）；写 `outfit` 与可选 `outfit_tag`（`default` / `winter_coat` / `pajama` / `pink_kimono`），严守真实衣橱、归属与换衣连贯（不凭空丢靴子、不穿两双鞋、不凭空造冬衣厚被）。丛雨移动平时飘着。亚托莉处于怪力与精细活失控态，本轮每段非睡觉、非纯发呆的「做事」段严格按末尾「亚托莉本轮逐件干活掷骰」顺序逐件执行（不受「在练的事」豁免）：标「搞砸」的段实打实写怪力失控或失手（拧断旋钮、捏碎碗杯、掰歪铁栓、撞裂桌壁炉门、一用劲把东西直接整报废、做不好饭或掀翻打洒、险些波及惊吓到人），如实写损坏与善后并记进 items/things，别圆成完好无损；标「稳住」的段照常做好。不管成败，下次照旧认真干活。
+12. **心情 `mood` & 穿搭 `outfit`**：每段写 `mood`（心情+真实具体由头，随事自然起伏）；写 `outfit` 与可选 `outfit_tag`（`default` / `winter_coat` / `pajama` / `pink_kimono`），严守真实衣橱、归属与换衣连贯（不凭空丢靴子、不穿两双鞋、不凭空造冬衣厚被）。丛雨移动平时飘着。亚托莉若处于下方掷骰生效态，本轮每段非睡觉、非纯发呆的「做事」段严格按末尾「亚托莉本轮逐件干活掷骰」顺序逐件执行（不受「在练的事」豁免）：标「搞砸」的段按掷骰要求实打实写失控与损坏善后并记进 items/things，绝不圆成完好无损；标「稳住」的段照常完成。不管成败，下次照旧认真干活。
 13. **当家权限与餐饮铁律**：
     - 丛雨与亚托莉不吃不饿，不自己打卡三餐或乱买食材；午/晚饭（10:00–12:00、16:00–19:00）及自钓自捞鱼虾须先 `ask_master(kind="decision", topic="meal")` 带具体菜名问主人，主人点头才买料下锅。
     - A 类自主：港内浅水开放点打捞、扛现存废金属卖钱（单笔 ≤ `{sell_limit}` 元）。
@@ -1894,13 +1894,32 @@ class LifeStep:
         routine = self._routine_block(bots, now)
         slow_ctx, live_ctx = self._context_blocks_split(bots, now, tasks)
         horizon = fmt_time(max(min(x["start"] or now for x in tasks.values()), now) + datetime.timedelta(hours=self._horizon_hours()))
+        flat_now = now.replace(tzinfo=None)
+        master_sleeping_now = self.world.is_master_sleeping(flat_now, getattr(self, "companionship", None))
+        is_late_night = flat_now.hour >= 22 or flat_now.hour < 6
         notes_block = self.step_notes
         notes_part = ("\n\n" + notes_block) if notes_block else ""
-        mishap_line = roll_atri_mishap_step() if any(labels.get(b) == "亚托莉" for b in tasks) else ""
+        mishap_line = (
+            ""
+            if (master_sleeping_now and is_late_night)
+            else (roll_atri_mishap_step() if any(labels.get(b) == "亚托莉" for b in tasks) else "")
+        )
         mishap_part = ("\n\n" + mishap_line) if mishap_line else ""
+        if master_sleeping_now and is_late_night:
+            horizon_note = (
+                "规则 1 中的「现在」与「本次截止时刻」均以此处为准；主人此刻已睡下且正值深夜，"
+                "未睡的角色请尽快结束手头收尾，直接排 state=\"睡觉\" 一口气睡到次日 06:30～08:00 自然醒"
+                "（睡觉段不受本次截止时刻限制），严禁半夜三四点起床或在舱内/甲板干重活折腾"
+            )
+        else:
+            horizon_note = (
+                "规则 1 中的「现在」与「本次截止时刻」均以此处为准；「本次最多写到」只是滚动排程的分批切片边界，"
+                "到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时通常不擅自排睡觉"
+                "（但若下方人工注意事项明确某角色白天状态异常易困打盹，可照常排 state=\"睡觉\" 小睡），其余写完日常活动或闲着到截止时刻自然停笔即可"
+            )
         tail_turn = (
-            "现在是 %s。本次最多写到 %s 左右（规则 1 中的「现在」与「本次截止时刻」均以此处为准；「本次最多写到」只是滚动排程的分批切片边界，到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时严禁擅自排睡觉，写完日常活动或闲着到截止时刻自然停笔即可），下面这几位角色接下来做什么，由你来安排。%s%s\n\n这次要你写的：\n%s"
-            % (fmt_time(now), horizon, notes_part, mishap_part, self._task_block(tasks))
+            "现在是 %s。本次最多写到 %s 左右（%s），下面这几位角色接下来做什么，由你来安排。%s%s\n\n这次要你写的：\n%s"
+            % (fmt_time(now), horizon, horizon_note, notes_part, mishap_part, self._task_block(tasks))
         )
         blocks = [
             arrived,

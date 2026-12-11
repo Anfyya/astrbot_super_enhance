@@ -24,6 +24,36 @@ FRAGMENT_MINUTES, LINE_LIMIT, NEXT_MINUTES, NEXT_MAX, MASTER_STALE_MINUTES = 10,
 # 亚托莉固定搞砸概率（0.0 关闭；补写逐件独立掷骰与聊天每轮掷骰共用此开关）
 ATRI_MISHAP_RATE = 0.60
 ATRI_MISHAP_STEP_SLOTS = 4
+# 亚托莉大限前兆期开关（48h 演透衰败前兆，聊天+主动消息+补写双视角联动；进刀时改 False 即彻底关闭）
+ATRI_DECLINE_PHASE = True
+
+
+def atri_decline_chat_note(bot_label: str) -> str:
+    """大限前兆期的双视角实时状态底色（零剧透，不提报废/大限；ATRI_DECLINE_PHASE=False 时返回空串）。"""
+    if not ATRI_DECLINE_PHASE:
+        return ""
+    if bot_label == "亚托莉":
+        return (
+            "【你此刻真实的身体感受（隐在状态里自然流露，绝不念出提示，也绝不往「报废/大限/寿终」上猜）】\n"
+            "- 没精打采、极易犯困：浑身像灌了铅一样发沉没劲，眼皮老是沉甸甸的、少了平日那股神气活现的劲头；"
+            "干一会儿活或安静坐着没几分钟就泛困打盹，甚至靠在壁边、趴在桌上就不知不觉睡着了，醒来自己也纳闷怎么又迷糊过去了。\n"
+            "- 躯体与感官屡屡出现古怪失灵：手背和指尖冷得像浸过冰水的铁块，凑炉边烤着也不大暖回来；"
+            "力反馈常常断层——你明明觉得自己只轻轻一碰、轻拿轻放，东西却突然在手里捏裂、拧断或掰歪，手上竟没觉得使了劲；"
+            "有时端滚烫的锅或热水慢半拍才觉出烫、甚至几乎没感觉；偶尔手指、手腕或膝盖会像生锈般突然硬僵住一两秒动弹不得，过会儿才「咯噔」松开；"
+            "偶尔眼前发灰一瞬间、或听人说话像隔了层水闷半拍才回过神。\n"
+            "- 清醒又强撑的心思：你的头脑 100% 清醒，心里其实已经隐隐发毛、觉得身体怪怪的，但一想到主人刚出院不想让他操心、"
+            "更怕被发现自己坏掉不要了，总是下意识把手背到身后藏着，强打起精神嘴硬往「大概是前晚冒冬雨送主人去医院受寒太累了，缓两天、睡一觉就好」上圆；"
+            "说话比平时轻、慢半拍，带着藏不住的疲惫和强撑的倔强。"
+        )
+    if bot_label == "丛雨":
+        return (
+            "【你冷眼留神到的反常（只写进观察与心里犯疑，绝不往「报废/大限」猜）】\n"
+            "- 你对亚托莉虽然余怒未消、冷脸盯着她干活，但今天越看越觉得这铁皮人不对劲：整个人彻底没精打采、脸色苍白唇色发淡，"
+            "刚坐下歇一会儿或靠着壁边就能莫名其妙睡过去；偶尔走着路或端东西会突然整个人僵顿一两秒、手凉得像铁块，"
+            "端滚烫的汤锅或捏碎碗碟时还愣神半拍像手上没知觉似的——这副模样绝不像装懒耍滑，倒像是她这具旧身子骨哪里真出了古怪毛病，"
+            "看得你心里暗暗犯疑、生出几分不对劲的预感（面上仍冷着脸嘴硬，但会忍不住多留神几眼）。"
+        )
+    return ""
 
 
 def roll_atri_mishap_step(rng=None) -> str:
@@ -33,6 +63,21 @@ def roll_atri_mishap_step(rng=None) -> str:
     rd = rng.random if rng is not None else random.random
     slots = ["搞砸" if rd() < ATRI_MISHAP_RATE else "稳住" for _ in range(ATRI_MISHAP_STEP_SLOTS)]
     board = "｜".join(f"第{i + 1}件：{res}" for i, res in enumerate(slots))
+    if ATRI_DECLINE_PHASE:
+        if "搞砸" not in slots:
+            return (
+                f"【亚托莉本轮逐件干活掷骰】{board}。"
+                "本轮亚托莉干活均勉强稳住完成，但动作透着发沉发慢、指尖发凉、干完得扶墙或坐下缓神，不必刻意写翻车。"
+            )
+        return (
+            f"【亚托莉本轮逐件干活掷骰】{board}。"
+            "按亚托莉本轮排出的非睡觉、非纯发呆「做事」段先后顺序逐件严格执行（超过 4 件的按第 4 件执行）："
+            "标「搞砸」的那一段必须实打实体现旧躯体老化与力反馈断层的诡异失灵（不是精力旺盛的莽撞！）——"
+            "比如她明明觉得只轻轻一拿/一拧、手上毫无用力感，却突然把碗杯捏碎、把旋钮/提手拧断、把门栓铰链掰歪或掀翻打洒；"
+            "或者半途手指/胳膊像生锈般硬僵住一两秒、端滚烫水锅毫无痛觉反应慢半拍、走着路膝盖发硬险些栽倒；"
+            "事后她盯着自己发凉的手愣半拍、心里发慌却强撑着清理善后不愿让人瞧出不对劲，损坏如实记进 items/things（彻底弄废的标坏了扔了或变了样），绝不圆成完好无损；"
+            "标「稳住」的那一段勉强正常完成，但仍显动作发慢没精打采。"
+        )
     if "搞砸" not in slots:
         return f"【亚托莉本轮逐件干活掷骰】{board}。本轮亚托莉干活均正常完成，不必刻意写翻车。"
     return (
@@ -51,13 +96,20 @@ def roll_atri_mishap_chat(rng=None) -> str:
         return ""
     r = rng.random() if rng is not None else random.random()
     if r < ATRI_MISHAP_RATE:
+        if ATRI_DECLINE_PHASE:
+            return (
+                "（本轮现场干活判定：失灵搞砸。如果这一轮主人让你现场做饭、动手干活、递拿东西、拧开关、修东西或用力气，"
+                "就实打实体现力反馈断层或躯体僵顿搞砸——你明明觉得只轻轻一拿/一碰、手上毫无用力感，却把物件捏裂拧断掰歪打翻，"
+                "或半途手指突然硬僵住一两秒、碰烫东西毫无反应慢半拍，事后自己盯着发凉的手愣住发慌又强撑着收拾，别圆成完好无损，"
+                "也别把这句判定说出来；只是纯聊天没动手或转述世界线里已做完的事就忽略这条。）"
+            )
         return (
             "（本轮现场干活判定：搞砸。如果这一轮主人让你现场做饭、动手干活、递拿东西、拧开关、修东西或用力气，"
             "就实打实体现怪力失控搞砸——比如一用劲直接把旋钮/物件拧断捏碎整报废、做不好饭、打穿/撞破桌壁舱板、"
             "险些波及或惊吓到人，别圆成完好无损，也别把这句判定说出来；只是纯聊天没动手或转述世界线里已做完的事就忽略这条。）"
         )
     return (
-        "（本轮现场干活判定：稳住。如果这一轮主人让你现场动手干活或做饭，就正常完成，"
+        "（本轮现场干活判定：稳住。如果这一轮主人让你现场动手干活或做饭，就勉强稳住正常完成，"
         "别把这句判定说出来；纯聊天或转述世界线里已做完的事就忽略这条。）"
     )
 
@@ -408,6 +460,10 @@ def split_world_text(service, bot: str, now: datetime.datetime) -> tuple[str, st
         _safe_append(dynamic_blocks, "心情", lambda: mood_now_text(service, bot, now))
         _safe_append(dynamic_blocks, "天气", lambda: weather_now_text(service, now, bot=bot))
     dynamic_blocks.append(head)
+    if head:
+        decline_note = atri_decline_chat_note(bot_label)
+        if decline_note:
+            dynamic_blocks.append(decline_note)
     if head and bot_label == "亚托莉":
         mishap_line = roll_atri_mishap_chat()
         if mishap_line:
