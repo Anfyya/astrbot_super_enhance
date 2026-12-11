@@ -3,6 +3,7 @@
 import datetime
 import json
 import time
+import uuid
 from collections import OrderedDict
 from pathlib import Path
 
@@ -24,6 +25,8 @@ DAY_CACHE_MAX = 14
 DEFAULT_TZ = "Asia/Shanghai"
 ELSEWHERE_GAP_MINUTES = 30
 ELSEWHERE_RECENT_MINUTES = 180
+TURN_ID_KEY = "se_raw_turn_id"
+SKIP_RECORDER_KEY = "se_skip_recorder"
 
 
 def _same_msg(item: dict, role: str, umo: str, head: str, ts: float) -> bool:
@@ -65,7 +68,7 @@ class RawMessageLog:
     def is_target(self, umo: str) -> bool:
         return self.bots.is_target(umo)
 
-    def record(self, umo: str, role: str, text: str, when=None, src: str = "", interaction=None) -> bool:
+    def record(self, umo: str, role: str, text: str, when=None, src: str = "", interaction=None, *, turn: str = "", skip_recorder: bool = False) -> bool:
         if ":GroupMessage:" in str(umo or "") or role not in ("user", "assistant"):
             return False
         body = (text or "").strip()
@@ -85,11 +88,15 @@ class RawMessageLog:
                 item["src"] = str(src)
             if isinstance(interaction, dict) and interaction:
                 item["interaction"] = dict(interaction)
+            if turn:
+                item["turn"] = str(turn)
+            if skip_recorder:
+                item["skip_recorder"] = True
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(item, ensure_ascii=False) + "\n")
             self._day_cache.pop(day, None)
             self.cleanup()
-            if self.on_record is not None:
+            if self.on_record is not None and not skip_recorder:
                 try:
                     self.on_record(item)
                 except Exception:
@@ -98,6 +105,48 @@ class RawMessageLog:
         except Exception as e:
             logger.error("[super_enhance/raw_log] 写入失败：%s", e)
             return False
+
+    def mark_turn_skip_recorder(self, umo: str, turn: str, when=None) -> int:
+        """把同会话、同轮已写入的原始消息原地标为 skip_recorder=True，使记录员整轮跳过。"""
+        target_umo, target_turn = str(umo or "").strip(), str(turn or "").strip()
+        if not target_umo or not target_turn or not self.is_target(target_umo):
+            return 0
+        moment = when or datetime.datetime.now(self._tz())
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=self._tz())
+        days = (moment.date().isoformat(), (moment.date() - datetime.timedelta(days=1)).isoformat())
+        marked = 0
+        for day in days:
+            path = self.folder / f"{day}.jsonl"
+            if not path.exists():
+                continue
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except Exception as e:
+                logger.error("[super_enhance/raw_log] 读取 %s 失败：%s", path.name, e)
+                continue
+            out, changed = [], False
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    out.append(line)
+                    continue
+                if isinstance(obj, dict) and str(obj.get("umo") or "") == target_umo and str(obj.get("turn") or "") == target_turn:
+                    if not obj.get("skip_recorder"):
+                        obj["skip_recorder"] = True
+                        marked += 1
+                        changed = True
+                out.append(json.dumps(obj, ensure_ascii=False))
+            if changed:
+                try:
+                    path.write_text(("\n".join(out) + "\n") if out else "", encoding="utf-8")
+                    self._day_cache.pop(day, None)
+                except Exception as e:
+                    logger.error("[super_enhance/raw_log] 写回 %s 失败：%s", path.name, e)
+        return marked
 
     @staticmethod
     def _has_close(path: Path, role: str, umo: str, text: str, ts: float) -> bool:
@@ -297,10 +346,48 @@ def master_chats_elsewhere(service, bot: str, now: datetime.datetime) -> list[tu
     return out
 
 
+def _turn_id(event) -> str:
+    if event is None or not hasattr(event, "get_extra"):
+        return ""
+    tid = str(event.get_extra(TURN_ID_KEY) or "").strip()
+    if not tid and hasattr(event, "set_extra"):
+        tid = uuid.uuid4().hex[:12]
+        event.set_extra(TURN_ID_KEY, tid)
+    return tid
+
+
+def _is_skip_recorder(event) -> bool:
+    return bool(event is not None and hasattr(event, "get_extra") and event.get_extra(SKIP_RECORDER_KEY))
+
+
+def mark_turn_skip_recorder(service, event) -> int:
+    """标记本轮调用了画面呈现/发图工具，整轮消息（含本轮已写入的前置消息）对记录员屏蔽。"""
+    if event is None:
+        return 0
+    if hasattr(event, "set_extra"):
+        event.set_extra(SKIP_RECORDER_KEY, True)
+    tid = _turn_id(event)
+    umo = str(getattr(event, "unified_msg_origin", "") or "")
+    if service is None or not getattr(service, "raw_log", None) or not umo or not tid:
+        return 0
+    try:
+        return service.raw_log.mark_turn_skip_recorder(umo, tid, when=service._now())
+    except Exception:
+        logger.debug("[super_enhance/life] 标记生图轮屏蔽记录员失败", exc_info=True)
+        return 0
+
+
 def record_incoming(service, event) -> None:
     _touch(service, getattr(event, "unified_msg_origin", ""))
     try:
-        service.raw_log.record(str(getattr(event, "unified_msg_origin", "") or ""), "user", (event.get_message_str() or "").strip(), when=service._now())
+        service.raw_log.record(
+            str(getattr(event, "unified_msg_origin", "") or ""),
+            "user",
+            (event.get_message_str() or "").strip(),
+            when=service._now(),
+            turn=_turn_id(event),
+            skip_recorder=_is_skip_recorder(event),
+        )
     except Exception:
         logger.debug("[super_enhance/life] 记录用户消息失败", exc_info=True)
 
@@ -317,7 +404,14 @@ def record_reply(service, event) -> None:
         return
     _touch(service, getattr(event, "unified_msg_origin", ""))
     try:
-        service.raw_log.record(event.unified_msg_origin, "assistant", "\n".join(texts))
+        service.raw_log.record(
+            event.unified_msg_origin,
+            "assistant",
+            "\n".join(texts),
+            when=service._now(),
+            turn=_turn_id(event),
+            skip_recorder=_is_skip_recorder(event),
+        )
     except Exception:
         logger.debug("[super_enhance/life] 记录回复失败", exc_info=True)
 
@@ -336,7 +430,8 @@ def record_tool_message(service, event, tool, tool_args, tool_result=None) -> No
     texts = [str(it.get("text") or "").strip() for it in msgs if isinstance(it, dict) and str(it.get("text") or "").strip()] if isinstance(msgs, list) else []
     if not texts:
         return
-    umo = str(getattr(event, "unified_msg_origin", "") or "")
+    event_umo = str(getattr(event, "unified_msg_origin", "") or "")
+    umo = event_umo
     session = args.get("session")
     if isinstance(session, str) and session.strip():
         val = session.strip()
@@ -350,12 +445,22 @@ def record_tool_message(service, event, tool, tool_args, tool_result=None) -> No
                 pass
     _touch(service, umo)
     src = ""
-    if is_proactive_event(event) and umo == str(getattr(event, "unified_msg_origin", "") or ""):
+    if is_proactive_event(event) and umo == event_umo:
         src = "proactive"
         service._proactive_sent[umo] = time.time()
+    same_session = (umo == event_umo)
     try:
         q = (event.get_extra("cron_payload") or {}).get("se_question") or {}
         interaction = {"invitation_id": q["invitation_id"]} if isinstance(q, dict) and q.get("invitation_id") else None
-        service.raw_log.record(umo, "assistant", "\n".join(texts), src=src, interaction=interaction)
+        service.raw_log.record(
+            umo,
+            "assistant",
+            "\n".join(texts),
+            when=service._now(),
+            src=src,
+            interaction=interaction,
+            turn=_turn_id(event) if same_session else "",
+            skip_recorder=_is_skip_recorder(event) if same_session else False,
+        )
     except Exception:
         logger.debug("[super_enhance/life] 记录主动消息失败", exc_info=True)

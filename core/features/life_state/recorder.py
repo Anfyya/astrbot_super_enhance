@@ -293,7 +293,7 @@ class Recorder:
         out = []
         for i in range((now.date() - first).days, -1, -1):
             for item in self.raw_log.read_day((now.date() - datetime.timedelta(days=i)).isoformat()):
-                if str(item.get("umo") or "") != str(umo):
+                if str(item.get("umo") or "") != str(umo) or item.get("skip_recorder"):
                     continue
                 ts = float(item.get("ts") or 0)
                 if ts < last_ts or (ts == last_ts and (not last_hash or _digest(item.get("text")) == last_hash)):
@@ -322,6 +322,8 @@ class Recorder:
         label = self.label(bot_of_umo(umo)) or bot_of_umo(umo)
         lines = []
         for item in items:
+            if item.get("skip_recorder"):
+                continue
             is_pro = str(item.get("src") or "") == "proactive"
             role = "assistant" if is_pro else str(item.get("role") or "")
             text = str(item.get("text") or "")

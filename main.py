@@ -718,6 +718,7 @@ class SuperEnhance(Star):
         Returns:
             呈现好没有、画面的编号。
         """
+        raw_log.mark_turn_skip_recorder(self.life, event)
         return await self.image_gen.draw(event, prompt, size, use_sent_images, use_last_image, characters)
 
     @filter.llm_tool(name="send_view")
@@ -732,5 +733,6 @@ class SuperEnhance(Star):
         Returns:
             发出去没有。
         """
+        raw_log.mark_turn_skip_recorder(self.life, event)
         return await self.image_gen.send(event, id)
 
