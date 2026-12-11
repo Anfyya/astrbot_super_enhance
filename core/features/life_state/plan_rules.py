@@ -13,6 +13,7 @@ from .decisions import DECISION_TOPICS, GLOBAL_DAILY_ASK_LIMIT, topic_ask_limit
 from .money import validate_step_segments_money
 from .recorder import norm_time
 from .scenarios import get_scenario
+from .view import ATRI_DECLINE_PHASE
 from .things import (
     CAT_FOOD,
     CAT_ITEM,
@@ -789,7 +790,8 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
                 if not step.world.is_master_sleeping(flat, comp_ref):
                     sick_ex = any(str(c.get("who") or "") in ("", bot) and any(k in str(c.get("text") or "") for k in _SICK_HINTS) for c in (step.world.constraints(active_only=True) or ()))
                     told_ex = any(any(w in str(it.get("text") or "") for w in _SLEEP_ALLOW_WORDS) for it in (step.world.intentions(bot) or ()))
-                    if not sick_ex and not told_ex:
+                    decline_ex = bool(ATRI_DECLINE_PHASE and who_lbl == "亚托莉")
+                    if not sick_ex and not told_ex and not decline_ex:
                         errors.append(f"{tag}：主人此刻未睡，严禁擅自排 state=\"睡觉\"")
             if st_code != "do" and raw.get("meal") is True:
                 errors.append(f"{tag}：非做事段 meal 必须为 false")
