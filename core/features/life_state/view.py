@@ -640,6 +640,8 @@ def _latest_outfit_record(world, bot: str, label: str, now: datetime.datetime) -
 
 
 def current_outfit_of(world, bot: str, label: str, now: datetime.datetime) -> str:
+    if ATRI_IN_BLADE_PHASE and str(label or "").strip() == "亚托莉":
+        return ""
     return _latest_outfit_record(world, bot, label, now)[0]
 
 
@@ -664,6 +666,8 @@ def outfit_state_for_label(service, char_name: str) -> tuple[str, str]:
 
 def outfit_now_text(service, bot: str, now: datetime.datetime) -> str:
     label = service.bots.label_for(bot) if getattr(service, "bots", None) is not None else bot
+    if ATRI_IN_BLADE_PHASE and str(label or "").strip() == "亚托莉":
+        return ""
     return f"你现在身上穿的：{current_outfit_of(getattr(service, 'world', None), bot, label or bot, now)}。"
 
 

@@ -13,7 +13,7 @@ from .decisions import DECISION_TOPICS, GLOBAL_DAILY_ASK_LIMIT, topic_ask_limit
 from .money import validate_step_segments_money
 from .recorder import norm_time
 from .scenarios import get_scenario
-from .view import ATRI_DECLINE_PHASE
+from .view import ATRI_DECLINE_PHASE, ATRI_IN_BLADE_PHASE
 from .things import (
     CAT_FOOD,
     CAT_ITEM,
@@ -755,6 +755,8 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
                 if not str(raw.get(fk) or "").strip() or parse_time(norm_time(raw.get(fk), date_text)) is None:
                     errors.append(f"{tag}：{msg}")
             for fk in ("place", "doing", "mood", "outfit"):
+                if fk == "outfit" and ATRI_IN_BLADE_PHASE and who_lbl == "亚托莉":
+                    continue
                 if not str(raw.get(fk) or "").strip():
                     errors.append(f"{tag}：{fk} 不能为空")
             if not st_code:
