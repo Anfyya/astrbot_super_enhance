@@ -357,6 +357,16 @@ class DecisionStore:
                     self._save()
                     return
 
+    def set_ask_after(self, dec_id: str, ask_after: str) -> bool:
+        """把还没问出去（idea）的请示推到 ask_after 以后再交给定时巡检。"""
+        with self.world._lock:
+            for d in self._bucket()["decisions"]:
+                if d.get("id") == dec_id and d.get("status") == "idea":
+                    d["ask_after"] = str(ask_after or "")
+                    self._save()
+                    return True
+        return False
+
     def cancel_decision(self, dec_id: str, reason: str = "") -> None:
         moment = _flat(self.world.now_local())
         with self.world._lock:

@@ -99,6 +99,8 @@ ASK_SEND_SECONDS = 240
 ASK_WAIT_SECONDS = 120
 ASK_SETTLE_SECONDS = 15
 ASK_POLL_SECONDS = 3
+# 当场问话等不到确认发出时，这条请示多久以后才允许定时巡检再问（免得那条问话晚到、巡检又补发一遍）
+ASK_RETRY_MINUTES = 10
 
 STEP_SYSTEM_TEMPLATE = """{base_system}
 
@@ -413,6 +415,8 @@ class LifeStep:
         self._mood_abort_at: datetime.datetime | None = None
         self._run_lock: asyncio.Lock | None = None
         self._run_lock_loop = None
+        # 补写当场问着、还在等确认发出的请示编号：定时巡检跳过它们（2026-12-11：d192 被两边各发一遍）
+        self._asking_ids: set[str] = set()
 
     @staticmethod
     def _resolve_horizon_hours(horizon_hours=None) -> float:
@@ -2190,10 +2194,14 @@ class LifeStep:
             return
         pend = companion.safe("pending_decisions", moment, default=[]) or []
         alive_ideas = []
+        asking = getattr(self, "_asking_ids", None) or set()
         for dec in pend:
             if dec.get("status") != "idea":
                 continue
             dec_id = str(dec.get("id") or "")
+            if dec_id in asking:
+                # 补写正当场问着这条、在等它发出去：不作废、不重发
+                continue
             bot = str(dec.get("bot") or "")
             topic = normalize_decision_topic(dec.get("topic"))
             b_date = str(dec.get("bound_date") or "").strip()
@@ -2467,15 +2475,29 @@ class LifeStep:
             return data, text
         umo = targets[0]
         since = time.time()
-        if not await planner.ask_now(who, question, invitation_id=dec_id):
-            return data, text
-        asked = await self._wait_asked(umo, since)
-        if asked is None:
-            logger.info(
-                "[super_enhance/world] %s 请示 %s 未在等待窗内确认发出，暂不标为 asked（保留 idea 状态，不占配额）",
-                self.label(who) or who, dec_id,
-            )
-            return data, text
+        # 从排问话到确认发出这段时间，这条还是 idea：登记成「正在问」，定时巡检（每 30 秒）不许再发一遍
+        asking = getattr(self, "_asking_ids", None)
+        if asking is None:
+            asking = self._asking_ids = set()
+        if dec_id:
+            asking.add(dec_id)
+        try:
+            if not await planner.ask_now(who, question, invitation_id=dec_id):
+                return data, text
+            asked = await self._wait_asked(umo, since)
+            if asked is None:
+                # 问话可能还在路上：推后 ASK_RETRY_MINUTES 再交给巡检；真发出去时主动对话那边会把它标成已问
+                retry_at = fmt_time(self._now().replace(tzinfo=None) + datetime.timedelta(minutes=ASK_RETRY_MINUTES))
+                if companion is not None and dec_id:
+                    companion.safe("set_ask_after", dec_id, retry_at)
+                logger.info(
+                    "[super_enhance/world] %s 请示 %s 未在等待窗内确认发出，暂不标为 asked（保留 idea 状态，不占配额；%s 前不再重问）",
+                    self.label(who) or who, dec_id, retry_at[11:16],
+                )
+                return data, text
+        finally:
+            if dec_id:
+                asking.discard(dec_id)
         if companion is not None and dec_id:
             companion.safe("mark_decision_asked", dec_id, self._now().replace(tzinfo=None))
         replies = await self._wait_replies(umo, float(asked.get("ts") or since))

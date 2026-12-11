@@ -672,6 +672,9 @@ class ProactivePlanner:
                 self._last_dispatched_ts[target] = sent
                 for n in self._deferred_notices(meta["bot"], now_local):
                     self.companionship.safe("delete_notice", meta["bot"], ts=n.get("ts") or n.get("at"))
+                # 请示问话真发出去了：就地把这条请示标成已问，免得补写等确认超时后又被定时巡检补发一遍
+                if meta["kind"] == "question" and self.companionship is not None and (inv := str((meta.get("question") or {}).get("invitation_id") or "").strip()):
+                    self.companionship.safe("mark_decision_asked", inv, now_local)
             else:
                 self._last_dispatched_ts[target] = sent if sent > 0 else self._last_dispatched_ts.pop(target, 0.0)
                 if sent <= 0:

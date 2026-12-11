@@ -491,6 +491,12 @@ def _normalize_entry_fields(raw: dict[str, Any], *, now_str: str = "", existing:
             rec[extra_k] = raw[extra_k]
         elif existing and extra_k in existing and existing[extra_k] is not None:
             rec[extra_k] = existing[extra_k]
+    # 补写写在段上的收支（money.py 只认 entry["money"] 记账）：显式给了就用给的（[] 即清空），没给沿用原段；
+    # 2026-12-11 补：V3 字段表漏了它，12-10 起补写的收支落库时被整条丢掉、改段时也会被抹掉
+    if "money" in raw or (existing and "money" in existing):
+        money_raw = raw.get("money") if "money" in raw else existing.get("money")
+        if isinstance(money_raw, list):
+            rec["money"] = [dict(x) for x in money_raw if isinstance(x, dict)]
     return rec
 
 
