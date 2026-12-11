@@ -1462,24 +1462,31 @@ class WorldStore:
                 self._routine = dict(raw) if isinstance(raw, dict) else {}
             return self._routine
 
+    def _routine_bots(self) -> dict[str, Any]:
+        r = self._load_routine()
+        bots = r.get("bots")
+        if not isinstance(bots, dict):
+            bots = {}
+            r["bots"] = bots
+        return bots
+
     def all_routine(self) -> dict[str, Any]:
         return copy.deepcopy(self._load_routine())
 
     def routine(self, who: str) -> dict[str, Any]:
-        raw = self._load_routine().get(who)
+        raw = self._routine_bots().get(who)
         out = copy.deepcopy(DEFAULT_ROUTINE)
         if isinstance(raw, dict):
             out.update(raw)
         return out
 
     def known_bots(self) -> list[str]:
-        return [k for k in self._load_routine().keys() if k and not k.startswith("_") and k != "days"]
+        return [k for k in self._routine_bots().keys() if k and not k.startswith("_")]
 
     def set_routine(self, who: str, data: dict[str, Any]) -> None:
         with self._lock:
-            r = self._load_routine()
-            r[who] = copy.deepcopy(data)
-            jsonio.save(self.root / ROUTINE_NAME, r, indent=2)
+            self._routine_bots()[who] = copy.deepcopy(data)
+            jsonio.save(self.root / ROUTINE_NAME, self._load_routine(), indent=2)
 
     def day_plan(self, who: str, date_text: str) -> dict[str, str]:
         """确定性带抖动的当日起床/入睡与三餐时刻（同一人同一天结果恒定）。"""
