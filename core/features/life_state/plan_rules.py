@@ -13,7 +13,7 @@ from .decisions import DECISION_TOPICS, GLOBAL_DAILY_ASK_LIMIT, topic_ask_limit
 from .money import validate_step_segments_money
 from .recorder import norm_time
 from .scenarios import get_scenario
-from .view import ATRI_DECLINE_PHASE, ATRI_IN_BLADE_PHASE
+from .view import ALLOW_STEP_MASTER_ACTING, ATRI_DECLINE_PHASE, ATRI_IN_BLADE_PHASE
 from .things import (
     CAT_FOOD,
     CAT_ITEM,
@@ -59,6 +59,10 @@ _RETURN_HOME_WORDS = (
 )
 _NEG_RETURN_RE = re.compile(r"(还没|还未|暂不|先不|没打算|不急着|不用|不必|暂时不|先别|尚未)[^\n，。；,.;]{0,4}(回船屋|回到船屋|回家|回到家|回住处|返回船屋)")
 _HOME_PLACE_HINTS = ("船屋", "船舱", "甲板", "柴架", "灶台", "砖炕", "矮桌", "木架", "窗台", "铁盒", "补给箱", "杂物箱")
+# 主人正在睡觉（快捷指令睡下）时，严禁补写擅自把主人写成醒来/起床/出门/清醒互动
+_MASTER_WAKE_RE = re.compile(
+    r"主人[^，。；\n]{0,8}(?:醒来|醒了|睁眼|起身|起床|爬起来|起来了|出门|去买|去镇|去码头|去集市|去海边|出海|背着|拎着|拿起|端起|吃饭|吃早饭|吃午饭|吃晚饭|说话|聊|笑着说|笑道|应声|点头|擦刀|执笔|画图)"
+)
 
 
 def _valid_place_struct(val) -> bool:
@@ -700,6 +704,7 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
     zones = get_scenario(step.home).zones
     active_situation_now = bool(step.world.active_situation())
     comp_ref = getattr(step, "companionship", None)
+    master_sleeping_now = bool(step.world.is_master_sleeping(flat, comp_ref))
     chat_intent_ids = {
         str(x.get("id")) for x in (step.world.intentions() or ())
         if str(x.get("source") or "") == "chat" or "master" in (x.get("with") or ())
@@ -810,10 +815,19 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
             with_ids = [str(x) for x in (raw.get("with") or ())]
             if with_ids:
                 bot_has_partner = True
+            if master_sleeping_now:
+                if not sleep and "master" in with_ids:
+                    errors.append(f"{tag}：主人此刻仍在睡觉（起床只能由主人本人触发），非睡觉段严禁把 \"master\" 写进 with")
+                seg_blob = " ".join(
+                    [str(raw.get(k) or "") for k in ("doing", "result", "mood")]
+                    + [str(t) for t in _texts]
+                )
+                if (m_wake := _MASTER_WAKE_RE.search(seg_blob)) is not None:
+                    errors.append(f"{tag}：主人此刻仍在睡觉，严禁把主人写成醒来/起床或清醒互动（命中「{m_wake.group(0)}」；起床只能由主人本人触发）")
             prior_out = any(pr.get("at_home") is False and "master" in [str(x) for x in (pr.get("with") or ())] for _, (ok, _, _) in kept_by_bot.items() for _, pr, ps, _, _ in ok if ps < seg_start)
-            if raw.get("at_home") is True and "master" in with_ids and master_outside_now and not master_replied and not prior_out:
+            if raw.get("at_home") is True and "master" in with_ids and master_outside_now and not master_replied and not prior_out and not ALLOW_STEP_MASTER_ACTING:
                 errors.append(f"{tag}：主人已外出，在家段严禁把 \"master\" 写进 with")
-            if raw.get("at_home") is False and "master" in with_ids and not master_replied and not master_outside_now:
+            if raw.get("at_home") is False and "master" in with_ids and not master_replied and not master_outside_now and not (ALLOW_STEP_MASTER_ACTING and not master_sleeping_now):
                 seg_min = seg_start.hour * 60 + seg_start.minute
                 near_t = any(abs(seg_min - tm) <= 20 for tm in timed_mins) or any(-600 <= (seg_start - ndt).total_seconds() <= 3600 for ndt in now_dts)
                 if not (str(raw.get("intent") or "").strip() in timed_ids or near_t or prior_out):

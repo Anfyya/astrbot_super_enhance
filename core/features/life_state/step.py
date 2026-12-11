@@ -40,7 +40,7 @@ from . import weathering
 from . import smell as smell_mod
 from . import tide as tide_mod
 from . import supply as supply_mod
-from .view import roll_atri_mishap_step
+from .view import ALLOW_STEP_MASTER_ACTING, roll_atri_mishap_step
 from .menu import meal_slots, meals_text
 from .variety import (
     DRAWN_ORIGIN_KINDS,
@@ -122,7 +122,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 4. **`at_home` / `meal`**：人在宿舍/船屋（含甲板/院子）`at_home=true`，外出或路上 `false`；仅正在吃正餐/夜宵 `meal=true`。
 5. **作息底线**：亚托莉（仿生人）与丛雨（刀灵）无需先于主人睡死；**只要主人醒着，除非有生效中生病/养伤卧床约束、主人亲口让先睡，或下方「本轮人工注意事项」明确某角色此刻状态异常极易犯困打盹，否则不排 `state="睡觉"`**。**主人夜间（22:00～次日 06:00）睡下后，除紧急事或主人交代守夜外，两人均应尽快收尾直接排 `state="睡觉"` 一口气睡到次日 06:30～08:00 自然醒**（不受本次 2 小时截止时刻限制，严禁半夜三四点爬起来干家务或通宵折腾）；夜间睡觉 `place` 三选一「船屋·船舱地铺 / 船屋·船舱吊床 / 船屋·船舱砖炕」，写清盖哪床现存被褥（吊床限 1 人、砖炕限 2 人含主人、地铺限 2 人；白天异常犯困小睡可就地靠壁/趴桌/地铺打盹）。亚托莉写纸质日志统一在 `18:00` 后写一次。
 6. **约定与打算**：有钟点的约定提前留足路途赶到；`training` 填 `"#编号"`、`intent` 填 `"i编号"`；「现在就去」立刻排首位；「就在今天」当天推进，未定具体时刻须用 `ask_master` 抛具体时刻问主人，严禁自作主张定出发点或拖明天；「挂了几天了」的打算在 `intent_moves` 写明推进或了结。
-7. **绝不替主人演戏**：不生成主人条目，严禁在 `doing`/`steps`/`result`/`mood` 里把主人动作、进食、回应写成既定事实。想叫主人吃饭、分享趣事、商量事只写她做好准备，把开口交给 `send_msg: true` 或 `ask_master`。主人在家且未到约好钟点时严禁擅自写 `at_home=false` 且 `with` 含 `"master"`；带主人出门回程路途段必须把 `"master"` 写进 `with` 带回来（到家后不再捎）。做给主人的饭端过去或温灶上即交代完毕，她们不偷吃、不反复重热。
+7. {master_acting_rule}
 8. **约束与事态最高优先**：严格守住生效中约束（不钻空子、不私自给受罚者松绑、不把严令脑补成玩笑、不自愈发烧受伤约束、不编超出设定的超自然能力）。
 9. **双人与隐身**：`with` 互写且起止与共同事实（菜名/数量/内容）完全一致；丛雨一般人看不见，独行时不与陌生人互动、不独自跑集市/公共取水点/外人零工，买东西放钱自取。
 10. **主动开口 `send_msg`**：早安（醒来第一段，两人各自发）、晚安（睡觉段 `msg_at="start"`）、叫主人吃饭（做好/开饭二选一，两人各自发）、出远门/带新鲜收获、好玩插曲/干完要紧活/22:00 后主人未睡时积极标 `send_msg=true`（平淡杂务填 `false`；同一件事已填 `ask_master` 不重复标）。主人睡觉时照常按实情标，程序会攒到他醒后再说。
@@ -1862,11 +1862,18 @@ class LifeStep:
             "- 人设里写的其它地方（比如从前待过的镇子）只是背景，人现在不在那儿，不要写成此刻发生的事。"
             % (self.home, self.home)
         )
+        master_acting_rule = (
+            "**临时放开编排清醒主人（睡眠绝对禁区）**：仍不单独生成 `who=\"master\"` 条目，但**只要下方显示主人此刻醒着**，允许在女孩的 `doing`/`steps`/`result`/`mood` 中自然写出主人一起行动（如背着丛雨丸去集市买菜遇熟人打听亚托莉去哪了、灯下擦刀、执笔画 2.0 蓝图、陪丛雨出海捞料看高炉等），`with` 可自然写 `\"master\"`，带主人出门回程路途段必须把 `\"master\"` 写进 `with` 带回船屋；"
+            "**【绝对死底线】只要下方显示主人此刻正在睡觉（快捷指令睡下），严禁编排主人醒来、起床、出门、买菜、说话或任何清醒互动，`with` 严禁填 `\"master\"`——主人起床只能由主人本人触发！**做给主人的饭端过去或温灶上即交代完毕，她们不偷吃、不反复重热。"
+            if ALLOW_STEP_MASTER_ACTING else
+            "**绝不替主人演戏**：不生成主人条目，严禁在 `doing`/`steps`/`result`/`mood` 里把主人动作、进食、回应写成既定事实。想叫主人吃饭、分享趣事、商量事只写她做好准备，把开口交给 `send_msg: true` 或 `ask_master`。主人在家且未到约好钟点时严禁擅自写 `at_home=false` 且 `with` 含 `\"master\"`；带主人出门回程路途段必须把 `\"master\"` 写进 `with` 带回来（到家后不再捎）。做给主人的饭端过去或温灶上即交代完毕，她们不偷吃、不反复重热。"
+        )
         return localize(STEP_SYSTEM_TEMPLATE.format(
             base_system=SYSTEM_PROMPT,
             roster=roster,
             personas=await self._personas(all_bots),
             home_static=home_static,
+            master_acting_rule=master_acting_rule,
             world_notes=self.world_notes,
             money_guide=("   " + SEASIDE_PRICE_GUIDE.replace("\n", "\n   ") if self.home == "海边小镇" else ""),
             sell_limit=int(AUTONOMOUS_SELL_LIMIT),
@@ -2915,12 +2922,15 @@ class LifeStep:
                 near_t = any(abs(seg_min - tm) <= 20 for tm in timed_mins) or any(-600 <= (seg_start - ndt).total_seconds() <= 3600 for ndt in now_dts)
                 prior_out = _has_prior_master_out(seg_start)
                 allow_home_m = not (master_outside and not master_replied and not prior_out)
-                seg_m_sleep = bool(master_sleeping and not (6 <= seg_start.hour < 22 and (seg_start - flat).total_seconds() >= 7200))
-                if not seg_m_sleep and not idle and not sleep and "master" in raw_with:
-                    base_ok = bool(master_replied or intent in timed_ids or raw_intent in timed_ids or near_t or prior_out or self._intent_with_master(intent) or origin_val.get("kind") == "promise")
-                    keep_m = (base_ok or master_outside or bool(prev_m and prev.get("at_home") is False)) if raw.get("at_home") is False else bool(allow_home_m and (base_ok or prev_m or (raw.get("meal") is True and raw.get("at_home") is True and not master_outside)))
-                    if keep_m:
+                seg_m_sleep = bool(master_sleeping) if ALLOW_STEP_MASTER_ACTING else bool(master_sleeping and not (6 <= seg_start.hour < 22 and (seg_start - flat).total_seconds() >= 7200))
+                if not seg_m_sleep and not sleep and "master" in raw_with:
+                    if ALLOW_STEP_MASTER_ACTING:
                         with_list.append("master")
+                    elif not idle:
+                        base_ok = bool(master_replied or intent in timed_ids or raw_intent in timed_ids or near_t or prior_out or self._intent_with_master(intent) or origin_val.get("kind") == "promise")
+                        keep_m = (base_ok or master_outside or bool(prev_m and prev.get("at_home") is False)) if raw.get("at_home") is False else bool(allow_home_m and (base_ok or prev_m or (raw.get("meal") is True and raw.get("at_home") is True and not master_outside)))
+                        if keep_m:
+                            with_list.append("master")
 
                 it_row = item_by_id_apply.get(str(origin_val.get("item") or "")) if isinstance(origin_val, dict) else None
                 msg_copy = {k: raw.get(k) for k in ("send_msg", "msg_at", "msg_purpose", "msg_kind", "doing", "result", "state", "at_home", "meal")}
