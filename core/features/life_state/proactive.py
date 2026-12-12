@@ -137,6 +137,7 @@ class ProactivePlanner:
         self._inflight: dict[str, set[object]] = {}
         self._last_dispatched_ts: dict[str, float] = {}
         self._dropped_entry_keys: dict[str, set[str]] = {}
+        self._active_world_now: dict[str, datetime.datetime] = {}
         self._bg_tasks: set[asyncio.Task] = set()
 
     def _capture_loop(self) -> None:
@@ -651,16 +652,63 @@ class ProactivePlanner:
             self._inflight.setdefault(target, set()).add(tok)
             self._last_dispatched_ts[target] = now_ts
         try:
-            payload["note"] = self.build_note(meta, timeutil.now(self.timezone), self._chat(target), target=target)
+            now_local = timeutil.now(self.timezone)
+            anchor = self._resolve_world_now(meta, now_local)
+            if anchor is not None and meta.get("job_id"):
+                self._active_world_now[str(meta["job_id"])] = anchor
+            payload["note"] = self.build_note(meta, now_local, self._chat(target), target=target)
             return _JobView(job, payload, inflight_token=tok)
         except BaseException:
+            if meta.get("job_id"):
+                self._active_world_now.pop(str(meta["job_id"]), None)
             if (b := self._inflight.get(target)) is not None:
                 b.discard(tok)
                 if not b:
                     self._inflight.pop(target, None)
             raise
 
+    def _resolve_world_now(self, meta: dict, now_local: datetime.datetime) -> datetime.datetime | None:
+        """段尾主动消息（msg_at='end' / entry_key 以 ':end' 结尾）触发时，若当前时钟已跨入下一段，
+        将注入世界线的视角锚点钉回原段 end - 1 秒，避免把下一段提前泄露成「你现在」与段尾串台。"""
+        if self.world is None:
+            return None
+        entry_key = str(meta.get("entry_key") or "").strip()
+        msg_at = str(meta.get("msg_at") or "").strip().lower()
+        if msg_at != "end" and not entry_key.endswith(":end"):
+            return None
+        if "/" not in entry_key:
+            return None
+        day_part, rest = entry_key.split("/", 1)
+        eid = rest.split(":", 1)[0].strip()
+        bot = str(meta.get("bot") or "").strip()
+        if not day_part or not eid or not bot:
+            return None
+        entry = next((e for e in (self.world.entries(day_part, bot) or ()) if str(e.get("id") or "") == eid), None)
+        if not isinstance(entry, dict) or not entry.get("end"):
+            return None
+        end_dt = parse_time(entry.get("end"))
+        start_dt = parse_time(entry.get("start"))
+        if end_dt is None:
+            return None
+        now_flat = now_local.replace(tzinfo=None)
+        if now_flat < end_dt or (now_flat - end_dt).total_seconds() > 45 * 60:
+            return None
+        anchor_flat = end_dt - datetime.timedelta(seconds=1)
+        if start_dt is not None and anchor_flat < start_dt:
+            anchor_flat = start_dt
+        return anchor_flat.replace(tzinfo=self.timezone)
+
+    def world_now_for_event(self, event) -> datetime.datetime | None:
+        """给 service.on_cron_request 取出当前正在执行的主动任务专属世界线时间锚点（段尾锚定原段末尾，其余 None）。"""
+        if not is_proactive_event(event):
+            return None
+        job_id = str((event.get_extra("cron_job") or {}).get("id") or "").strip()
+        return self._active_world_now.get(job_id) if job_id else None
+
     def _after_fire(self, run, target: str, started: float) -> None:
+        jid = str(getattr(run, "job_id", "") or "").strip()
+        if jid:
+            self._active_world_now.pop(jid, None)
         if (b := self._inflight.get(target)) is not None:
             b.discard(getattr(run, "_inflight_token", None))
             if not b:
@@ -793,7 +841,7 @@ class ProactivePlanner:
         if kind == "question":
             lines.append("调用 send_message_to_user 把这句问出去（必须发，不要调用 stay_silent；发出后本轮自动结束，不会重复外发）。")
         else:
-            lines.append("开口感觉：像同屋里随口搭话一样自然起头，别写成工作进度播报；挑眼下最想说的一个点聊开，留个话头让主人好接话。")
+            lines.append("开口感觉：像同屋里随口搭话一样自然起头，别写成工作进度播报；紧扣上面「起因」这一件事聊开，留个话头让主人好接话；若顺着世界线里和主人一起做的事开口，自然把具体场景和物件带出来（别光甩「擦得真仔细」「改窄了」「别翻」这类无头代词，让主人一眼听懂你们在哪、在干什么）。")
             lines.append("如果眼下正好撞见有画面感的东西真想给主人看一眼，可以先用 show_view 看满意再用 send_view 一起发；平时随口说话不用勉强发图。")
             lines.append("调用 send_message_to_user 把话发给主人（不要调用 stay_silent；发出后本轮自动结束，不会重复外发，除非主人后来定的规矩明确不许这会儿找他）。" if kind in MUST_SEND else "默认就调用 send_message_to_user 顺口把话发给主人（发出后本轮自动结束，不会重复外发）；只有在几分钟内刚把完全同一件事聊透了、或主人刚明确说过别打扰时，才不调工具直接回一句「暂不发」结束（不要调 stay_silent）。")
         return "\n".join(lines)

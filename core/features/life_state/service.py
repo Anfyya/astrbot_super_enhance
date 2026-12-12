@@ -251,8 +251,8 @@ class LifeStateService:
 
     # ---------- 请求注入（私聊与主动对话共享静态前缀） ----------
 
-    def _inject_world_request(self, req, bot: str) -> None:
-        static_text, dynamic_text = view_mod.split_world_text(self, bot, self._now())
+    def _inject_world_request(self, req, bot: str, *, now: datetime.datetime | None = None) -> None:
+        static_text, dynamic_text = view_mod.split_world_text(self, bot, now if now is not None else self._now())
         sys_prompt = str(getattr(req, "system_prompt", "") or "").rstrip()
         if sys_prompt and str(self.cfg.get("world_home") or "").strip() == "海边小镇":
             compacted = view_mod.compact_hoori_map(sys_prompt)
@@ -296,8 +296,12 @@ class LifeStateService:
         bot = platform_of(getattr(event, "unified_msg_origin", ""))
         if not self._bot_enabled(bot):
             return
-        self._inject_world_request(req, bot)
-        logger.info("[super_enhance/life] [%s] 主动对话已注入世界线", bot)
+        anchor = self.planner.world_now_for_event(event)
+        self._inject_world_request(req, bot, now=anchor)
+        if anchor is not None:
+            logger.info("[super_enhance/life] [%s] 主动对话已注入世界线（段尾锚点 %s）", bot, anchor.strftime("%H:%M:%S"))
+        else:
+            logger.info("[super_enhance/life] [%s] 主动对话已注入世界线", bot)
 
     # ---------- 约定 / 能力注入文本 ----------
 
