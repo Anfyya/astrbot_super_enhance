@@ -561,7 +561,7 @@ class DecisionStore:
             notices = [dict(n) for n in b["notices"]]
         return {
             "owner": self.owner_state(moment),
-            "pending_decisions": [d for d in decs if d.get("status") == "pending"],
+            "pending_decisions": [d for d in decs if d.get("status") in ("pending", "idea")],
             "recent_decisions": decs[-20:],
             "notices": notices[-20:],
             "today_asks": self.today_ask_count(moment),

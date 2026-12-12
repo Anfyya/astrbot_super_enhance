@@ -628,7 +628,7 @@ class ContextPageApi:
 
     async def world_view(self):
         """世界线：某天的条目 + 约束 + 打算 + 骨架 + 运行状态。"""
-        from .features.life_state.world import doing_text, real_stop
+        from .features.life_state.world import doing_text, is_event, is_sleep, real_stop
 
         try:
             date_text = ""
@@ -644,7 +644,6 @@ class ContextPageApi:
             store = getattr(life, "things", None)
             companion = getattr(life, "companionship", None)
             world_rev = world.revision() if hasattr(world, "revision") else 0
-            comp_path = getattr(companion, "path", None) if companion is not None else None
             wkey = (
                 date_text,
                 life._today(),
@@ -655,7 +654,6 @@ class ContextPageApi:
                 _mtime_ns(life.data_dir / "daily_seeds.json"),
                 _mtime_ns(life.data_dir / "step_notes.json"),
                 _mtime_ns(life.data_dir / "step_thoughts.json"),
-                _mtime_ns(Path(comp_path)) if comp_path else 0,
                 tuple(running),
             )
             wcache = getattr(self, "_world_cache", None)
@@ -671,11 +669,30 @@ class ContextPageApi:
 
             base = datetime.date.fromisoformat(date_text)
             days = []
+            today_str = life._today()
             for offset in (0,):
-                day = (base - datetime.timedelta(days=offset)).isoformat()
+                day_dt = base - datetime.timedelta(days=offset)
+                day = day_dt.isoformat()
+                prev_day = (day_dt - datetime.timedelta(days=1)).isoformat()
                 rows = []
+                for item in world.entries(prev_day):
+                    if is_event(item):
+                        continue
+                    end_s = str(item.get("end") or "").strip()
+                    spans_into_day = (end_s[:10] >= day and end_s > f"{day} 00:00") or (
+                        is_sleep(item) and not end_s and day == today_str
+                    )
+                    if not spans_into_day:
+                        continue
+                    row = dict(item)
+                    row["entry_date"] = prev_day
+                    row["who_label"] = self._world_label(life, item.get("who"))
+                    row["doing_shown"] = doing_text(item)
+                    row["stop_shown"] = real_stop(item)
+                    rows.append(row)
                 for item in world.entries(day):
                     row = dict(item)
+                    row["entry_date"] = day
                     row["who_label"] = self._world_label(life, item.get("who"))
                     # 给模型看的那句（停下的段写成「做到……先放下了，因为……（结果：……）」），网页照它显示
                     row["doing_shown"] = doing_text(item)
@@ -706,10 +723,10 @@ class ContextPageApi:
             except Exception:
                 next_step = None
             current = {}
-            for bot in bots:
-                cur = world.current(bot, now)
+            for who_key in list(bots) + ["master"]:
+                cur = world.current(who_key, now)
                 if cur is not None:
-                    current[bot] = str(cur.get("id") or "")
+                    current[who_key] = str(cur.get("id") or "")
             # 段里标的吃的（补写写的 things）：编号 → 名字，网页上显示成「用掉一部分 w3 嫩豆腐」
             thing_names = {}
             if store is not None:
@@ -737,6 +754,12 @@ class ContextPageApi:
                         key = str(step.get("id") or step.get("new") or "")
                         if key and step.get("name") and not thing_names.get(key):
                             thing_names[key] = str(step.get("name"))
+            raw_routine = world.all_routine()
+            routine_bots = (
+                raw_routine.get("bots")
+                if isinstance(raw_routine, dict) and isinstance(raw_routine.get("bots"), dict)
+                else raw_routine
+            ) or {}
             result = {
                 "date": date_text,
                 "today": life._today(),
@@ -750,7 +773,7 @@ class ContextPageApi:
                     {**item, "who_label": self._world_label(life, item.get("who"))}
                     for item in world.intentions()
                 ],
-                "routine": world.all_routine(),
+                "routine": routine_bots,
                 # 这天 0 点抽的（起床时的心情、插曲、消遣、闲着时、意外、饭……），网页「这天抽的」照它显示
                 "seed": self._day_seed(life, date_text),
                 "step_notes": life.step_notes_text(),
@@ -2157,7 +2180,7 @@ class ContextPageApi:
                 _mtime_ns(life.data_dir / "promises.json"),
                 _mtime_ns(life.data_dir / "trainings.json"),
                 _mtime_ns(life.data_dir / "daily_seeds.json"),
-                _mtime_ns(Path(companion.path)) if (companion is not None and getattr(companion, "path", None)) else 0,
+                _mtime_ns(life.world.root / "world_state.json") if hasattr(life.world, "root") else 0,
             )
             cached = getattr(self, "_side_cache", None)
             if cached is not None and cached[0] == skey:

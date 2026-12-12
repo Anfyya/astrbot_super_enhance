@@ -7888,7 +7888,8 @@
     box.appendChild(worldToolbar(d, who));
     if (who !== "master") { box.appendChild(worldJump(d, who)); }
     if (who === "master") {
-      box.appendChild(h("div", { class: "wgrid solo" }, h("div", { class: "w-main" }, worldTimelineSection(d, who))));
+      box.appendChild(h("div", { class: "wgrid solo" },
+        h("div", { class: "w-main" }, worldMasterStatusSection(d), worldTimelineSection(d, who))));
       return;
     }
     var bot = (d.bots || []).filter(function (b) { return b.key === who; })[0] || { key: who, label: worldLabel(d, who) };
@@ -8031,12 +8032,53 @@
     return sec;
   }
 
+  /* ---------- 合并 V3 pending_decisions 与 recent_decisions（去重，活跃在前） ---------- */
+  function worldCompDecisions(comp) {
+    var out = [], seen = {};
+    var add = function (list) {
+      (Array.isArray(list) ? list : []).forEach(function (x) {
+        if (!x || !x.id || seen[x.id]) { return; }
+        seen[x.id] = true;
+        out.push(x);
+      });
+    };
+    add(comp && comp.pending_decisions);
+    add(comp && comp.recent_decisions);
+    add(comp && comp.decisions);
+    out.sort(function (a, b) {
+      var aLive = (a.status === "pending" || a.status === "idea") ? 0 : 1;
+      var bLive = (b.status === "pending" || b.status === "idea") ? 0 : 1;
+      if (aLive !== bLive) { return aLive - bLive; }
+      return Number(b.created_ts || 0) - Number(a.created_ts || 0);
+    });
+    return out;
+  }
+
+  /* ---------- 主人当前实时状态卡片 ---------- */
+  var OWNER_SRC = { webhook: "快捷指令", chat: "对话记录", world: "世界线", manual: "手动设置" };
+  function worldMasterStatusSection(d) {
+    var owner = (d.companionship && d.companionship.owner) || {};
+    if (!owner.state && !owner.place && !owner.at) { return null; }
+    var sec = h("div", { class: "lsec" }, lsecHead("当前状态", "由快捷指令或对话记录实时同步"));
+    var card = h("div", { class: "pc" });
+    var lines = h("div", { class: "kvl" });
+    var kv = function (k, v) { if (v) { lines.appendChild(h("div", null, h("span", { class: "when-b", text: k }), h("span", { text: v }))); } };
+    var stText = owner.state === "sleeping" ? "睡着" : (owner.state === "awake" ? "醒着" : String(owner.state || ""));
+    kv("状态", stText);
+    kv("地点", owner.place || "");
+    var atBits = [owner.at ? String(owner.at).slice(5, 16) : "", OWNER_SRC[owner.source] || owner.source || ""].filter(Boolean);
+    kv("更新", atBits.join(" · "));
+    card.appendChild(lines);
+    sec.appendChild(card);
+    return sec;
+  }
+
   /* ---------- 窄屏：规矩、打算、作息排在时间线后面，顶上给个跳转 ---------- */
   function worldJump(d, who) {
     var rules = (d.constraints || []).filter(function (c) { return c.who === who && !c.lifted; }).length;
     var intents = (d.intentions || []).filter(function (x) { return x.who === who; }).length;
     var comp = d.companionship || {};
-    var compCnt = (comp.decisions || []).filter(function (x) { return x.bot === who && (x.status === "pending" || x.status === "idea"); }).length
+    var compCnt = worldCompDecisions(comp).filter(function (x) { return x.bot === who && (x.status === "pending" || x.status === "idea"); }).length
       + (comp.notices || []).filter(function (x) { return x.bot === who; }).length;
     var bar = h("div", { class: "wjump" });
     [["rules", "规矩 " + rules], ["intent", "打算 " + intents], ["comp", "拍板 " + compCnt], ["routine", "作息 · 补写"]].forEach(function (x) {
@@ -8370,7 +8412,8 @@
       ? h("span", { class: "tag acc", title: e.msg_purpose || "这段设置了主动发消息", text: "主动说（" + msgAtWord + "）" })
       : null;
     var srcTag = h("span", { class: "tag" + (e.source === "manual" ? " acc" : ""), text: WORLD_SRC[e.source] || e.source || "" });
-    var openKey = date + ":" + e.id, pinned = going || where === "now";
+    var entryDate = e.entry_date || String(e.start || "").slice(0, 10) || date;
+    var openKey = entryDate + ":" + e.id, pinned = going || where === "now";
     if (pinned || S.wOpen[openKey]) { row.classList.add("wopen"); }
     var lt = h("div", { class: "lt" },
       e.doing ? h("div", { class: "wdo", text: worldDoingText(e) }) : null,
@@ -8413,7 +8456,7 @@
         things: JSON.parse(JSON.stringify(e.things || [])) });
     });
     var del = h("button", { class: "btn quiet sm danger", type: "button", title: "删除" }, icon("trash"));
-    armed(del, "确认删除", function () { worldPost({ kind: "entry", action: "delete", date: date, id: e.id }, "已删除"); });
+    armed(del, "确认删除", function () { worldPost({ kind: "entry", action: "delete", date: entryDate, id: e.id }, "已删除"); });
     acts.appendChild(edit);
     acts.appendChild(del);
     if (!pinned) {
@@ -9053,8 +9096,8 @@
     var comp = d.companionship || {};
     var wrap = h("div", { "data-sec": "comp" });
 
-    // 1. 待拍板事项（decisions）
-    var decsAll = (comp.decisions || []).filter(function (x) { return x.bot === who; });
+    // 1. 待拍板事项（V3 pending_decisions + recent_decisions）
+    var decsAll = worldCompDecisions(comp).filter(function (x) { return x.bot === who; });
     var decsLive = decsAll.filter(function (x) { return x.status === "pending" || x.status === "idea" || x.injected; });
     var decsRest = decsAll.filter(function (x) { return !(x.status === "pending" || x.status === "idea" || x.injected); });
     if (decsAll.length) {
@@ -9295,7 +9338,8 @@
   }
 
   function worldRoutineCard(d, b) {
-    var r = (d.routine || {})[b.key] || {};
+    var rmap = (d.routine && d.routine.bots && typeof d.routine.bots === "object") ? d.routine.bots : (d.routine || {});
+    var r = rmap[b.key] || {};
     var plan = (d.day_plan || {})[b.key] || {};
     var card = h("div", { class: "pc", "data-wk": "r:" + b.key });
     var f = S.rEdit[b.key];
