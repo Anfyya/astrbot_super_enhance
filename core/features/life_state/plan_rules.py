@@ -1004,4 +1004,38 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
         all_iids = {str(x.get("id")) for x in (step.world.intentions() or ()) if x.get("id")}
         errors.extend(validate_step_segments_money(money_book, step._things_moment(tasks, flat), step.world, norm_segs, seaside=seaside, label_fn=step.label, valid_intents=all_iids, master_replied=master_replied))
 
+    # 主人清醒轨（segments.master）结构化硬校验
+    raw_master_segs = segments.get("master")
+    if isinstance(raw_master_segs, list) and raw_master_segs:
+        if not ALLOW_STEP_MASTER_ACTING:
+            errors.append("segments.master：当前未放开编排主人，严禁输出 segments.master")
+        elif master_sleeping_now:
+            errors.append("segments.master：主人此刻正在快捷指令睡觉，严禁输出 segments.master")
+        else:
+            prev_m_end = None
+            for mi, mraw in enumerate(raw_master_segs, 1):
+                mtag = f"主人第{mi}段"
+                if not isinstance(mraw, dict):
+                    errors.append(f"{mtag}：必须是 JSON 对象")
+                    continue
+                m_st = STATE_WORDS.get(str(mraw.get("state") or "").strip().lower(), "")
+                if m_st == "sleep" or mraw.get("sleep") is True:
+                    errors.append(f"{mtag}：主人睡眠只能由快捷指令或对话触发，严禁补写替主人排睡觉")
+                ms = parse_time(norm_time(mraw.get("start"), date_text)) if mraw.get("start") else None
+                me = parse_time(norm_time(mraw.get("end"), date_text)) if mraw.get("end") else None
+                if ms is None or me is None:
+                    errors.append(f"{mtag}：start/end 必须为合法时间")
+                else:
+                    if me <= ms:
+                        later = me + datetime.timedelta(days=1)
+                        if later <= ms:
+                            errors.append(f"{mtag}：end 必须晚于 start")
+                    if prev_m_end is not None and ms < prev_m_end:
+                        errors.append(f"{mtag}：开始时间早于上一段结束时间，存在重叠")
+                    prev_m_end = me
+                if not str(mraw.get("place") or "").strip():
+                    errors.append(f"{mtag}：place 不能为空")
+                if not str(mraw.get("doing") or "").strip():
+                    errors.append(f"{mtag}：doing 不能为空")
+
     return errors, soft_warnings

@@ -1792,6 +1792,33 @@ class LifeStep:
                 )
         return "\n".join(lines)
 
+    def _master_task_line(self, tasks: dict, flat: datetime.datetime) -> str:
+        """ALLOW_STEP_MASTER_ACTING 开启且主人清醒时，给出 segments.master 的衔接起点与落点提示。"""
+        starts = [x["start"] for x in tasks.values() if isinstance(x, dict) and x.get("start")]
+        base_start = min(starts) if starts else flat
+        if isinstance(base_start, datetime.datetime) and base_start.tzinfo is not None:
+            base_start = base_start.replace(tzinfo=None)
+        m_start = base_start
+        front = self._frontier("master", flat)
+        if front is not None:
+            edge, last = front
+            if edge is not None and edge > m_start:
+                m_start = edge
+            where_txt = f"上一段（{clean_text(last.get('doing') or last.get('place'), 40)}）结束时在：{clean_text(last.get('place'), 30) or '船屋·船舱'}。"
+        else:
+            last = self.world.last_activity("master", m_start)
+            if last is not None:
+                en = parse_time(last.get("end")) if last.get("end") else None
+                if en is not None and en > m_start:
+                    m_start = en
+                where_txt = f"上一条记录在：{clean_text(last.get('place'), 30) or '船屋·船舱'}。"
+            else:
+                where_txt = ""
+        return (
+            "- 主人（key = master，清醒可排）：在 `segments.master` 从 %s 开始往后排清醒时的自然活动段（写到本次截止时刻左右，与女孩 `with` 含 `master` 的段起止对齐；严禁排睡觉，不填 `send_msg`/`outfit`/`mood`/`things`/`items`/`money`）。%s"
+            % (fmt_time(m_start), where_txt)
+        )
+
     @staticmethod
     def _entry_ops_brief(entry: dict) -> str:
         """把前序段已落盘的 things/money 变动拼成短摘要，防止跨批续写重复入库或重复记账。"""
@@ -1863,10 +1890,10 @@ class LifeStep:
             % (self.home, self.home)
         )
         master_acting_rule = (
-            "**临时放开编排清醒主人（睡眠绝对禁区）**：仍不单独生成 `who=\"master\"` 条目，但**只要下方显示主人此刻醒着**，允许在女孩的 `doing`/`steps`/`result`/`mood` 中自然写出主人一起行动（如背着丛雨丸去集市买菜遇熟人打听亚托莉去哪了、灯下擦刀、执笔画 2.0 蓝图、陪丛雨出海捞料看高炉等），`with` 可自然写 `\"master\"`，带主人出门回程路途段必须把 `\"master\"` 写进 `with` 带回船屋；"
-            "**【绝对死底线】只要下方显示主人此刻正在睡觉（快捷指令睡下），严禁编排主人醒来、起床、出门、买菜、说话或任何清醒互动，`with` 严禁填 `\"master\"`——主人起床只能由主人本人触发！**做给主人的饭端过去或温灶上即交代完毕，她们不偷吃、不反复重热。"
+            "**临时放开编排清醒主人（睡眠绝对禁区）**：**只要下方显示主人此刻醒着**，请在 `segments` 里同时输出 `\"master\"` 列表，正儿八经为主人排清醒时的自然活动段（如在船舱矮桌画 2.0 蓝图、翻旧海图、灯下擦刀、背着丛雨丸去集市买菜遇熟人打听亚托莉去哪了、陪丛雨出海看料等），起止与女孩 `with` 含 `\"master\"` 的段对齐，让主人栏也有完整时间线；`\"master\"` 段只需填 `start`、`end`、`place`、`doing`、`steps`（可选）、`result`（可选）、`state`（**仅限 `\"做事\"` 或 `\"闲着\"`，严禁排 `\"睡觉\"`**）、`at_home`、`meal`、`public`、`with`（同行女孩 key，如 `[\"napcat2\"]`），不填 `send_msg`/`outfit`/`mood`/`things`/`items`/`money`/`stove`/`lamp`/`from`。带主人出门回程路途段必须把主人和同行女孩都写回船屋；"
+            "**【绝对死底线】只要下方显示主人此刻正在睡觉（快捷指令睡下），严禁输出 `segments.master`（留空 `[]`），严禁编排主人醒来、起床、出门、买菜、说话或任何清醒互动，女孩 `with` 严禁填 `\"master\"`——主人起床和入睡只能由主人本人触发！**做给主人的饭端过去或温灶上即交代完毕，她们不偷吃、不反复重热。"
             if ALLOW_STEP_MASTER_ACTING else
-            "**绝不替主人演戏**：不生成主人条目，严禁在 `doing`/`steps`/`result`/`mood` 里把主人动作、进食、回应写成既定事实。想叫主人吃饭、分享趣事、商量事只写她做好准备，把开口交给 `send_msg: true` 或 `ask_master`。主人在家且未到约好钟点时严禁擅自写 `at_home=false` 且 `with` 含 `\"master\"`；带主人出门回程路途段必须把 `\"master\"` 写进 `with` 带回来（到家后不再捎）。做给主人的饭端过去或温灶上即交代完毕，她们不偷吃、不反复重热。"
+            "**绝不替主人演戏**：不生成主人条目（勿输出 `segments.master`），严禁在 `doing`/`steps`/`result`/`mood` 里把主人动作、进食、回应写成既定事实。想叫主人吃饭、分享趣事、商量事只写她做好准备，把开口交给 `send_msg: true` 或 `ask_master`。主人在家且未到约好钟点时严禁擅自写 `at_home=false` 且 `with` 含 `\"master\"`；带主人出门回程路途段必须把 `\"master\"` 写进 `with` 带回来（到家后不再捎）。做给主人的饭端过去或温灶上即交代完毕，她们不偷吃、不反复重热。"
         )
         return localize(STEP_SYSTEM_TEMPLATE.format(
             base_system=SYSTEM_PROMPT,
@@ -1928,9 +1955,14 @@ class LifeStep:
                 "到点后程序会自动接着排下一批，绝不要求你在本次截止前把今晚收尾睡下！主人还没睡时通常不擅自排睡觉"
                 "（但若下方人工注意事项明确某角色白天状态异常易困打盹，可照常排 state=\"睡觉\" 小睡），其余写完日常活动或闲着到截止时刻自然停笔即可"
             )
+        task_text = self._task_block(tasks)
+        if ALLOW_STEP_MASTER_ACTING and not master_sleeping_now:
+            m_line = self._master_task_line(tasks, flat_now)
+            if m_line:
+                task_text = task_text + "\n" + m_line
         tail_turn = (
             "现在是 %s。本次最多写到 %s 左右（%s），下面这几位角色接下来做什么，由你来安排。%s%s\n\n这次要你写的：\n%s"
-            % (fmt_time(now), horizon, horizon_note, notes_part, mishap_part, self._task_block(tasks))
+            % (fmt_time(now), horizon, horizon_note, notes_part, mishap_part, task_text)
         )
         blocks = [
             arrived,
@@ -2378,10 +2410,10 @@ class LifeStep:
                 else ""
             )
             logger.info("[super_enhance/world] 补写%s写了 %d 段：%s%s", h_note, total_written, "；".join(
-                "%s %s" % (self.label(bot) or bot, "、".join(
+                "%s %s" % (("主人" if bot == "master" else (self.label(bot) or bot)), "、".join(
                     "%s–%s %s" % (str(x.get("start"))[11:16], str(x.get("end"))[11:16], clean_text(x.get("doing"), 16))
                     for x in rows))
-                for bot, rows in written.items()),
+                for bot, rows in written.items() if rows),
                 "（%s 剩余空档下轮继续）" % "、".join(missed) if missed else "")
             return True
         except Exception as e:
@@ -3035,6 +3067,87 @@ class LifeStep:
             written[bot] = rows
             if (until is None and cursor <= flat) or (until is not None and not rows):
                 missed.append(self.label(bot) or bot)
+        # 6. 可选主人清醒轨（segments.master）：仅 ALLOW_STEP_MASTER_ACTING=True 且主人未睡时落盘，绝不覆盖 manual/chat
+        if ALLOW_STEP_MASTER_ACTING and not master_sleeping and isinstance(segments.get("master"), list) and segments["master"]:
+            starts_all = [x["start"] for x in tasks.values() if isinstance(x, dict) and x.get("start")]
+            m_base = min(starts_all) if starts_all else flat
+            if isinstance(m_base, datetime.datetime) and m_base.tzinfo is not None:
+                m_base = m_base.replace(tzinfo=None)
+            m_horizon = max(m_base, flat) + datetime.timedelta(hours=self._horizon_hours())
+            m_items = sorted(
+                (x for x in segments["master"] if isinstance(x, dict)),
+                key=lambda x: str(norm_time(x.get("start"), date_text) or ""),
+            )
+            m_rows = []
+            m_cursor = m_base
+            for raw in m_items[: self._max_segments()]:
+                st_c = state_of(raw)
+                if st_c == "sleep":
+                    continue
+                idle_m = st_c == "idle"
+                seg_start = parse_time(norm_time(raw.get("start"), date_text)) if raw.get("start") else m_cursor
+                if seg_start is None:
+                    continue
+                if seg_start < m_cursor:
+                    seg_start = m_cursor
+                if seg_start >= m_horizon and seg_start > flat:
+                    break
+                seg_end = parse_time(norm_time(raw.get("end"), date_text)) if raw.get("end") else None
+                if seg_end is not None and seg_end <= seg_start:
+                    later = seg_end + datetime.timedelta(days=1)
+                    seg_end = later if later > seg_start else None
+                _m_texts, m_mins = parse_steps(raw.get("steps"))
+                m_steps = [{"text": t, "minutes": m} for t, m in zip(_m_texts, m_mins)] if m_mins else list(_m_texts)
+                if m_mins and st_c in ("do", "idle"):
+                    seg_end = seg_start + datetime.timedelta(minutes=sum(m_mins))
+                seg_end = self._limit(seg_start, seg_end, False)
+                if idle_m:
+                    seg_end = min(seg_end, seg_start + datetime.timedelta(minutes=MAX_IDLE_MINUTES))
+                if seg_end <= seg_start:
+                    continue
+                # 绝不与已有主人条目（尤其是 manual 快捷指令睡眠或 chat 真实去向）重叠
+                overlap = False
+                for d_txt in sorted({
+                    (seg_start.date() - datetime.timedelta(days=1)).isoformat(),
+                    seg_start.date().isoformat(),
+                    seg_end.date().isoformat(),
+                }):
+                    for ex in self.world.entries(d_txt, "master"):
+                        if is_event(ex) or real_stop(ex):
+                            continue
+                        es = parse_time(ex.get("start"))
+                        ee = parse_time(ex.get("end")) if ex.get("end") else (flat + datetime.timedelta(days=1))
+                        if es is not None and ee is not None and es < seg_end and ee > seg_start:
+                            overlap = True
+                            break
+                    if overlap:
+                        break
+                if overlap:
+                    m_cursor = max(m_cursor, seg_end)
+                    continue
+                raw_with_m = [str(x) for x in (raw.get("with") or ())]
+                m_with = [x for x in raw_with_m if x in bots]
+                m_entry = {
+                    "who": "master", "kind": "activity",
+                    "start": fmt_time(seg_start), "end": fmt_time(seg_end),
+                    "place": raw.get("place") or "", "doing": raw.get("doing") or "",
+                    "steps": None if ((idle_m and not m_steps) or raw.get("steps") is None) else m_steps,
+                    "result": None if st_c != "do" else raw.get("result"),
+                    "idle": idle_m, "sleep": False,
+                    "send_msg": False, "msg_at": "", "msg_purpose": "", "msg_kind": "",
+                    "at_home": raw.get("at_home"), "meal": bool(raw.get("meal")),
+                    "public": raw.get("public") or "",
+                    "with": m_with,
+                    "seen_by": ["master"] + m_with,
+                    "source": "step", "created": fmt_time(flat),
+                }
+                rec = self.world.add_entry(seg_start.date().isoformat(), m_entry)
+                if rec is not None:
+                    m_rows.append(rec)
+                m_cursor = seg_end
+            if m_rows:
+                written["master"] = m_rows
+
         _dedup_joint_proactive(written, now=flat, world=self.world)
         self._apply_intent_moves(moves, written, flat)
         self._record_used_origins(date_text, written, frames_data, foiled=(win_seed or {}).get("foiled"))

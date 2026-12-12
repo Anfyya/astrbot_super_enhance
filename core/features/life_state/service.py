@@ -404,12 +404,17 @@ class LifeStateService:
         after = self.decisions.set_sleep_state(norm_target, moment)
 
         if norm_target == "asleep":
+            cur_m = self.world.current("master", flat)
+            if cur_m is not None and str(cur_m.get("source") or "") == "step" and not cur_m.get("sleep"):
+                self.world.interrupt("master", flat, why="主人去睡了")
+            self.world.clear_planned("master", flat)
             for bot in self.enabled_bots():
                 cur = self.world.current(bot, flat)
                 if cur is not None and str(cur.get("source") or "") == "step" and "master" in [str(x) for x in (cur.get("with") or [])]:
                     self.world.interrupt(bot, flat, why="主人去睡了")
                 self.world.clear_planned(bot, flat)
         else:
+            self.world.clear_planned("master", flat)
             for bot in self.enabled_bots():
                 self.world.clear_planned(bot, flat)
 

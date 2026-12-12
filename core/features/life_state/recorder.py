@@ -739,6 +739,7 @@ class Recorder:
                 if at_m and (stop_m is None or stop_m > flat_now - datetime.timedelta(minutes=FREE_SHIFT_MINUTES)) and self._master_location_shifted(prev_master, record):
                     since_m = max(at_m, flat_now)
                     days_m = _day_span(since_m, flat_now, flat_now + datetime.timedelta(days=1))
+                    self._prune_steps("master", since_m, days=days_m, predicate=lambda e: (parse_time(e.get("start")) or flat_now) > flat_now and not is_sleep(e))
                     for b in sorted(bots): self._prune_steps(b, since_m, days=days_m, predicate=lambda e: (parse_time(e.get("start")) or flat_now) > flat_now and not is_sleep(e))
             if kind == "activity" and who in bots:
                 records.append(record)
