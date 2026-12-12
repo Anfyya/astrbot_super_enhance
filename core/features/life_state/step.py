@@ -3105,8 +3105,9 @@ class LifeStep:
                     seg_end = min(seg_end, seg_start + datetime.timedelta(minutes=MAX_IDLE_MINUTES))
                 if seg_end <= seg_start:
                     continue
-                # 绝不与已有主人条目（尤其是 manual 快捷指令睡眠或 chat 真实去向）重叠
+                # 绝不与已有明确区间或未结束睡眠段重叠；无 end 的清醒前段自动收口到新段起点
                 overlap = False
+                open_to_close: list[tuple[str, str]] = []
                 for d_txt in sorted({
                     (seg_start.date() - datetime.timedelta(days=1)).isoformat(),
                     seg_start.date().isoformat(),
@@ -3116,15 +3117,33 @@ class LifeStep:
                         if is_event(ex) or real_stop(ex):
                             continue
                         es = parse_time(ex.get("start"))
-                        ee = parse_time(ex.get("end")) if ex.get("end") else (flat + datetime.timedelta(days=1))
-                        if es is not None and ee is not None and es < seg_end and ee > seg_start:
-                            overlap = True
-                            break
+                        if es is None:
+                            continue
+                        if ex.get("end"):
+                            ee = parse_time(ex.get("end"))
+                            if ee is not None and es < seg_end and ee > seg_start:
+                                overlap = True
+                                break
+                        elif is_sleep(ex):
+                            # 快捷指令未结束睡眠段，死锁绝不覆盖
+                            if es < seg_end:
+                                overlap = True
+                                break
+                        else:
+                            # 无 end 的普通清醒段：早于新段起点则自动收口到 seg_start，否则算碰撞跳过
+                            if es < seg_start:
+                                if ex.get("id"):
+                                    open_to_close.append((d_txt, str(ex["id"])))
+                            elif es < seg_end:
+                                overlap = True
+                                break
                     if overlap:
                         break
                 if overlap:
                     m_cursor = max(m_cursor, seg_end)
                     continue
+                for od, oid in open_to_close:
+                    self.world.update(od, oid, end=fmt_time(seg_start))
                 raw_with_m = [str(x) for x in (raw.get("with") or ())]
                 m_with = [x for x in raw_with_m if x in bots]
                 m_entry = {

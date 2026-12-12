@@ -736,6 +736,10 @@ class Recorder:
                 self.world.update(str(record.get("start"))[:10], str(record.get("id")), steps=record.get("steps"), step_minutes=record.get("step_minutes"))
             if who == "master":
                 at_m, stop_m = parse_time(record.get("start")), parse_time(record.get("end")) if record.get("end") else None
+                if kind == "activity" and at_m and isinstance(prev_master, dict) and not is_event(prev_master) and not is_sleep(prev_master) and not prev_master.get("end"):
+                    pm_s = parse_time(prev_master.get("start"))
+                    if pm_s is not None and pm_s < at_m and prev_master.get("id") and str(prev_master.get("id")) != str(record.get("id")):
+                        self.world.update(str(prev_master.get("start"))[:10], str(prev_master["id"]), end=fmt_time(at_m))
                 if at_m and (stop_m is None or stop_m > flat_now - datetime.timedelta(minutes=FREE_SHIFT_MINUTES)) and self._master_location_shifted(prev_master, record):
                     since_m = max(at_m, flat_now)
                     days_m = _day_span(since_m, flat_now, flat_now + datetime.timedelta(days=1))
