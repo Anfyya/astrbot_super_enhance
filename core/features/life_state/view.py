@@ -29,7 +29,7 @@ ATRI_DECLINE_PHASE = False
 # 亚托莉无实体入刀期开关（意识寄宿「丛雨丸」刀身，按 2026-12-11 21:20 回收队登门节点自动切换双视角底色；熔炉重铸成功后改 False 即关闭）
 ATRI_IN_BLADE_PHASE = True
 # 临时放开补写可编排「清醒状态的主人」行动（严禁把睡觉中的主人写成起床）；回归日常后改 False 即可收回
-ALLOW_STEP_MASTER_ACTING = True
+ALLOW_STEP_MASTER_ACTING = False
 _BLADE_COLLECTED_AT = datetime.datetime(2026, 12, 11, 21, 20)
 
 
