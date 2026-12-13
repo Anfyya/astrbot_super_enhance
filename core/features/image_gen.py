@@ -287,13 +287,13 @@ class ImageGenFeature:
                     got_v, worn = self.outfit_fn(name)
                     if got_v is True:
                         want_variant = "冬装"
-                    elif isinstance(got_v, str) and got_v in ("冬装", "睡衣", "粉白常服", "常服"):
+                    elif isinstance(got_v, str) and got_v in ("冬装", "睡衣", "粉白常服", "居家装", "泳衣", "常服"):
                         want_variant = got_v
                 except Exception:
                     want_variant, worn = "常服", ""
             path = None
             variant = "常服"
-            if want_variant in ("冬装", "睡衣", "粉白常服"):
+            if want_variant in ("冬装", "睡衣", "粉白常服", "居家装", "泳衣"):
                 path = next(
                     (p for p in (self.dir / REFS_DIR / (name + "_" + want_variant + ext) for ext in (".png", ".jpg", ".webp")) if p.exists()),
                     None,
@@ -338,9 +338,13 @@ class ImageGenFeature:
                     parts.append("第%d张参考图是「%s」的睡衣立绘（奶白微偏奶黄的蕾丝花边吊带睡裙，胸前小黑蝴蝶结，下身配白色蓬松荷叶边灯笼短裤）" % (i + 1, name))
             elif variant == "粉白常服":
                 parts.append("第%d张参考图是「%s」的粉白和式常服立绘（紫色大缎带高单马尾、白底花边肩披、樱花粉宽袖、浅金大蝴蝶结腰带、白粉百褶裙、白色过膝袜与红鞋）" % (i + 1, name))
+            elif variant == "居家装":
+                parts.append("第%d张参考图是「%s」的居家旧衬衫立绘（宽松奶白色旧棉布长袖衬衫、深灰色居家短裤、光着脚）" % (i + 1, name))
+            elif variant == "泳衣":
+                parts.append("第%d张参考图是「%s」的下水泳衣立绘（简约深藏青色细白边日式连体泳衣，不带任何潜水器械，光着脚）" % (i + 1, name))
             else:
                 parts.append("第%d张参考图是「%s」的官方立绘" % (i + 1, name))
-            if worn and variant not in ("冬装", "睡衣"):
+            if worn and variant not in ("冬装", "睡衣", "居家装", "泳衣"):
                 outfits.append("「%s」此刻穿着：%s" % (name, worn))
         text = "；".join(parts) + "。画里的%s照着立绘画（脸、发型、发色、瞳色、身材都严格照图）" % (
             "、".join("「%s」" % item[0] for item in chars))

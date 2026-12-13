@@ -626,7 +626,12 @@ OUTFIT_STATIC_SEASIDE = (
     "否则别凭空说自己穿着棉袄大衣；冷不冷、冻不冻脚，结合当下穿着薄厚和实时环境温度自然流露，不用刻意报衣服全名。）"
 )
 OUTFIT_STATIC_GENERIC = "（关于身上穿的衣裳与体感：结合当下穿着与实时环境温度自然感受，不用刻意报衣服全名。）"
-_OUTFIT_TAG_MAP = {"winter_coat": "冬装", "pajama": "睡衣", "pink_kimono": "粉白常服", "default": "常服", "冬装": "冬装", "睡衣": "睡衣", "粉白常服": "粉白常服", "常服": "常服"}
+_OUTFIT_TAG_MAP = {
+    "winter_coat": "冬装", "pajama": "睡衣", "pink_kimono": "粉白常服",
+    "home_shirt": "居家装", "swimsuit": "泳衣", "default": "常服",
+    "冬装": "冬装", "睡衣": "睡衣", "粉白常服": "粉白常服",
+    "居家装": "居家装", "泳衣": "泳衣", "常服": "常服",
+}
 
 
 def _latest_outfit_record(world, bot: str, label: str, now: datetime.datetime) -> tuple[str, str]:
@@ -654,7 +659,7 @@ def current_outfit_of(world, bot: str, label: str, now: datetime.datetime) -> st
 
 
 def outfit_state_for_label(service, char_name: str) -> tuple[str, str]:
-    """按角色名查询 (立绘档位 '冬装'|'睡衣'|'粉白常服'|'常服', 穿搭文案)，优先读结构化 outfit_tag。"""
+    """按角色名查询 (立绘档位 '冬装'|'睡衣'|'粉白常服'|'居家装'|'泳衣'|'常服', 穿搭文案)，优先读结构化 outfit_tag。"""
     want = str(char_name or "").strip()
     if service is None or not want or getattr(service, "bots", None) is None:
         return "常服", ""
@@ -665,10 +670,14 @@ def outfit_state_for_label(service, char_name: str) -> tuple[str, str]:
     worn, tag = _latest_outfit_record(getattr(service, "world", None), bot_id, want, now)
     if (mapped := _OUTFIT_TAG_MAP.get(tag.lower() if tag.isascii() else tag)):
         return mapped, worn
+    if "泳衣" in worn or "死库水" in worn or "下水衣" in worn:
+        return "泳衣", worn
     if "睡衣" in worn or "睡裙" in worn:
         return "睡衣", worn
     if "棉衣" in worn or "棉袄" in worn or "大衣" in worn:
         return "冬装", worn
+    if "旧衬衫" in worn or "白衬衫" in worn or "居家" in worn:
+        return "居家装", worn
     return ("粉白常服", worn) if "粉白" in worn else ("常服", worn)
 
 

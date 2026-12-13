@@ -677,11 +677,13 @@ def _check_lamp_uniqueness(step, kept_by_bot: dict, tasks: dict, flat: datetime.
                 errors.append(f"煤油灯分身冲突（{fmt_time(ov_s)[11:16]}–{fmt_time(ov_e)[11:16]}）：只有一盏煤油灯，{step.label(ba) or ba}与{step.label(bb) or bb}不在同一处不能同时 lamp=true")
 
 
-_VALID_OUTFIT_TAGS = ("default", "winter_coat", "pajama", "pink_kimono")
+_VALID_OUTFIT_TAGS = ("default", "winter_coat", "pajama", "pink_kimono", "home_shirt", "swimsuit")
 _OUTFIT_REMOVED_HINTS = ("脱下", "脱掉", "脱在", "未着", "挂好", "叠好", "叠在", "搁在", "换下", "收进", "褪下", "摘下")
 _OUTFIT_COAT_KWS = ("厚棉衣", "棉衣", "棉袄", "厚大衣")
 _OUTFIT_PAJAMA_KWS = ("睡衣", "睡裙")
 _OUTFIT_PINK_KWS = ("粉白",)
+_OUTFIT_HOME_SHIRT_KWS = ("旧衬衫", "白衬衫", "居家装", "居家短裤")
+_OUTFIT_SWIM_KWS = ("泳衣", "死库水", "下水衣")
 _OUTFIT_BASE_KWS = ("和服", "抹胸", "常服", "水手服", "水手领", "睡衣", "睡裙", "连衣裙")
 _OUTFIT_STACK_VERBS = ("罩着", "罩在", "外罩", "套在")
 _OUTFIT_SHOE_GROUPS = (
@@ -702,7 +704,7 @@ def _check_outfit(tag: str, raw: dict, who_lbl: str, errors: list[str]) -> None:
     otag = str(raw.get("outfit_tag") or "").strip()
     if otag not in _VALID_OUTFIT_TAGS:
         errors.append(
-            f"{tag}：outfit_tag 必须填 default/winter_coat/pajama/pink_kimono 四选一（当前：{otag or '空'}）"
+            f"{tag}：outfit_tag 必须填 {'/'.join(_VALID_OUTFIT_TAGS)} 之一（当前：{otag or '空'}）"
         )
     clauses = [c.strip() for c in re.split(r"[，,。；;]+", outfit) if c.strip()]
     worn_clauses = [c for c in clauses if not any(h in c for h in _OUTFIT_REMOVED_HINTS)]
@@ -713,6 +715,8 @@ def _check_outfit(tag: str, raw: dict, who_lbl: str, errors: list[str]) -> None:
     wear_coat = any(k in worn for k in _OUTFIT_COAT_KWS)
     wear_pajama = any(k in worn for k in _OUTFIT_PAJAMA_KWS)
     wear_pink = any(k in worn for k in _OUTFIT_PINK_KWS)
+    wear_home_shirt = any(k in worn for k in _OUTFIT_HOME_SHIRT_KWS)
+    wear_swim = any(k in worn for k in _OUTFIT_SWIM_KWS)
     wear_base = any(k in worn for k in _OUTFIT_BASE_KWS)
 
     if wear_coat and (wear_base or any(v in worn for v in _OUTFIT_STACK_VERBS)):
@@ -730,14 +734,22 @@ def _check_outfit(tag: str, raw: dict, who_lbl: str, errors: list[str]) -> None:
     if otag in _VALID_OUTFIT_TAGS:
         if wear_coat and otag != "winter_coat":
             errors.append(f"{tag}：outfit 穿着厚棉衣，outfit_tag 必须填 \"winter_coat\"（不能填 \"{otag}\"）")
+        elif wear_swim and not wear_coat and otag != "swimsuit":
+            errors.append(f"{tag}：outfit 穿着下水泳衣，outfit_tag 必须填 \"swimsuit\"（不能填 \"{otag}\"）")
         elif wear_pajama and not wear_coat and otag != "pajama":
             errors.append(f"{tag}：outfit 穿着睡衣/睡裙，outfit_tag 必须填 \"pajama\"（不能填 \"{otag}\"）")
+        elif wear_home_shirt and not wear_coat and not wear_pajama and not wear_swim and otag != "home_shirt":
+            errors.append(f"{tag}：outfit 穿着居家旧衬衫，outfit_tag 必须填 \"home_shirt\"（不能填 \"{otag}\"）")
         elif wear_pink and not wear_coat and not wear_pajama and otag != "pink_kimono":
             errors.append(f"{tag}：outfit 穿着粉白常服，outfit_tag 必须填 \"pink_kimono\"（不能填 \"{otag}\"）")
         elif otag == "winter_coat" and not wear_coat:
             errors.append(f"{tag}：outfit_tag 填了 \"winter_coat\"，但 outfit 未写厚棉衣冬装")
+        elif otag == "swimsuit" and not wear_swim:
+            errors.append(f"{tag}：outfit_tag 填了 \"swimsuit\"，但 outfit 未写泳衣/下水衣")
         elif otag == "pajama" and not wear_pajama:
             errors.append(f"{tag}：outfit_tag 填了 \"pajama\"，但 outfit 未写睡衣/睡裙")
+        elif otag == "home_shirt" and not wear_home_shirt:
+            errors.append(f"{tag}：outfit_tag 填了 \"home_shirt\"，但 outfit 未写居家旧衬衫")
         elif otag == "pink_kimono" and not wear_pink:
             errors.append(f"{tag}：outfit_tag 填了 \"pink_kimono\"，但 outfit 未写粉白常服")
 
