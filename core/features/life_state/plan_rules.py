@@ -751,8 +751,6 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
         bot_used_cands: set[str] = set()
         bot_has_wood_stove = bot_has_partner = False
         bot_origins: list[dict] = []
-        bot_self_filler_cnt = 0
-        bot_busy_min = 0.0
 
         for idx, raw, seg_start, seg_end, st_code in bot_kept:
             tag = f"{who_lbl}第{idx}段（{fmt_time(seg_start)[11:16]}）"
@@ -923,8 +921,6 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
                     bot_used_cands.add(cand_key)
                 bot_origins.append(orig)
                 dur_min = max(0.0, (seg_end - seg_start).total_seconds() / 60.0)
-                if st_code == "do" and orig["kind"] in ("routine", "intent", "training", "continue", "promise", "rule"):
-                    bot_busy_min += dur_min
                 p_info = item_by_id.get(str(orig.get("item") or "")) if orig.get("item") else None
                 if st_code == "do" and orig["kind"] in V2_ACTION_ORIGIN_KINDS and isinstance(p_info, dict):
                     sm = round(dur_min)
@@ -947,8 +943,6 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
                         and not raw.get("stove") and raw.get("water") is not True and raw.get("kerosene") is not True
                         and not (raw.get("things") or ()) and not (raw.get("money") or ())
                         and not any(isinstance(e, dict) and (e.get("new") or norm_step(e.get("what"), CAT_ITEM) in ITEM_END_STEPS) for e in (raw.get("items") or ()))):
-                    if orig["kind"] == "self":
-                        bot_self_filler_cnt += 1
                     if not active_situation_now and not (raw.get("items") or ()) and not with_ids and raw.get("send_msg") is not True and round(dur_min) > 30:
                         soft_warnings.append(f"{tag}「{clean_text(raw.get('doing'), 24)}」({round(dur_min)}分钟)无状态变化且超过30分钟，请改写闲着或缩到≤30分钟")
 
@@ -968,23 +962,7 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
             if sta == "idle" and stb == "idle" and (eb - sa).total_seconds() / 60.0 <= MAX_IDLE_MINUTES and ra.get("send_msg") is not True and rb.get("send_msg") is not True and str(ra.get("place") or "").strip() == str(rb.get("place") or "").strip() and [str(x) for x in (ra.get("with") or ())] == [str(x) for x in (rb.get("with") or ())]:
                 soft_warnings.append(f"{who_lbl}第{ia}~{ib}段：连续两段同地闲着合计≤{MAX_IDLE_MINUTES}分钟，请合并")
 
-        # 强制采纳候选池软提示
-        first_sleep = next((s for _, _, s, _, sc in bot_kept if sc == "sleep"), None)
-        wstart = tasks.get(bot, {}).get("start") or flat
-        if isinstance(wstart, datetime.datetime) and wstart.tzinfo is not None:
-            wstart = wstart.replace(tzinfo=None)
-        exempt = (
-            (first_sleep is not None and (first_sleep - wstart).total_seconds() < 1800)
-            or active_situation_now or bot_busy_min >= 60.0
-            or any(str(c.get("who") or "") in ("", bot) and any(k in str(c.get("text") or "") for k in _SICK_HINTS + ("不许出门", "禁足")) for c in (step.world.constraints(active_only=True) or ()))
-        )
-        if isinstance(cand_map, dict) and bot_self_filler_cnt >= 1 and not exempt:
-            act_kinds = V2_ACTION_ORIGIN_KINDS | {"accident", "foiled"}
-            avail = [c for c, m in cand_map.items() if isinstance(m, dict) and m.get("kind") in act_kinds and m.get("bot") in ("", bot)]
-            if avail and not any(o["kind"] in act_kinds for o in bot_origins):
-                soft_warnings.append(f"{who_lbl}有空闲却未采纳上方候选（{' / '.join(avail[:6])}），请至少采纳 1 条")
-
-        # 框架 link 核对
+        # 框架 link 核对（已放开贴地气 from="self" 自由发挥，不再强制打回逼选候选池）
         for orig in bot_origins:
             if orig["kind"] in V2_ACTION_ORIGIN_KINDS:
                 p_row = item_by_id.get(str(orig.get("item") or "")) or {}

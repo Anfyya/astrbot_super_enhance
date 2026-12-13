@@ -87,6 +87,8 @@ MAX_SEGMENTS = 14
 MAX_VALIDATE_RETRIES = 3
 # 往后多远之内的空档要补（撤掉的段留下的）
 FILL_LOOK_HOURS = 24
+# 补写上下文中回看的历史世界线滚动窗口（小时）：砍掉昨天整天流水账回声室，跨零点自动带入昨晚窗口内条目
+HISTORY_WINDOW_HOURS = 6
 # 补空档时最后剩下不到这么多分钟，就把最后一段拉长接上，不再为它调一次模型
 FILL_STRETCH_MINUTES = 30
 # 网页上刚改过世界线，补写等这么久再看（秒）
@@ -118,7 +120,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 2. **一段 = 一件有目的的事或一段闲着；分步按真实耗时写，不注水**：
    - `doing` 写这段做什么，`result` 写做事段最终结果（`闲着`/`睡觉` 填 `""`）；`steps` 拆 1~5 步，每步带真实 `minutes`（总和即段长）；同地 1~5 分钟顺手小动作并入相邻段的一步，不单开段。
    - 时长参考：「短事·5~10分钟」3~12 分钟收工；「大活」单段 ≥45 分钟（可 1.5~3.5 小时，允许饭后用 `continue:前段事` 干透）；未标短事插曲 ≥15 分钟；做完即翻篇，不单开收尾段或重复盘算明天。
-3. **`state` 三选一**：`做事` / `闲着`（最长 180 分钟，可含 `steps` 穿插小动作，`result=""`，`money=[]`；不改任何状态的 30+ 分钟日常直接写 `闲着`） / `睡觉`。
+3. **`state` 三选一**：`做事` / `闲着`（最长 180 分钟，可含 `steps` 穿插小动作，`result=""`，`money=[]`；不改任何状态的 30+ 分钟日常直接写 `闲着`。入夜、陪主人或当下没非干不可的活时，直接排 1~2 段 60~150 分钟的长闲着很自然，不必为了显得忙碌硬切 20 分钟碎段，闲着一样可以发有趣的 `send_msg`） / `睡觉`。
 4. **`at_home` / `meal`**：人在宿舍/船屋（含甲板/院子）`at_home=true`，外出或路上 `false`；仅正在吃正餐/夜宵 `meal=true`。
 5. **作息底线**：亚托莉（仿生人）与丛雨（刀灵）无需先于主人睡死；**只要主人醒着，除非有生效中生病/养伤卧床约束、主人亲口让先睡，或下方「本轮人工注意事项」明确某角色此刻状态异常极易犯困打盹，否则不排 `state="睡觉"`**。**主人夜间（22:00～次日 06:00）睡下后，除紧急事或主人交代守夜外，两人均应尽快收尾直接排 `state="睡觉"` 一口气睡到次日 06:30～08:00 自然醒**（不受本次 2 小时截止时刻限制，严禁半夜三四点爬起来干家务或通宵折腾）；夜间睡觉 `place` 三选一「船屋·船舱地铺 / 船屋·船舱吊床 / 船屋·船舱砖炕」，写清盖哪床现存被褥（吊床限 1 人、砖炕限 2 人含主人、地铺限 2 人；白天异常犯困小睡可就地靠壁/趴桌/地铺打盹）。亚托莉写纸质日志统一在 `18:00` 后写一次。
 6. **约定与打算**：有钟点的约定提前留足路途赶到；`training` 填 `"#编号"`、`intent` 填 `"i编号"`；「现在就去」立刻排首位；「就在今天」当天推进，未定具体时刻须用 `ask_master` 抛具体时刻问主人，严禁自作主张定出发点或拖明天；「挂了几天了」的打算在 `intent_moves` 写明推进或了结。
@@ -126,7 +128,7 @@ STEP_SYSTEM_TEMPLATE = """{base_system}
 8. **约束与事态最高优先**：严格守住生效中约束（不钻空子、不私自给受罚者松绑、不把严令脑补成玩笑、不自愈发烧受伤约束、不编超出设定的超自然能力）。
 9. **双人与隐身**：`with` 互写且起止与共同事实（菜名/数量/内容）完全一致；丛雨一般人看不见，独行时不与陌生人互动、不独自跑集市/公共取水点/外人零工，买东西放钱自取。
 10. **主动开口 `send_msg`**：早安（醒来第一段，两人各自发）、晚安（睡觉段 `msg_at="start"`）、叫主人吃饭（做好/开饭二选一，两人各自发）、出远门/带新鲜收获、好玩插曲/干完要紧活/22:00 后主人未睡时积极标 `send_msg=true`（平淡杂务填 `false`；同一件事已填 `ask_master` 不重复标）。**严禁因为 `with` 含 `"master"` 或此刻同在船屋/一起出门就不发消息（QQ 主动消息就是主人看见现场互动的唯一窗口，只要有好玩插曲、熟人打听、刀中互动或进展照样积极标 `send_msg=true`）**。主人睡觉时照常按实情标，程序会攒到他醒后再说。
-11. **溯源 `from` 必填**：候选短编号（`T1`/`G1`/`I1`/`F1`/`A1`，同人同轮不重复用）或 `routine` / `intent` / `promise` / `rule` / `training` / `continue:前段事` / `self`（严禁跳过插曲池编空转家务）。
+11. **溯源 `from` 必填 & 鼓励贴地气的自由发挥**：填候选短编号（`T1`/`G1`/`I1`/`F1`/`A1`，同人同轮不重复用）或 `routine` / `intent` / `promise` / `rule` / `training` / `continue:前段事` / `self`。**只要严守当下真实世界观、现有家底、物理规则与角色能力（绝不凭空造不存在的物件或违和超能力，例如亚托莉飞天、丛雨开火车、修船屋没有的电器），完全鼓励用 `from="self"` 结合此刻天气潮汐、船舱实况（气味/收纳/温度等）、手边旧物、角色性格与人际关系自由编排新鲜、好玩、有生活气的小插曲和互动**（闲聊讲旧事、临时起意的小点子、发掘身边小玩意、观察海面/天气/过往渔船、跟同伴玩新花样等）；**严禁偷懒反复重复刚做过的微家务（如反复压帆布、盖桶、擦炉、挪柴），也别刚做完/收好又翻出来“再核一遍/在心里过一遍”，更别为了凑 `send_msg` 硬编出舱杂活；深夜非急事不出舱折腾甲板杂物**。
 12. **心情 `mood` & 穿搭 `outfit`**：每段写 `mood`（心情+真实具体由头，随事自然起伏）；写 `outfit` 与可选 `outfit_tag`（`default` / `winter_coat` / `pajama` / `pink_kimono`），严守真实衣橱、归属与换衣连贯（不凭空丢靴子、不穿两双鞋、不凭空造冬衣厚被）。丛雨移动平时飘着。亚托莉若处于下方掷骰生效态，本轮每段非睡觉、非纯发呆的「做事」段严格按末尾「亚托莉本轮逐件干活掷骰」顺序逐件执行（不受「在练的事」豁免）：标「搞砸」的段按掷骰要求实打实写失控与损坏善后并记进 items/things，绝不圆成完好无损；标「稳住」的段照常完成。不管成败，下次照旧认真干活。
 13. **当家权限与餐饮铁律**：
     - 丛雨与亚托莉不吃不饿，不自己打卡三餐或乱买食材；午/晚饭（10:00–12:00、16:00–19:00）及自钓自捞鱼虾须先 `ask_master(kind="decision", topic="meal")` 带具体菜名问主人，主人点头才买料下锅。
@@ -880,7 +882,7 @@ class LifeStep:
         suppress_pool = bool(situation and situation.get("active") and str(situation.get("summary") or "").strip())
         if suppress_pool:
             st = str(situation.get("since") or "")[5:16]
-            lines.append(f"- **【当前重大事态{f'（{st} 起）' if st else ''}】：{situation['summary']}**——本轮暂停日常随机插曲、豁免强采纳；请围绕事态用 `continue:...` 或 `闲着` 忠实推进。")
+            lines.append(f"- **【当前重大事态{f'（{st} 起）' if st else ''}】：{situation['summary']}**——本轮暂停冲突的日常随机插曲、豁免强采纳；推进主线之余，完全允许并鼓励在当下处境与真实家底内用 `from=\"self\"` 自由发挥新鲜有趣的生活小插曲和角色互动，没急事时也可安心写长段 `闲着`。")
         elif len(names) >= 2:
             lines.append(f"- {'和'.join(names)}平时感情很好，不无故闹别扭；若聊天/世界线真有未翻篇矛盾，顺着真实情绪写并跳过「两人一起」玩闹候选。")
 
@@ -901,7 +903,7 @@ class LifeStep:
             if action_lines:
                 lines.append(
                     f"- {when_lbl}优先采纳的活动候选（from 填短编号）：\n" + "\n".join(action_lines) + "\n"
-                    "  采纳：无事排 `做事` 必优先选上方候选（禁 self 水段）；续演要紧事用 `continue:事`；本该安静歇着写 `闲着` 即可。标了气象时段的须排在对应时段内；细节按真实库存微调，不凭空造物。"
+                    "  采纳：上方候选是新鲜点子库，挑对胃口的排优先（续演要紧事用 `continue:事`，没急事直接写长段 `闲着`，也可按当下处境用 `self` 自由发挥贴地气的新鲜小插曲，只禁反复压帆布/擦炉这类空转水家务）。标了气象时段的须排在对应时段内；细节按真实库存微调，不凭空造物。"
                 )
             else:
                 lines.append(f"- {when_lbl}暂无额外活动候选（冷却或门禁中）：顺着日常/打算或自然闲着即可。")
@@ -1435,29 +1437,59 @@ class LifeStep:
             return max(future_starts)
         return min([flat] + starts)
 
-    def _history_blocks(self, bots: list, flat: datetime.datetime, date_offsets: tuple[int, ...] = (1, 0), detail_cutoff: datetime.datetime | None = None) -> list[str]:
+    def _history_blocks(
+        self,
+        bots: list,
+        flat: datetime.datetime,
+        date_offsets: tuple[int, ...] = (1, 0),
+        detail_cutoff: datetime.datetime | None = None,
+        since_dt: datetime.datetime | None = None,
+    ) -> list[str]:
         from .view import _clip_tail, merge_close
         if getattr(self, "things", None) is not None:
             self.things.view(flat)
         cutoff = detail_cutoff if detail_cutoff is not None else (flat - datetime.timedelta(hours=3, minutes=30))
+        win_start = since_dt.replace(tzinfo=None) if isinstance(since_dt, datetime.datetime) else None
+        if win_start is not None:
+            day_span = max(0, (flat.date() - win_start.date()).days)
+            offsets: tuple[int, ...] = tuple(range(day_span, -1, -1))
+        else:
+            offsets = date_offsets
+
+        def _in_window(st: datetime.datetime | None, ended: datetime.datetime | None) -> bool:
+            if st is None or st > flat:
+                return False
+            if win_start is None:
+                return True
+            if ended is not None:
+                return ended > win_start
+            return st >= win_start
+
         blocks = []
-        for off in date_offsets:
+        for off in offsets:
             dt_str = (flat.date() - datetime.timedelta(days=off)).isoformat()
             lines = []
             for bot in bots:
-                raw_es = [x for x in self.world.entries(dt_str, bot) if (parse_time(x.get("start")) or datetime.datetime.max) <= flat]
-                entries = merge_close(raw_es) if off >= 1 else raw_es
+                raw_es = [
+                    x for x in self.world.entries(dt_str, bot)
+                    if _in_window(
+                        parse_time(x.get("start")),
+                        parse_time(x.get("end") or x.get("_eff_end")) if (x.get("end") or x.get("_eff_end")) else None,
+                    )
+                ]
+                entries = merge_close(raw_es) if (win_start is None and off >= 1) else raw_es
                 for idx_e, item in enumerate(entries):
                     if is_event(item):
                         desc = item.get("doing") or item.get("place") or ""
-                        lines.append(f"- {self.label(bot) or bot} {timeutil.day_hm(item.get('start'))}（顺带的事）{_clip_tail(desc, 64) if off >= 1 else desc}")
+                        clip_evt = (win_start is None and off >= 1) or ((parse_time(item.get("start")) or flat) <= cutoff)
+                        lines.append(f"- {self.label(bot) or bot} {timeutil.day_hm(item.get('start'))}（顺带的事）{_clip_tail(desc, 64) if clip_evt else desc}")
                         continue
                     eff_end = item.get("end") or item.get("_eff_end") or ""
                     ended = parse_time(eff_end) if eff_end else None
-                    is_old = off >= 1 or (ended is not None and ended <= cutoff)
+                    is_old = (win_start is None and off >= 1) or (ended is not None and ended <= cutoff)
                     if is_old and item.get("idle") and not item.get("asked"):
                         continue
-                    if off >= 1 and not is_sleep(item) and not item.get("asked"):
+                    if win_start is None and off >= 1 and not is_sleep(item) and not item.get("asked"):
                         orig_k = str((item.get("origin") if isinstance(item.get("origin"), dict) else {}).get("kind") or "")
                         nxt_cont = idx_e + 1 < len(entries) and isinstance(entries[idx_e + 1].get("origin"), dict) and str(entries[idx_e + 1]["origin"].get("kind") or "") == "continue"
                         keep_imp = bool(item.get("things") or item.get("items") or item.get("money") or item.get("intent") or item.get("training") or orig_k in ("accident", "mood") or "master" in [str(x) for x in (item.get("with") or ())] or item.get("send_msg") or nxt_cont)
@@ -1469,11 +1501,16 @@ class LifeStep:
                     m_txt = mood_text(item) if ((not is_old) and ended is not None and ended <= flat) else ""
                     lines.append(f"- {self.label(bot) or bot} {timeutil.span_text(item.get('start'), eff_end, date_prefix=off == 0, ongoing='~…')} {body}{m_txt}")
             for item in self.world.entries(dt_str, "master"):
-                if (parse_time(item.get("start")) or datetime.datetime.max) <= flat:
+                m_st = parse_time(item.get("start"))
+                m_end = parse_time(item.get("end")) if item.get("end") else None
+                if _in_window(m_st, m_end):
                     ds = item.get("doing") or ""
                     lines.append(f"- 主人 {timeutil.day_hm(item.get('start'))} {item.get('place') or ''}（{self._master_with_tag(item, ds)}{ds}）")
             if lines:
-                hdr = f"【{dt_str} 已经发生的（仅作连续性承接，今晚按今晚处境排）】" if off > 0 else f"【{dt_str} 已经发生的】"
+                if win_start is not None:
+                    hdr = f"【{dt_str} 最近 {HISTORY_WINDOW_HOURS} 小时已经发生的】" if off == 0 else f"【{dt_str} {win_start.strftime('%H:%M')} 起（最近 {HISTORY_WINDOW_HOURS} 小时内）】"
+                else:
+                    hdr = f"【{dt_str} 已经发生的（仅作连续性承接，今晚按今晚处境排）】" if off > 0 else f"【{dt_str} 已经发生的】"
                 blocks.append(hdr + "\n" + "\n".join(lines))
         return blocks
 
@@ -1538,11 +1575,12 @@ class LifeStep:
         return "\n".join(["今天已发过的主动消息（避免重复说同一件事；连发多条未回则少发非固定节点）：", *sent_lines, *upcoming_lines])
 
     def _context_blocks_split(self, bots: list, now: datetime.datetime, tasks: dict | None = None) -> tuple[str, str]:
-        """按动静分层返回（昨日与慢变库存, 今日实时与即时现场），稳命中前缀缓存。"""
+        """按动静分层返回（慢变库存与打算, 最近 6 小时历史与即时现场），稳命中前缀缓存。"""
         flat = now.replace(tzinfo=None)
         ref_moment = self._things_moment(tasks, flat)
         detail_cutoff = ref_moment - datetime.timedelta(hours=3, minutes=30)
-        slow: list[str] = list(self._history_blocks(bots, flat, date_offsets=(1,), detail_cutoff=detail_cutoff))
+        history_since = flat - datetime.timedelta(hours=HISTORY_WINDOW_HOURS)
+        slow: list[str] = []
         live: list[str] = []
 
         constraints = self.world.constraints(active_only=True, scene=self.home)
@@ -1634,7 +1672,7 @@ class LifeStep:
                 if txt:
                     live.append(f"{self.label(bot) or bot}：\n{txt}")
 
-        live.extend(self._history_blocks(bots, flat, date_offsets=(0,), detail_cutoff=detail_cutoff))
+        live.extend(self._history_blocks(bots, flat, detail_cutoff=detail_cutoff, since_dt=history_since))
         pt = self._today_proactive_block(bots, flat)
         if pt:
             live.append(pt)
