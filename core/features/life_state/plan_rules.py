@@ -677,6 +677,71 @@ def _check_lamp_uniqueness(step, kept_by_bot: dict, tasks: dict, flat: datetime.
                 errors.append(f"煤油灯分身冲突（{fmt_time(ov_s)[11:16]}–{fmt_time(ov_e)[11:16]}）：只有一盏煤油灯，{step.label(ba) or ba}与{step.label(bb) or bb}不在同一处不能同时 lamp=true")
 
 
+_VALID_OUTFIT_TAGS = ("default", "winter_coat", "pajama", "pink_kimono")
+_OUTFIT_REMOVED_HINTS = ("脱下", "脱掉", "脱在", "未着", "挂好", "叠好", "叠在", "搁在", "换下", "收进", "褪下", "摘下")
+_OUTFIT_COAT_KWS = ("厚棉衣", "棉衣", "棉袄", "厚大衣")
+_OUTFIT_PAJAMA_KWS = ("睡衣", "睡裙")
+_OUTFIT_PINK_KWS = ("粉白",)
+_OUTFIT_BASE_KWS = ("和服", "抹胸", "常服", "水手服", "水手领", "睡衣", "睡裙", "连衣裙")
+_OUTFIT_STACK_VERBS = ("罩着", "罩在", "外罩", "套在")
+_OUTFIT_SHOE_GROUPS = (
+    ("冬靴", "短靴", "靴子"),
+    ("木屐",),
+    ("乐福鞋",),
+    ("红鞋", "女鞋", "皮鞋"),
+)
+
+
+def _check_outfit(tag: str, raw: dict, who_lbl: str, errors: list[str]) -> None:
+    """校验 outfit 与 outfit_tag 一致性、防冬装违规叠穿与穿两双鞋。"""
+    if ATRI_IN_BLADE_PHASE and who_lbl == "亚托莉":
+        return
+    outfit = str(raw.get("outfit") or "").strip()
+    if not outfit:
+        return
+    otag = str(raw.get("outfit_tag") or "").strip()
+    if otag not in _VALID_OUTFIT_TAGS:
+        errors.append(
+            f"{tag}：outfit_tag 必须填 default/winter_coat/pajama/pink_kimono 四选一（当前：{otag or '空'}）"
+        )
+    clauses = [c.strip() for c in re.split(r"[，,。；;]+", outfit) if c.strip()]
+    worn_clauses = [c for c in clauses if not any(h in c for h in _OUTFIT_REMOVED_HINTS)]
+    worn = "，".join(worn_clauses)
+    if not worn:
+        return
+
+    wear_coat = any(k in worn for k in _OUTFIT_COAT_KWS)
+    wear_pajama = any(k in worn for k in _OUTFIT_PAJAMA_KWS)
+    wear_pink = any(k in worn for k in _OUTFIT_PINK_KWS)
+    wear_base = any(k in worn for k in _OUTFIT_BASE_KWS)
+
+    if wear_coat and (wear_base or any(v in worn for v in _OUTFIT_STACK_VERBS)):
+        errors.append(
+            f"{tag}：穿搭违规叠穿（严禁把厚棉衣罩在和服/常服/水手服/睡衣外，穿冬装请整套写：厚棉衣，深灰竖纹针织打底裤，米白毛线袜配深棕色平底冬靴）"
+        )
+    if wear_coat and ("木屐" in worn or (raw.get("at_home") is False and ("光脚" in worn or "赤脚" in worn))):
+        errors.append(
+            f"{tag}：穿厚棉衣冬装时严禁配木屐或外出光脚，请配齐深灰竖纹针织打底裤、米白毛线袜与深棕色平底冬靴"
+        )
+    shoe_hits = [grp[0] for grp in _OUTFIT_SHOE_GROUPS if any(k in worn for k in grp)]
+    if len(shoe_hits) >= 2:
+        errors.append(f"{tag}：同一段穿搭同时写了多双鞋（{'/'.join(shoe_hits)}），每双脚只准穿一双鞋")
+
+    if otag in _VALID_OUTFIT_TAGS:
+        if wear_coat and otag != "winter_coat":
+            errors.append(f"{tag}：outfit 穿着厚棉衣，outfit_tag 必须填 \"winter_coat\"（不能填 \"{otag}\"）")
+        elif wear_pajama and not wear_coat and otag != "pajama":
+            errors.append(f"{tag}：outfit 穿着睡衣/睡裙，outfit_tag 必须填 \"pajama\"（不能填 \"{otag}\"）")
+        elif wear_pink and not wear_coat and not wear_pajama and otag != "pink_kimono":
+            errors.append(f"{tag}：outfit 穿着粉白常服，outfit_tag 必须填 \"pink_kimono\"（不能填 \"{otag}\"）")
+        elif otag == "winter_coat" and not wear_coat:
+            errors.append(f"{tag}：outfit_tag 填了 \"winter_coat\"，但 outfit 未写厚棉衣冬装")
+        elif otag == "pajama" and not wear_pajama:
+            errors.append(f"{tag}：outfit_tag 填了 \"pajama\"，但 outfit 未写睡衣/睡裙")
+        elif otag == "pink_kimono" and not wear_pink:
+            errors.append(f"{tag}：outfit_tag 填了 \"pink_kimono\"，但 outfit 未写粉白常服")
+
+
 def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, master_replied: bool = False) -> tuple[list[str], list[str]]:
     """补写计划总校验入口，返回 (hard_errors, soft_warnings)。"""
     if not isinstance(data, dict):
@@ -762,6 +827,7 @@ def validate_plan(step, data: dict, tasks: dict, now: datetime.datetime, *, mast
                     continue
                 if not str(raw.get(fk) or "").strip():
                     errors.append(f"{tag}：{fk} 不能为空")
+            _check_outfit(tag, raw, who_lbl, errors)
             if not st_code:
                 errors.append(f"{tag}：state 必须填 做事/闲着/睡觉 三选一")
                 continue
