@@ -769,9 +769,9 @@ class ImageGenFeature:
             prepared.append((mime, data, view_mime, view_b64, dims))
         if not prepared:
             return "没呈现出来：模型返回的图片数据损坏。请直接简短说一声这会儿呈不出来就行，严禁自己用文字口述画面或「现场播报」代替图片，也别报错误码。"
-        drawn = list(event.get_extra(EXTRA_KEY) or []) if hasattr(event, "get_extra") else []
+        umo = str(getattr(event, "unified_msg_origin", "") or "")
         stamp = self._now()
-        ids, sizes = [], []
+        ids, sizes, to_send = [], [], []
         with self._index_lock:
             index = self._load_index()
             self.dir.mkdir(parents=True, exist_ok=True)
@@ -793,21 +793,38 @@ class ImageGenFeature:
                 if sent_extra:
                     item_meta["extra_body"] = sent_extra
                 index["items"][image_id] = item_meta
-                drawn.append({"id": image_id, "mime": view_mime, "b64": view_b64})
                 ids.append(image_id)
                 sizes.append(dims or "?")
+                to_send.append((image_id, data))
             self._save_index(index)
-        if hasattr(event, "set_extra"):
-            event.set_extra(EXTRA_KEY, drawn)
-            if ids:
-                event.set_extra(TURN_LAST_KEY, ids[-1])
+        if hasattr(event, "set_extra") and ids:
+            event.set_extra(TURN_LAST_KEY, ids[-1])
+        sent_ids, send_errs = [], []
+        for image_id, raw_bytes in to_send:
+            try:
+                await self.context.send_message(umo, MessageChain().base64_image(base64.b64encode(raw_bytes).decode()))
+                sent_ids.append(image_id)
+            except Exception as e:
+                logger.warning("[super_enhance/image] [%s] %s 呈现后直发失败：%s", bot, image_id, e, exc_info=True)
+                send_errs.append("%s（%s）" % (image_id, str(e)[:80]))
+        if sent_ids:
+            sent_at = self._now().strftime("%Y-%m-%d %H:%M")
+            with self._index_lock:
+                fresh_index = self._load_index()
+                for image_id in sent_ids:
+                    fresh_item = fresh_index["items"].get(image_id)
+                    if isinstance(fresh_item, dict):
+                        fresh_item.setdefault("sent", []).append(sent_at)
+                self._save_index(fresh_index)
         extra_note = ("，透传=%s" % sent_extra) if sent_extra else ""
         usage_note = ("，usage=%s" % usage) if usage else "，usage=未返回"
-        logger.info("[super_enhance/image] [%s] 呈现了 %s（%s，%s，参考图 %d 张，%.0f 秒%s%s）：%s", bot, "、".join(ids),
+        logger.info("[super_enhance/image] [%s] 呈现并直发了 %s（%s，%s，参考图 %d 张，%.0f 秒%s%s）：%s", bot, "、".join(sent_ids or ids),
                     "、".join(sizes), used, len(refs), time.time() - began, extra_note, usage_note, prompt[:40])
-        return ("画面已就绪：%s（%s）。图在下一条消息里给你看，主人还没看到。满意就用 send_view 发给他（id 填编号）；"
-                "不满意就改 prompt 重新呈现，或者仅限本轮内用 use_last_image=true 在这张上接着改（下一次新对话不可再用），满意了再发%s。") % (
-            "、".join(ids), "、".join(sizes), "；" + "；".join(notes) if notes else "")
+        if not sent_ids:
+            return "没发出去：%s。请直接简短说一声这会儿发不出来就行，严禁自己用文字口述画面或「现场播报」代替图片，也别报错误码。" % "；".join(send_errs)
+        return ("%s 已经发给对方了（%s）。请直接向主人指引或描述画面里的东西（例如「喏，挂在横梁上就是这样」「端上桌啦，快趁热吃」），"
+                "严禁交代制作过程，严禁说「我画的」「我拍的」「刚洗出来的照片」，也别重复再发第二张%s。") % (
+            "、".join(sent_ids), "、".join(sizes), "；" + "；".join(notes) if notes else "")
 
     async def send(self, event, image_id: str = "") -> str:
         """把呈现好的画面（原图）发到当前会话。"""

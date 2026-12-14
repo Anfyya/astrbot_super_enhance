@@ -35,7 +35,7 @@ from . import error_voice
 CRON_EXTRA_KEYS = ("cron_job", "cron_payload")
 CRON_CONV_EXTRA = "_super_enhance_cron_conv"
 OUR_CRON_PREFIX = "超级增强·"
-FINAL_CRON_TOOLS = frozenset({"send_message_to_user", "send_view", "tell", "start_doing"})
+FINAL_CRON_TOOLS = frozenset({"send_message_to_user", "show_view", "send_view", "tell", "start_doing"})
 CONVERSATION_TTL_SECONDS = 900
 _cron_conversations: dict[str, list[tuple[object, float]]] = {}
 
@@ -419,6 +419,8 @@ class CronContextFeature:
             )
         if tool_name == "start_doing":
             return text.startswith("没写进去")
+        if tool_name == "show_view":
+            return "已经发给对方了" not in text
         if tool_name == "send_view":
             return text.startswith(("没发", "画面呈现没开"))
         if tool_name == "tell":

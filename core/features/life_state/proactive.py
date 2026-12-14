@@ -842,6 +842,6 @@ class ProactivePlanner:
             lines.append("调用 send_message_to_user 把这句问出去（必须发，不要调用 stay_silent；发出后本轮自动结束，不会重复外发）。")
         else:
             lines.append("开口感觉：像同屋里随口搭话一样自然起头，别写成工作进度播报；紧扣上面「起因」这一件事聊开，留个话头让主人好接话；若顺着世界线里和主人一起做的事开口，自然把具体场景和物件带出来（别光甩「擦得真仔细」「改窄了」「别翻」这类无头代词，让主人一眼听懂你们在哪、在干什么）。")
-            lines.append("如果眼下正好撞见有画面感的东西真想给主人看一眼，可以先用 show_view 看满意再用 send_view 一起发；平时随口说话不用勉强发图。")
+            lines.append("如果眼下正好撞见有画面感的东西真想给主人看一眼，可以直接用 show_view 一起发给主人；平时随口说话不用勉强发图。")
             lines.append("调用 send_message_to_user 把话发给主人（不要调用 stay_silent；发出后本轮自动结束，不会重复外发，除非主人后来定的规矩明确不许这会儿找他）。" if kind in MUST_SEND else "默认就调用 send_message_to_user 顺口把话发给主人（发出后本轮自动结束，不会重复外发）；只有在几分钟内刚把完全同一件事聊透了、或主人刚明确说过别打扰时，才不调工具直接回一句「暂不发」结束（不要调 stay_silent）。")
         return "\n".join(lines)
