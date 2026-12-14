@@ -59,6 +59,7 @@ ANY_IMAGE = re.compile(r"!\[" + _MD_ALT + r"\]\([^)]*\)")
 MAX_URL_IMAGES = 4
 MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
 ID_RE = re.compile(r"img\d+", re.IGNORECASE)
+SENT_VIEW_RE = re.compile(r"\b(img\d+)\s*已经?发给", re.IGNORECASE)
 SENT_KEEP_SECONDS = 30 * 60  # 主人发过的图，半小时内还算「刚发的」
 SENT_MAX = 4  # 每个会话记最近几张
 REF_MAX = 4  # 一次最多带几张参考图
@@ -1057,6 +1058,132 @@ class ImageGenFeature:
                     del messages[pos]
                     break
 
+    def _tool_sent_ids(self, message) -> list[str]:
+        role = message.get("role") if isinstance(message, dict) else getattr(message, "role", None)
+        if role != "tool":
+            return []
+        content = message.get("content") if isinstance(message, dict) else getattr(message, "content", None)
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, dict):
+                    if part.get("type") == "text":
+                        parts.append(str(part.get("text") or ""))
+                elif getattr(part, "type", None) == "text":
+                    parts.append(str(getattr(part, "text", "") or ""))
+            text = "\n".join(parts)
+        else:
+            text = str(content or "")
+        return [m.group(1).lower() for m in SENT_VIEW_RE.finditer(text)]
+
+    def inject_sent_views(self, contexts: list) -> list:
+        """未启用 history_transcript 时，在原生多轮历史的请求副本里原位带回已 send_view 发出的小图（.view.jpg）。
+        不改原消息、不写进存档、不限时间窗口；图留在它原本诞生的历史位置以保持 KV 缓存稳定，且网页换图/删图实时生效。"""
+        if not self.enabled or not isinstance(contexts, list) or not contexts:
+            return contexts
+        group_ids: dict[int, list[str]] = {}
+        last_group_for_id: dict[str, int] = {}
+        n = len(contexts)
+        i = 0
+        while i < n:
+            role = contexts[i].get("role") if isinstance(contexts[i], dict) else getattr(contexts[i], "role", None)
+            if role != "tool":
+                i += 1
+                continue
+            j = i
+            found: list[str] = []
+            while j < n:
+                rj = contexts[j].get("role") if isinstance(contexts[j], dict) else getattr(contexts[j], "role", None)
+                if rj != "tool":
+                    break
+                for image_id in self._tool_sent_ids(contexts[j]):
+                    if image_id not in found:
+                        found.append(image_id)
+                j += 1
+            if found:
+                end_idx = j - 1
+                group_ids[end_idx] = found
+                for image_id in found:
+                    last_group_for_id[image_id] = end_idx
+            i = j
+        if not last_group_for_id:
+            return contexts
+
+        saved = self._load_index().get("items") or {}
+        resolved_by_group: dict[int, list[tuple[str, str, str]]] = {}
+        recalled_names: list[str] = []
+        for end_idx, ids in group_ids.items():
+            rows = []
+            for image_id in ids:
+                if last_group_for_id.get(image_id) != end_idx:
+                    continue
+                item = saved.get(image_id)
+                view = self._recall_view(image_id, item) if isinstance(item, dict) else None
+                if view:
+                    rows.append((image_id, view[0], view[1]))
+                    recalled_names.append(image_id)
+            if rows:
+                resolved_by_group[end_idx] = rows
+        if not resolved_by_group:
+            return contexts
+
+        from astrbot.core.agent.message import ImageURLPart, Message, TextPart
+
+        use_dict = isinstance(contexts[0], dict)
+        out = []
+        pending_for_next_user: list[tuple[str, str, str]] = []
+
+        def _make_parts(rows: list[tuple[str, str, str]], as_dict: bool):
+            head = "（这是你刚发给主人的画面小图，方便你之后对照；主人已经看过了，不用再发一遍。）"
+            if as_dict:
+                parts = [{"type": "text", "text": head}]
+                for image_id, mime, b64 in rows:
+                    parts.append({"type": "text", "text": "%s：" % image_id})
+                    parts.append({"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mime, b64)}})
+                return parts
+            parts = [TextPart(text=head)]
+            for image_id, mime, b64 in rows:
+                parts.append(TextPart(text="%s：" % image_id))
+                parts.append(ImageURLPart(image_url=ImageURLPart.ImageURL(
+                    url="data:%s;base64,%s" % (mime, b64), id=image_id)))
+            return parts
+
+        for idx, msg in enumerate(contexts):
+            if pending_for_next_user:
+                rows = pending_for_next_user
+                pending_for_next_user = []
+                if isinstance(msg, dict):
+                    parts = _make_parts(rows, True)
+                    content = msg.get("content")
+                    base = list(content) if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
+                    out.append(dict(msg, content=parts + base))
+                else:
+                    parts = _make_parts(rows, False)
+                    content = getattr(msg, "content", None)
+                    base = list(content) if isinstance(content, list) else [TextPart(text=str(content or ""))]
+                    out.append(msg.model_copy(update={"content": parts + base}))
+            else:
+                out.append(msg)
+
+            rows = resolved_by_group.get(idx)
+            if rows:
+                nxt = contexts[idx + 1] if idx + 1 < n else None
+                nxt_role = (nxt.get("role") if isinstance(nxt, dict) else getattr(nxt, "role", None)) if nxt is not None else None
+                if nxt_role == "user":
+                    pending_for_next_user = rows
+                elif use_dict:
+                    out.append({"role": "user", "content": _make_parts(rows, True)})
+                else:
+                    out.append(Message(role="user", content=_make_parts(rows, False)))
+
+        names = tuple(recalled_names)
+        if names != self._recalled:
+            self._recalled = names
+            logger.info("[super_enhance/image] 原生历史已原位带回发过的图：%s", "、".join(names))
+        return out
+
     def install(self) -> None:
         try:
             from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
@@ -1096,7 +1223,18 @@ class ImageGenFeature:
                 cleanup()
 
         self.patches.add(ToolLoopAgentRunner, TARGET, orig, wrapped, marker="_super_enhance_image_orig")
-        logger.info("[super_enhance/image] 已安装：呈现好的画面先放进她的上下文给她看，看完不存进历史")
+        if hasattr(ToolLoopAgentRunner, "_sanitize_contexts_for_provider"):
+            def wrap_sanitize(orig_sanitize):
+                def sanitize(runner, contexts, *args, **kwargs):
+                    if not getattr(runner, "_super_enhance_transcript", None) and isinstance(contexts, list):
+                        try:
+                            contexts = feature.inject_sent_views(contexts)
+                        except Exception:
+                            logger.error("[super_enhance/image] 原生历史原位带图失败，照原样发", exc_info=True)
+                    return orig_sanitize(runner, contexts, *args, **kwargs)
+                return sanitize
+            self.patches.patch(ToolLoopAgentRunner, "_sanitize_contexts_for_provider", wrap_sanitize)
+        logger.info("[super_enhance/image] 已安装：呈现好的画面先放进她的上下文给她看，看完不存进历史；原生多轮模式原位回看已发小图")
 
     def uninstall(self) -> None:
         try:
