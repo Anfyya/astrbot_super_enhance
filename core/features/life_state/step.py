@@ -40,7 +40,7 @@ from . import weathering
 from . import smell as smell_mod
 from . import tide as tide_mod
 from . import supply as supply_mod
-from .view import ALLOW_STEP_MASTER_ACTING, roll_atri_mishap_step
+from .view import ALLOW_STEP_MASTER_ACTING, blade_step_stage_note, roll_atri_mishap_step
 from .menu import meal_slots, meals_text
 from .variety import (
     DRAWN_ORIGIN_KINDS,
@@ -1977,7 +1977,9 @@ class LifeStep:
         master_sleeping_now = self.world.is_master_sleeping(flat_now, getattr(self, "companionship", None))
         is_late_night = flat_now.hour >= 22 or flat_now.hour < 6
         notes_block = self.step_notes
-        notes_part = ("\n\n" + notes_block) if notes_block else ""
+        stage_note = blade_step_stage_note(flat_now)
+        merged_notes = "\n\n".join(x for x in (notes_block, stage_note) if x)
+        notes_part = ("\n\n" + merged_notes) if merged_notes else ""
         mishap_line = (
             ""
             if (master_sleeping_now and is_late_night)
