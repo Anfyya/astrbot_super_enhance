@@ -16,6 +16,8 @@ from .weather import make_weather_lookup
 REVIEW_RETRY_MINUTES = 10
 REVIEW_TRIES = 3
 STEP_PENDING_MAX_WAIT_SECONDS = 600
+# 半托管手写期暂停后台自动补写（保留聊天注入、记录员、每日维护与主动消息触发）；恢复自动补写改 False 即可
+AUTO_STEP_PAUSED = True
 
 
 def _pending_blocks_step(service, now: datetime.datetime) -> bool:
@@ -110,6 +112,8 @@ async def world_loop(service) -> None:
         except Exception:
             pass
         await asyncio.sleep(20.0)
+        if AUTO_STEP_PAUSED:
+            logger.info("[super_enhance/life] 后台自动补写已暂停（AUTO_STEP_PAUSED=True），记录员与主动消息照常运行")
         while True:
             try:
                 await flush_outbox(service)
@@ -139,23 +143,24 @@ async def world_loop(service) -> None:
                 if companion is not None:
                     companion.safe("apply_refresh", service._now(), service.enabled_bots())
 
-                step_task = getattr(service, "_step_task", None)
-                if step_task is not None and step_task.done():
-                    try:
-                        step_task.result()
-                    except asyncio.CancelledError:
-                        pass
-                    except Exception as e:
-                        logger.error("[super_enhance/life] 后台补写任务异常：%s", e)
-                    service._step_task = None
-                    step_task = None
-                if step_task is None and service.life_step.due(now) and not _pending_blocks_step(service, service._now()):
-                    service._step_task = asyncio.create_task(service.life_step.run(now))
+                if not AUTO_STEP_PAUSED:
+                    step_task = getattr(service, "_step_task", None)
+                    if step_task is not None and step_task.done():
+                        try:
+                            step_task.result()
+                        except asyncio.CancelledError:
+                            pass
+                        except Exception as e:
+                            logger.error("[super_enhance/life] 后台补写任务异常：%s", e)
+                        service._step_task = None
+                        step_task = None
+                    if step_task is None and service.life_step.due(now) and not _pending_blocks_step(service, service._now()):
+                        service._step_task = asyncio.create_task(service.life_step.run(now))
 
-                try:
-                    await service.life_step._flush_idea_decisions(service._now().replace(tzinfo=None))
-                except Exception:
-                    logger.warning("[super_enhance/life] 定时巡检待拍板请示失败", exc_info=True)
+                    try:
+                        await service.life_step._flush_idea_decisions(service._now().replace(tzinfo=None))
+                    except Exception:
+                        logger.warning("[super_enhance/life] 定时巡检待拍板请示失败", exc_info=True)
 
                 await settle_live(service, now)
                 await notify_done(service, service._now())
