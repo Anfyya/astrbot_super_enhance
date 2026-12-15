@@ -1,6 +1,9 @@
 """插件页面 API：上下文查看器（查看 / 编辑 / 删除模型真实上下文）。
 
 页面文件在同插件的 ``pages/context/`` 下，由 AstrBot 官方「插件页面」机制加载。
+前端源码位于 ``pages/context/source.html``；修改网页后必须运行
+``python3 scripts/build_context_assets.py`` 重新生成薄壳 ``index.html`` 与
+``pages/context/assets/app.<hash>.{css,js}{,.gz}``，切勿直接编辑生成产物。
 所有读写都走 ``context.conversation_manager``，不直接动 sqlite，改完即时生效。
 """
 

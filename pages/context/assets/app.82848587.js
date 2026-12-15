@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from pages/context/source.html — DO NOT EDIT! Edit pages/context/source.html and run: python3 scripts/build_context_assets.py */
 (function () {
 "use strict";
 var PAGE = 200;

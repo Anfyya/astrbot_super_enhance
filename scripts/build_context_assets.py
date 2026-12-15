@@ -246,8 +246,12 @@ def build() -> int:
     raw_css = style_m.group(1)
     raw_js = script_m.group(1)
 
-    min_css = _minify_css(raw_css)
-    min_js = _strip_js_comments_and_indent(raw_js)
+    asset_banner = (
+        "/* AUTO-GENERATED from pages/context/source.html — DO NOT EDIT! "
+        "Edit pages/context/source.html and run: python3 scripts/build_context_assets.py */\n"
+    )
+    min_css = asset_banner + _minify_css(raw_css)
+    min_js = asset_banner + _strip_js_comments_and_indent(raw_js)
 
     css_hash = hashlib.sha256(min_css.encode("utf-8")).hexdigest()[:8]
     js_hash = hashlib.sha256(min_js.encode("utf-8")).hexdigest()[:8]
@@ -286,6 +290,19 @@ def build() -> int:
     # 先替换靠后的 script 再替换靠前的 style，避免偏移错位
     shell = src[: script_m.start()] + js_tag + src[script_m.end() :]
     shell = shell[: style_m.start()] + css_tag + shell[style_m.end() :]
+
+    # 把源码顶部的 [WEBUI SOURCE] 提示替换成生成产物禁止手改警告
+    shell_banner = (
+        "<!-- [AUTO-GENERATED / 请勿直接修改] 本文件与 assets/app.<hash>.{css,js}{,.gz} "
+        "均由 scripts/build_context_assets.py 从 pages/context/source.html 构建生成。"
+        "修改 WebUI 请编辑 pages/context/source.html 后重新运行 "
+        "`python3 scripts/build_context_assets.py` 并同步提交/部署；"
+        "直接修改本文件或压缩资产会被下次构建覆盖，且会导致 immutable 强缓存不更新。 -->"
+    )
+    shell, n_sub = re.subn(r"<!--\s*\[WEBUI SOURCE\][\s\S]*?-->", shell_banner, shell, count=1)
+    if n_sub == 0:
+        shell = re.sub(r"(<!doctype html>\s*)", r"\1" + shell_banner + "\n", shell, count=1, flags=re.I)
+
     OUT_HTML.write_text(shell, encoding="utf-8")
 
     src_raw_sz = len(src.encode("utf-8"))
