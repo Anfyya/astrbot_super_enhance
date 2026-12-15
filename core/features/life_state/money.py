@@ -222,7 +222,8 @@ class MoneyBook(_JsonBook):
             return None
         date_str, eid, flat = parts[0], parts[1], (now.replace(tzinfo=None) if now is not None else None)
         try:
-            entries = w.entries(date_str)
+            read_entries = w.entries_ro if hasattr(w, "entries_ro") else w.entries
+            entries = read_entries(date_str)
         except Exception:
             return None
         for entry in entries:
@@ -327,9 +328,10 @@ class MoneyBook(_JsonBook):
         if world is None:
             return []
         flat, out = moment.replace(tzinfo=None), []
+        read_entries = world.entries_ro if hasattr(world, "entries_ro") else world.entries
         for back in range(6, -1, -1):
             d_str = (flat.date() - datetime.timedelta(days=back)).isoformat()
-            for entry in world.entries(d_str):
+            for entry in read_entries(d_str):
                 eid = str(entry.get("id") or "").strip()
                 meta = {"who": str(entry.get("who") or "").strip(), "wl": f"{d_str}/{eid}" if eid else "", "entry": entry}
                 out.extend((k, dt, op, meta) for k, dt, op in _entry_wl_ops(entry, d_str) if k not in settled and k not in void_wl and dt <= flat)

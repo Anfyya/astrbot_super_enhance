@@ -171,9 +171,10 @@ def _build_world_index(world, flat: datetime.datetime, *, window_days: int, rev:
     idx = WorldIndex(revision=rev, anchor_day=flat.date().isoformat(), window_days=window_days)
 
     cur_d = start_day
+    read_entries = world.entries_ro if hasattr(world, "entries_ro") else world.entries
     while cur_d <= end_day:
         day_str = cur_d.isoformat()
-        for e in world.entries(day_str):
+        for e in read_entries(day_str):
             if real_stop(e):
                 # 中途打断但已经点过灯的段（非 stop_at_step<=0）按实际 [start, end] 扣煤油
                 stop_step = e.get("stop_at_step")

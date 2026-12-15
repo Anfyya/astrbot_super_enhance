@@ -1043,9 +1043,10 @@ class ThingStore:
             return self._seg_cache[1]
         bot_set, has_homes, far, today_iso, rows = set(bots), hasattr(self.world, "home_at"), datetime.datetime(9999, 12, 31, 23, 59), flat_date.isoformat(), []
         homes_sig = tuple((str(r.get("since") or ""), str(r.get("home") or "")) for r in (self.world.homes() if hasattr(self.world, "homes") else ()))
+        read_entries = self.world.entries_ro if hasattr(self.world, "entries_ro") else self.world.entries
         for back in range(SCAN_DAYS, -1, -1):
             day = (flat_date - datetime.timedelta(days=back)).isoformat()
-            entries = self.world.entries(day)
+            entries = read_entries(day)
             dsig = (day, bots, homes_sig, len(entries), tuple((id(e), e.get("id"), e.get("end"), e.get("stopped")) for e in entries)) if day < today_iso else None
             if dsig is not None and (cd := self._day_seg_cache.get(dsig)) is not None:
                 rows.extend(cd)
@@ -1378,8 +1379,28 @@ class ThingStore:
             derived = {(str(sid), str(w)) for c in raw_wood for sid in (c.get("from") or ()) if str(sid or "") for w in (c.get("wl"), (c.get("stages") or [{}])[0].get("wl")) if w}
             if ctx is not None:
                 ctx["derived_wood_ver"], ctx["derived_wood_pairs"] = len(raw_wood), derived
-        ukg_of = lambda w: ctx["wood_used_cache"].setdefault((str(w.get("id") or ""), len(w.get("stages") or ())), _replay_wood_kg(w)[3]) if ctx is not None else _replay_wood_kg(w)[3]
-        tier_of = lambda w, dt: (ctx["wood_tier_cache"].setdefault((str(w.get("id") or ""), len(w.get("stages") or ()), fmt_time(dt)), weathering.wood_fuel_meta(w, dt).get("tier") or "unknown") if ctx is not None else (weathering.wood_fuel_meta(w, dt).get("tier") or "unknown"))
+        def ukg_of(w):
+            if ctx is None:
+                return _replay_wood_kg(w)[3]
+            ck = (str(w.get("id") or ""), len(w.get("stages") or ()))
+            cache = ctx["wood_used_cache"]
+            val = cache.get(ck)
+            if val is None:
+                val = _replay_wood_kg(w)[3]
+                cache[ck] = val
+            return val
+
+        def tier_of(w, dt):
+            if ctx is None:
+                return weathering.wood_fuel_meta(w, dt).get("tier") or "unknown"
+            ck = (str(w.get("id") or ""), len(w.get("stages") or ()), fmt_time(dt))
+            cache = ctx["wood_tier_cache"]
+            val = cache.get(ck)
+            if val is None:
+                val = weathering.wood_fuel_meta(w, dt).get("tier") or "unknown"
+                cache[ck] = val
+            return val
+
         paid_min = lambda w, st, dt, um: ((u / (WOOD_KG_PER_HOUR_KINDLING if tier_of(w, dt) == "kindling" else WOOD_KG_PER_HOUR_HARDWOOD)) * 60.0 if (u := float(um.get(id(st)) or 0.0)) > 0 else 0.0)
         covered, wl_burns, rev = self._manual_stove_covers("wood", seg_s, seg_e), {}, self._world_rev()
         if (sc := getattr(self, "_wl_wood_span_cache", None)) is None or sc[0] != rev:
@@ -1405,7 +1426,8 @@ class ThingStore:
                         try:
                             if st_wl not in span_map:
                                 dp, ep = st_wl.split("/", 1)
-                                ent = self.world.find(ep, date_text=dp)
+                                find_fn = self.world.find_ro if hasattr(self.world, "find_ro") else self.world.find
+                                ent = find_fn(ep, date_text=dp)
                                 es = parse_time(ent.get("start")) if isinstance(ent, dict) and str(ent.get("stove") or "").strip().lower() == "wood" else None
                                 ee = parse_time(ent.get("end")) if es is not None else None
                                 span_map[st_wl] = (es, ee) if (es is not None and ee is not None and ee > es) else None
@@ -1432,8 +1454,19 @@ class ThingStore:
                 covered.append((cs, ce))
         if (net_min := sum((e - s).total_seconds() / 60.0 for s, e in self._subtract_time_spans((seg_s, seg_e), covered))) < 1.0 or not (cands := sorted((x for x in all_wood if is_ended(x) is None and str(x.get("created") or "") <= at), key=lambda x: (str(x.get("created") or ""), str(x.get("id") or "")))):
             return
-        day_text, home_at = ctx.setdefault("weather_helpers", self._weather_helpers(ctx["flat"])) if ctx is not None else self._weather_helpers(seg_e)
-        fire_lit_fn, dur, remain_ratio = (ctx.setdefault("fire_lit_fn", self._fire_lit_fn(seg_e)) if ctx is not None else self._fire_lit_fn(seg_e)), min(240.0, net_min), 1.0
+        if ctx is not None:
+            wh = ctx.get("weather_helpers")
+            if wh is None:
+                wh = self._weather_helpers(ctx["flat"])
+                ctx["weather_helpers"] = wh
+            day_text, home_at = wh
+            if "fire_lit_fn" not in ctx:
+                ctx["fire_lit_fn"] = self._fire_lit_fn(seg_e)
+            fire_lit_fn = ctx["fire_lit_fn"]
+        else:
+            day_text, home_at = self._weather_helpers(seg_e)
+            fire_lit_fn = self._fire_lit_fn(seg_e)
+        dur, remain_ratio = min(240.0, net_min), 1.0
         for wood in cands:
             if remain_ratio <= 1e-6:
                 break
@@ -1627,8 +1660,9 @@ class ThingStore:
         cook_ts, wash_ts, refill_rows = [], [], []
         wash_words = ("洗衣", "搓衣", "洗被", "洗床单", "擦甲板", "大扫除", "刷锅洗碗", "洗衣服")
         has_homes, cur_day = hasattr(world, "homes") and bool(world.homes()), cutoff.date()
+        read_entries = world.entries_ro if hasattr(world, "entries_ro") else world.entries
         while cur_day <= flat.date():
-            for e in world.entries(cur_day.isoformat()):
+            for e in read_entries(cur_day.isoformat()):
                 if not isinstance(e, dict) or real_stop(e) or e.get("kind") == "event" or (st_t := parse_time(e.get("start"))) is None or st_t > flat:
                     continue
                 en_t = en if ((en := parse_time(e.get("end")) or st_t) is not None and en >= st_t) else st_t
@@ -1831,9 +1865,10 @@ class ThingStore:
             bots, flat, data = set(self._bots_tuple()), now.replace(tzinfo=None), self._load()
             known = {str(x.get("id")) for x in data.get("items") or ()} | {str(k) for k in (data.get("alias") or ())}
             rows, found, later = [], {}, []
+            read_entries = self.world.entries_ro if hasattr(self.world, "entries_ro") else self.world.entries
             for back in (1, 0, -1):
                 day = (flat.date() - datetime.timedelta(days=back)).isoformat()
-                for e in self.world.entries(day):
+                for e in read_entries(day):
                     if e.get("stopped") or (bots and str(e.get("who")) not in bots) or ((end := parse_time(e.get("end"))) is not None and end <= flat):
                         continue
                     steps = [x for x in (e.get("things") or ()) if isinstance(x, dict)] + [dict(x, cat=x.get("cat") or CAT_ITEM) for x in (e.get("items") or ()) if isinstance(x, dict)]
@@ -1970,8 +2005,27 @@ class ThingStore:
         w_key = (flat.date().isoformat(), w_sig)
         if (c := getattr(self, "_weather_fn_cache", None)) is not None and c[0] == w_key: return c[1]
         known = [weathers[k] for k in sorted(weathers) if k <= flat.date().isoformat()]
-        fallback, memo = known[-1] if known else "多云", {}
-        weather_of = lambda d: (memo.setdefault((d.date(), d.hour), weather_mod.hourly_text(weather_of(d.date()), d)) if isinstance(d, datetime.datetime) else memo.setdefault(d, str(weathers.get(d.isoformat()) or fallback)))
+        fallback, day_memo, hr_memo = known[-1] if known else "多云", {}, {}
+
+        def weather_of(d):
+            if isinstance(d, datetime.datetime):
+                dd = d.date()
+                hk = (dd, d.hour)
+                val = hr_memo.get(hk)
+                if val is None:
+                    base_d = day_memo.get(dd)
+                    if base_d is None:
+                        base_d = str(weathers.get(dd.isoformat()) or fallback)
+                        day_memo[dd] = base_d
+                    val = weather_mod.hourly_text(base_d, d)
+                    hr_memo[hk] = val
+                return val
+            val = day_memo.get(d)
+            if val is None:
+                val = str(weathers.get(d.isoformat()) or fallback)
+                day_memo[d] = val
+            return val
+
         self._weather_fn_cache = (w_key, weather_of)
         return weather_of
 
@@ -2082,7 +2136,26 @@ class ThingStore:
         w_of = self._weather_fn(flat_min)
         if self.world is not None and hasattr(self.world, "homes") and self.world.homes() and (wh := self.where_of(item, flat_min)) and wh != self.world.home_at(flat_min):
             tag, base_w = ("" if wh in ("", "穗织") else "%s::" % wh), w_of
-            w_of = lambda d: tag + str(base_w(d) or "").split("::", 1)[-1]
+            tag_cache = getattr(self, "_tagged_weather_fn_cache", None)
+            if not isinstance(tag_cache, dict):
+                tag_cache = self._tagged_weather_fn_cache = {}
+            tkey = (id(base_w), tag)
+            w_of = tag_cache.get(tkey)
+            if w_of is None:
+                if len(tag_cache) > 16:
+                    tag_cache.clear()
+                tmemo = {}
+
+                def _tagged_w(d, _tag=tag, _bw=base_w, _tm=tmemo):
+                    dk = (d.date(), d.hour) if isinstance(d, datetime.datetime) else d
+                    val = _tm.get(dk)
+                    if val is None:
+                        val = _tag + str(_bw(d) or "").split("::", 1)[-1]
+                        _tm[dk] = val
+                    return val
+
+                w_of = _tagged_w
+                tag_cache[tkey] = w_of
         idx_obj = None
         if full and view is not None:
             holder = shared if isinstance(shared, dict) else view.__dict__
@@ -2123,17 +2196,30 @@ class ThingStore:
     def _sim_keys(self, item: dict, flat_min: datetime.datetime, view) -> tuple[tuple | None, tuple | None]:
         shared = getattr(view, "_shared", None) if view is not None else None
         if view is None:
-            shelf, weathers, fires = "", self._weathers_sig(flat_min)[1], (flat_min.date().isoformat(), self._world_rev()) if self.world is not None else ""
+            fires_raw = self._fire_windows(flat_min) if self.world is not None else ()
+            fires = hashlib.sha1(repr(fires_raw).encode("utf-8")).hexdigest()[:12] if fires_raw else ""
+            shelf, weathers = "", self._weathers_sig(flat_min)[1]
         else:
             holder = shared if isinstance(shared, dict) else view.__dict__
             if (c := holder.get("_food_env_digest")) is None or c[0] != flat_min:
-                bsig = shared.get("base_sig") if isinstance(shared, dict) else None
-                c = holder["_food_env_digest"] = (flat_min, bsig or self._digest([[repr(k), v] for k, v in view.items()]), self._weathers_sig(flat_min)[1], (flat_min.date().isoformat(), self._world_rev()) if self.world is not None else "")
+                # 仅按活跃食物布局与真实炉火窗口作环境指纹，彻底避免无关世界线段改动 world_rev 时击穿全部 79 件食物缓存
+                food_sig_rows = []
+                for k, v in view.items():
+                    if isinstance(v, dict) and cat_of(v) == CAT_FOOD and not is_ended(v):
+                        sts = v.get("stages") or ()
+                        lst = sts[-1] if sts else {}
+                        food_sig_rows.append((str(k), len(sts), lst.get("at"), lst.get("place"), lst.get("spot"), lst.get("keep")))
+                food_sig = hashlib.sha1(repr(food_sig_rows).encode("utf-8")).hexdigest()[:12]
+                fires_raw = self._fire_windows(flat_min) if self.world is not None else ()
+                fires_sig = hashlib.sha1(repr(fires_raw).encode("utf-8")).hexdigest()[:12] if fires_raw else ""
+                c = holder["_food_env_digest"] = (flat_min, food_sig, self._weathers_sig(flat_min)[1], fires_sig)
             shelf, weathers, fires = c[1], c[2], c[3]
             if shelf is None:
                 return None, None
         tid = str(item.get("id") or "")
-        mine = (tid, len(item.get("stages") or ()), item.get("_weather") or "") if (isinstance(shared, dict) and shared.get("base_sig") and tid) else self._digest(item)
+        sts = item.get("stages") or ()
+        lst = sts[-1] if sts else {}
+        mine = (tid, len(sts), lst.get("at"), lst.get("keep"), lst.get("spot"), lst.get("place"), lst.get("state"), item.get("_weather") or "") if (isinstance(shared, dict) and shared.get("base_sig") and tid) else self._digest(item)
         return (None, None) if (mine is None or weathers is None or fires is None) else (("m", flat_min, mine, shelf, weathers, fires), ("s15", flat_min.replace(minute=(flat_min.minute // 15) * 15), mine, shelf, weathers, fires))
 
     def count_active(self, now: datetime.datetime) -> tuple[int, int]:

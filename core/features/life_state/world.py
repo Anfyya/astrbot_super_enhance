@@ -811,6 +811,14 @@ class WorldStore:
                 return [copy.deepcopy(x) for x in raw]
             return [copy.deepcopy(x) for x in raw if x.get("who") == who]
 
+    def entries_ro(self, date_text: str, who: str | None = None) -> tuple[dict[str, Any], ...]:
+        """只读零拷贝条目视图（严禁调用方原地修改返回字典或嵌套字段）。"""
+        with self._lock:
+            raw = self._load_day(date_text).get("entries") or ()
+            if not who:
+                return tuple(raw)
+            return tuple(x for x in raw if x.get("who") == who)
+
     def iter_entries(
         self,
         days: list[str] | tuple[str, ...],
@@ -834,6 +842,11 @@ class WorldStore:
         return out
 
     def find(self, entry_id: str, date_text: str = "") -> dict[str, Any] | None:
+        hit = self.find_ro(entry_id, date_text)
+        return copy.deepcopy(hit) if hit is not None else None
+
+    def find_ro(self, entry_id: str, date_text: str = "") -> dict[str, Any] | None:
+        """只读零拷贝单条查找（严禁调用方原地修改返回字典）。"""
         a, b = str(entry_id or "").strip(), str(date_text or "").strip()
         if len(a) == 10 and a[4:5] == "-" and a[7:8] == "-" and b and not (len(b) == 10 and b[4:5] == "-"):
             date_text, entry_id = a, b
@@ -844,9 +857,9 @@ class WorldStore:
         with self._lock:
             days = [date_text] if date_text else sorted((p.stem for p in self.dir.glob("*.json")), reverse=True)[:14]
             for d in days:
-                for x in self._load_day(d).get("entries") or []:
+                for x in self._load_day(d).get("entries") or ():
                     if x.get("id") == entry_id:
-                        return copy.deepcopy(x)
+                        return x
         return None
 
     def date_of(self, entry_id: str, who: str, now: datetime.datetime) -> str:

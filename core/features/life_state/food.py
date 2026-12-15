@@ -430,8 +430,52 @@ def daytime(moment: datetime.datetime) -> bool:
     return 8 <= moment.hour < 17
 
 
+@functools.lru_cache(maxsize=65536)
+def _spot_temp_cached(spot: str, moment: datetime.datetime, weather_text: str) -> float:
+    if spot == "冰箱":
+        return 4.0
+    if spot == "冻着":
+        return -18.0
+    if spot == "地窖":
+        return 10.0 + (month_temp(moment, _table_of(weather_text, moment)) - 15.0) * 0.15
+    if spot == "井里":
+        return 14.0 + (month_temp(moment, _table_of(weather_text, moment)) - 15.0) * 0.1
+    if spot == "舱底阴凉处":
+        base = max(4.0, 12.0 + (month_temp(moment, _table_of(weather_text, moment)) - 14.5) * 0.45)
+        return max(4.0, min(_room_temp(moment, weather_text) - 1.5, base))
+    if spot in ("海水/冷水镇着", "船舷海里活养"):
+        if split_home(weather_text)[0] == "海边小镇":
+            try:
+                from . import weather as _wmod
+                st_val = _wmod.sea_temp(moment, "海边小镇")
+                if st_val is not None:
+                    return float(st_val)
+            except Exception:
+                pass
+        base = max(4.2, 12.5 + (month_temp(moment, _table_of(weather_text, moment)) - 14.5) * 0.5)
+        return max(4.2, min(_room_temp(moment, weather_text) - 1.5, base))
+    if spot == "屋外":
+        return _outdoor_temp(moment, weather_text)
+    if spot == "太阳底下":
+        temp = _outdoor_temp(moment, weather_text)
+        return temp + SUN_BONUS if daytime(moment) and _sunny_str(weather_text) else temp
+    temp = _room_temp(moment, weather_text)
+    if spot == "阴凉处":
+        if split_home(weather_text)[0] == "海边小镇":
+            return max(3.0, temp - 2.5)
+        return temp - 3.0
+    return temp
+
+
 def spot_temp(spot: str, moment: datetime.datetime, weather_text, warm_hours=None) -> float:
     """放在哪 → 这一刻多少度。舱底贴吃水线以下铁船底恒温凉爽（冬季不低于 4℃）；海水/冷水镇着接近不封冻的表层海水温度。"""
+    if spot == "灶上温着" and warm_hours is not None:
+        if warm_hours < WARM_HOT_HOURS:
+            return HOT_TEMP
+        if warm_hours < WARM_END_HOURS:
+            return LUKEWARM_TEMP
+    if isinstance(weather_text, str):
+        return _spot_temp_cached(spot, moment, weather_text)
     if spot == "冰箱":
         return 4.0
     if spot == "冻着":
@@ -459,11 +503,6 @@ def spot_temp(spot: str, moment: datetime.datetime, weather_text, warm_hours=Non
     if spot == "太阳底下":
         temp = outdoor_temp(moment, weather_text)
         return temp + SUN_BONUS if daytime(moment) and sunny(weather_text) else temp
-    if spot == "灶上温着" and warm_hours is not None:
-        if warm_hours < WARM_HOT_HOURS:
-            return HOT_TEMP
-        if warm_hours < WARM_END_HOURS:
-            return LUKEWARM_TEMP
     temp = room_temp(moment, weather_text)
     if spot == "阴凉处":
         if split_home(weather_text)[0] == "海边小镇":
@@ -1438,26 +1477,41 @@ class Sim:
     def run(self, until: datetime.datetime, quality_until: datetime.datetime | None = None, stop_bad: bool = False) -> None:
         """从上一次推到的地方推到 until；quality_until 以前的片才攒口感（往后推只为算还能放到几点）。"""
         cur = getattr(self, "_cur", None)
-        if cur is None:
+        if cur is None or cur >= until:
             return
         step = datetime.timedelta(minutes=SLICE_MINUTES)
+        half = step / 2
+        slice_dt = SLICE_MINUTES / 60.0
+        weather_of = self.weather_of
+        temp_at = self.temp_at
+        spoil_rate = self.spoil_rate
+        weather_factor = self.weather_factor
+        is_cooked = self.kind in COOKED
+        live_kept = self._is_live_kept()
+        do_quality = bool(self.quality)
         while cur < until:
-            nxt = min(cur + step, until)
-            mid = cur + (nxt - cur) / 2
-            dt = (nxt - cur).total_seconds() / 3600.0
-            weather = self.weather_of(mid)
-            temp = self.temp_at(mid, weather)
-            self._process(mid, dt, temp, weather)
-            self.frac += self.spoil_rate(temp) * self.weather_factor(mid, weather) * dt / self.life
-            if self.kind in COOKED and self.rain_ruins(weather):
+            nxt = cur + step
+            if nxt <= until:
+                mid = cur + half
+                dt = slice_dt
+            else:
+                nxt = until
+                mid = cur + (nxt - cur) / 2
+                dt = (nxt - cur).total_seconds() / 3600.0
+            weather = weather_of(mid)
+            temp = temp_at(mid, weather)
+            if (self.salted and not self.salt_done and not self.light_salt) or (self.drying and not self.dry_done) or (self.smoking and not self.smoke_done):
+                self._process(mid, dt, temp, weather)
+            self.frac += spoil_rate(temp) * weather_factor(mid, weather) * dt / self.life
+            if is_cooked and self.rain_ruins(weather):
                 self.frac = max(self.frac, 1.0)  # 熟菜露天没盖着淋了一阵雨：泡了雨水，不能吃了
             if self.bad_since is None and self.frac >= 1.0:
                 self.bad_since = nxt
-            if self._is_live_kept():
+            if live_kept:
                 self.live_hours += dt
             self._freeze(temp, dt)
             self.last_temp = temp
-            if self.quality and (quality_until is None or mid <= quality_until):
+            if do_quality and (quality_until is None or mid <= quality_until):
                 self._taste(mid, dt, temp, weather)
             cur = nxt
             if stop_bad and self.frac >= 1.0:
@@ -1976,14 +2030,36 @@ def simulate(item: dict, life, now=None, weather_of=None, index: SpaceIndex | No
                 return out
     limit = flat + datetime.timedelta(days=lookahead_days)
     step = datetime.timedelta(minutes=SLICE_MINUTES)
+    half = step / 2
+    slice_dt = SLICE_MINUTES / 60.0
     cur = flat
+    weather_of_fn = sim.weather_of
+    temp_at_fn = sim.temp_at
+    spoil_rate_fn = sim.spoil_rate
+    weather_factor_fn = sim.weather_factor
+    is_cooked = sim.kind in COOKED
+    live_kept = sim._is_live_kept()
     while cur < limit:
         nxt = cur + step
-        sim.run(nxt)
+        mid = cur + half
+        weather = weather_of_fn(mid)
+        temp = temp_at_fn(mid, weather)
+        if (sim.salted and not sim.salt_done and not sim.light_salt) or (sim.drying and not sim.dry_done) or (sim.smoking and not sim.smoke_done):
+            sim._process(mid, slice_dt, temp, weather)
+        sim.frac += spoil_rate_fn(temp) * weather_factor_fn(mid, weather) * slice_dt / sim.life
+        if is_cooked and sim.rain_ruins(weather):
+            sim.frac = max(sim.frac, 1.0)
+        if sim.bad_since is None and sim.frac >= 1.0:
+            sim.bad_since = nxt
+        if live_kept:
+            sim.live_hours += slice_dt
+        sim._freeze(temp, slice_dt)
+        sim.last_temp = temp
         if out["hurry_at"] is None and sim.frac >= hurry:
             out["hurry_at"] = nxt
         if sim.frac >= 1.0:
             out["bad_at"] = nxt
             break
         cur = nxt
+    sim._cur = cur
     return out

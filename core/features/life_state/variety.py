@@ -325,7 +325,7 @@ class FrameArchive(_MtimeJsonStore):
                     continue
                 done_days.add(d_str)
                 changed = True
-                if not (entries := [e for e in (world.entries(d_str) or ()) if isinstance(e, dict)]):
+                if not (entries := [e for e in ((world.entries_ro(d_str) if hasattr(world, "entries_ro") else world.entries(d_str)) or ()) if isinstance(e, dict)]):
                     continue
                 for fid, nlist in _extract_day_notes(entries, d_str, frames, t2i, lbl).items():
                     if (f_map.get(fid) or {}).get("track_progress"):
@@ -536,13 +536,14 @@ def scan_world_history(
         i_notes[iid_a].extend(dict(one) for one in nl if isinstance(one, dict) and one.get("text"))
 
     now_flat, now_shift = (now_dt.replace(tzinfo=None) if now_dt is not None else None), 0
+    read_entries = (world.entries_ro if hasattr(world, "entries_ro") else world.entries) if world is not None else None
     if world is not None and now_flat is not None and now_flat.hour < 9:
-        _, now_e = _day_morning_sleep_starts([e for e in (world.entries(today.isoformat()) or ()) if isinstance(e, dict)])
+        _, now_e = _day_morning_sleep_starts([e for e in (read_entries(today.isoformat()) or ()) if isinstance(e, dict)])
         now_shift = int(now_flat < now_e) if now_e is not None else int(now_flat.hour < 5)
 
     for back in range(lookback_days, -1, -1) if world is not None else ():
         d_str = (today - datetime.timedelta(days=back)).isoformat()
-        if not (entries := [e for e in (world.entries(d_str) or ()) if isinstance(e, dict)]):
+        if not (entries := [e for e in (read_entries(d_str) or ()) if isinstance(e, dict)]):
             continue
         scanned_days.add(d_str)
         sleep_who, sleep_e = _day_morning_sleep_starts(entries)
@@ -598,7 +599,8 @@ _CHAT_PROG_LOCK = threading.Lock()
 
 def chat_progress_summary(world, frames: list[dict], date_text: str, labels: dict | None = None, archive: FrameArchive | None = None, max_lines: int = 10, now_dt=None) -> str:
     now_flat = now_dt.replace(tzinfo=None) if now_dt is not None else None
-    today_done = sum(1 for e in ((world.entries(str(date_text)[:10]) or ()) if (world and now_flat) else ()) if isinstance(e, dict) and (en := parse_time(e.get("end")) or parse_time(e.get("start"))) and en <= now_flat)
+    read_e = (world.entries_ro if hasattr(world, "entries_ro") else world.entries) if world is not None else None
+    today_done = sum(1 for e in ((read_e(str(date_text)[:10]) or ()) if (read_e and now_flat) else ()) if isinstance(e, dict) and (en := parse_time(e.get("end")) or parse_time(e.get("start"))) and en <= now_flat)
     f_sig = tuple((str(fr.get("id") or ""), str(fr.get("name") or ""), str(fr.get("category") or ""), bool(fr.get("track_progress")), tuple(str(it.get("id") or "") for it in (fr.get("items") or ()) if isinstance(it, dict) and "track_skill" in (it.get("tags") or ()))) for fr in (frames or ()) if isinstance(fr, dict))
     ckey = (id(world), world.revision() if (world and hasattr(world, "revision")) else 0, _safe(lambda: archive.path.stat().st_mtime_ns if (archive and archive.path.exists()) else 0, 0), str(date_text)[:10], today_done, int(max_lines), f_sig)
     if world is not None:
@@ -746,6 +748,7 @@ def build_live_context(
     *, start: datetime.datetime, end: datetime.datetime | None = None, home: str = "", weather_of=None,
     tone: str = "", world=None, store=None, shelf=None, money=None, companion=None,
     labels: dict | None = None, frames: list[dict] | None = None, archive: FrameArchive | None = None,
+    hist: dict | None = None,
 ) -> dict:
     """采集补写窗口 [start, end] 的真实天气、库存、钱匣、情绪与确定性因果累计（复用 WorldIndex，零二次扫盘）。"""
     from . import tide as tide_mod, weather as weather_mod
@@ -790,7 +793,8 @@ def build_live_context(
     if money is not None and (tin_bal := _safe(lambda: ((money.snapshot(flat_start, world).get("accounts") or {}).get("tin_box") or {}).get("balance"))) is not None:
         ctx["tin_box_yuan"] = float(tin_bal)
 
-    hist = scan_world_history(world, frames if frames is not None else default_frames(), flat_start.date().isoformat(), labels=labels, archive=archive, now_dt=flat_start, weather_of=weather_of, home=home_s)
+    if hist is None:
+        hist = scan_world_history(world, frames if frames is not None else default_frames(), flat_start.date().isoformat(), labels=labels, archive=archive, now_dt=flat_start, weather_of=weather_of, home=home_s)
     maint_at, arc_c, scanned, today_d = hist["maint_last_at"], (hist["archive_data"].get("archived_causal") or {}), hist["scanned_disk_days"], flat_start.date()
     net_a, gear_a, cab_a, stove_a, coat_g = (maint_at.get(k) for k in ("maint_mend_own_net", "maint_salvage_gear", "maint_tarpaulin_seams", "maint_chimney_ash", "maint_mend_coat"))
     coat_bot, sea_ev = {k.split("::", 1)[1]: v for k, v in maint_at.items() if k.startswith("maint_mend_coat::")}, hist["sea_events"]
@@ -1230,7 +1234,8 @@ def _used_history_values(history: dict, date_text: str, field: str, lookback: in
     days = [(day - datetime.timedelta(days=n)).isoformat() for n in range(lookback + 1)]
     out = {str(rec[field]) for d in days if isinstance(rec := (history or {}).get(d), dict) and rec.get(field)}
     if world is not None:
-        out.update(str(orig["text"]) for d in days for e in (world.entries(d) or ()) if isinstance(e, dict) and isinstance(orig := e.get("origin"), dict) and orig.get("kind") == field and orig.get("text"))
+        read_entries = world.entries_ro if hasattr(world, "entries_ro") else world.entries
+        out.update(str(orig["text"]) for d in days for e in (read_entries(d) or ()) if isinstance(e, dict) and isinstance(orig := e.get("origin"), dict) and orig.get("kind") == field and orig.get("text"))
     return out
 
 def draw_window(
@@ -1279,7 +1284,8 @@ def draw_window(
                 rem = [(x, w) for x, w in rem if x["id"] != p_it["id"]]
         per_bot_idles[bot] = idles_c
     accident = ""
-    had_acc = bool(base_seed.get("accident")) or (world is not None and any(isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "accident" for e in (world.entries(date_text) or ()) if isinstance(e, dict)))
+    read_entries = (world.entries_ro if hasattr(world, "entries_ro") else world.entries) if world is not None else None
+    had_acc = bool(base_seed.get("accident")) or (read_entries is not None and any(isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "accident" for e in (read_entries(date_text) or ()) if isinstance(e, dict)))
     if not night and not had_acc and ((m_ago := _days_info((hist.get("frame_days_all") or {}).get("cabin_mishap"))[0]) is None or m_ago >= 3) and rng.random() < WINDOW_ACCIDENT_CHANCE:
         here_acc = [a for a in ACCIDENTS if _accident_allowed(a, home, ctx)]
         used_acc = _used_history_values(history, date_text, "accident", ACCIDENT_LOOKBACK, world=world)
@@ -1289,22 +1295,176 @@ def draw_window(
             "moods": dict(base_seed.get("moods") or {}), "meals": base_seed.get("meals"),
             "frames": per_bot_frames, "together": together_cands, "idles": per_bot_idles, "accident": accident, "foiled": window_foiled}
 
+def _precompute_outlook_pools(frames, bot, name, home, ctx, hist, *, night, for_together=False, categories=None):
+    """为 pool_outlook 预计算静态候选池：把不变的门禁/天气/冷却计算提到蒙特卡洛循环外，零误差等价加速。"""
+    done_items, out = hist.get("done_items") or set(), []
+    for fr in frames or ():
+        fid = fr["id"]
+        if (categories is not None and fr.get("category") not in categories) or (home and fr.get("home") and fr["home"] != home) or (fw := _base_w(fr.get("w"), "" if for_together else name)) <= 0:
+            continue
+        f_sh = bool(fr.get("shared", True)) or for_together
+        _, _, f_cool, _, fatigue, f_fresh = _frame_cool_metrics(fr, bot, hist, for_together=for_together)
+        fw_base = fw * f_cool * fatigue * f_fresh
+        items_meta = []
+        for it in fr.get("items") or ():
+            iid = it["id"]
+            if it.get("once") and iid in done_items:
+                continue
+            base_i, live_i, gates, _ = _eval_item_gates(fr, it, name, home, ctx, night=night, for_together=for_together)
+            if gates or live_i <= 0:
+                continue
+            _, i_cool, _, i_fresh = _item_cool_metrics(fr, it, bot, hist, f_sh=f_sh)
+            eff_iw = live_i * i_cool * i_fresh
+            boost = min(3.0, live_i / base_i) if base_i > 0 else 1.0
+            items_meta.append((iid, eff_iw, boost, str(it.get("mode") or "") == "any"))
+        if items_meta:
+            out.append((fid, fw_base, len(fr.get("items") or ()), items_meta))
+    return out
+
+
+def _pick_precomputed(pre_pool, rng: random.Random, used_f: set[str], used_i: set[str], *, for_together: bool = False, lock_frame: bool = True):
+    """在预计算候选池上按 used_f / used_i 过滤并严格按原权重公式抽签。"""
+    if not pre_pool:
+        return None
+    f_cands = []
+    for fid, fw_base, orig_n, items_meta in pre_pool:
+        if fid in used_f:
+            continue
+        live_items = []
+        max_boost = 1.0
+        all_any = True
+        for iid, eff_iw, boost, is_any in items_meta:
+            if iid in used_i:
+                continue
+            live_items.append((iid, eff_iw))
+            if boost > max_boost:
+                max_boost = boost
+            if not is_any:
+                all_any = False
+        if not live_items:
+            continue
+        eff_fw = fw_base * max_boost
+        if for_together and orig_n > 1 and all_any:
+            ratio = len(live_items) / float(orig_n)
+            if ratio < 0.5:
+                eff_fw *= max(0.25, ratio)
+        if eff_fw > 0:
+            f_cands.append((fid, eff_fw, live_items))
+    if not f_cands:
+        return None
+    if len(f_cands) == 1:
+        p_fid, _, p_items = f_cands[0]
+    else:
+        tot = sum(w for _, w, _ in f_cands)
+        if tot <= 0:
+            return None
+        pt = rng.random() * tot
+        p_fid, _, p_items = f_cands[-1]
+        for row in f_cands:
+            pt -= row[1]
+            if pt <= 0:
+                p_fid, _, p_items = row
+                break
+    it_tot = sum(w for _, w in p_items if w > 0)
+    if it_tot <= 0:
+        return None
+    pt = rng.random() * it_tot
+    p_iid = p_items[-1][0]
+    for iid, w in p_items:
+        if w > 0:
+            pt -= w
+            if pt <= 0:
+                p_iid = iid
+                break
+    if lock_frame:
+        used_f.add(p_fid)
+    used_i.add(p_iid)
+    return p_fid, p_iid
+
+
 def pool_outlook(frames, history, date_text, labels, sims=240, home="", ctx=None, world=None, night_ctx=None, archive=None) -> dict:
     f_list, day = (frames if frames is not None else default_frames()), datetime.date.fromisoformat(str(date_text)[:10])
     now_dt = ctx["start"] if (isinstance(ctx, dict) and isinstance(ctx.get("start"), datetime.datetime)) else datetime.datetime.combine(day, datetime.time(12, 0))
-    hist = scan_world_history(world, f_list, str(date_text), labels=labels, archive=archive, now_dt=now_dt)
+    hist = (ctx.get("_hist") if isinstance(ctx, dict) else None) or scan_world_history(world, f_list, str(date_text), labels=labels, archive=archive, now_dt=now_dt)
     day_ctx = dict(ctx, _hist=hist) if isinstance(ctx, dict) else ctx
     night_ctx = dict(night_ctx, _hist=hist) if isinstance(night_ctx, dict) else day_ctx
-    seed_today = history.get(str(date_text)) if isinstance((history or {}).get(str(date_text)), dict) else {}
     rng, n_sims = random.Random(f"outlook_v2:{date_text}:{now_dt.strftime('%H')}"), max(1, int(sims))
     f_hits, i_hits = {b: collections.Counter() for b in labels}, {b: collections.Counter() for b in labels}
-    day_dt, night_dt = now_dt.replace(hour=12 if now_dt.hour >= 18 else now_dt.hour), now_dt.replace(hour=20)
+    reg_cats = {"place", "livelihood", "interaction", "cabin", "maintenance", "hoori"}
+    tog_cats = reg_cats | {"mood", "weather"}
+    label_items = list(labels.items())
+
+    # 预计算白天/夜间两个切片的静态候选池（400 次模拟中门禁/天气/冷却完全不变，提取到循环外一次算清）
+    slices = []
+    for cur_ctx, is_n in ((day_ctx, False), (night_ctx, True)):
+        tog_done = any(r.get("kind") == "together" and bool(r.get("night")) == is_n for rows in (hist.get("today_used") or {}).values() for r in rows)
+        tog_pre = [] if tog_done else _precompute_outlook_pools(f_list, "", "", home, cur_ctx, hist, night=is_n, for_together=True, categories=tog_cats)
+        bot_pools = {}
+        for bot, name in label_items:
+            bot_pools[bot] = (
+                _precompute_outlook_pools(f_list, bot, name, home, cur_ctx, hist, night=is_n, categories={"mood"}),
+                _precompute_outlook_pools(f_list, bot, name, home, cur_ctx, hist, night=is_n, categories={"weather"}),
+                _precompute_outlook_pools(f_list, bot, name, home, cur_ctx, hist, night=is_n, categories=reg_cats),
+                _precompute_outlook_pools(f_list, bot, name, home, cur_ctx, hist, night=is_n, categories={"idle"}),
+            )
+        slices.append((tog_pre, bot_pools))
+
+    multi_bot = len(label_items) > 1
+    bot_keys = [b for b, _ in label_items]
+    bot_keys_rev = list(reversed(bot_keys))
     for _ in range(n_sims):
-        for dt_cur, cur_ctx, is_n in ((day_dt, day_ctx, False), (night_dt, night_ctx, True)):
-            w_res = draw_window(str(date_text), start=dt_cur, labels=labels, frames=f_list, seed=seed_today, history=history, world=world, archive=archive, ctx=cur_ctx, rng=rng, home=home, night=is_n, allow_foil=False)
-            for b in labels:
-                for row in list(w_res.get("together") or ()) + list((w_res.get("frames") or {}).get(b) or ()) + list((w_res.get("idles") or {}).get(b) or ()):
-                    f_hits[b][row["frame_id"]] += 1; i_hits[b][row["item_id"]] += 1
+        for tog_pre, bot_pools in slices:
+            used_f: set[str] = set()
+            used_i: set[str] = set()
+            if tog_pre:
+                picked = _pick_precomputed(tog_pre, rng, used_f, used_i, for_together=True, lock_frame=True)
+                if picked is not None:
+                    tfid, tiid = picked
+                    for b in bot_keys:
+                        f_hits[b][tfid] += 1
+                        i_hits[b][tiid] += 1
+            order = bot_keys_rev if (multi_bot and rng.random() < 0.5) else bot_keys
+            for b in order:
+                mood_p, wx_p, reg_p, idle_p = bot_pools[b]
+                fh, ih = f_hits[b], i_hits[b]
+                if mood_p:
+                    p = _pick_precomputed(mood_p, rng, used_f, used_i, lock_frame=False)
+                    if p is not None:
+                        fh[p[0]] += 1; ih[p[1]] += 1
+                if wx_p:
+                    # 严格对应 draw_window：先判断是否有非 excluded 候选项，再以 0.65 概率抽
+                    has_wx = any(fid not in used_f and any(iid not in used_i for iid, *_ in im) for fid, _, _, im in wx_p)
+                    if has_wx and rng.random() < 0.65:
+                        p = _pick_precomputed(wx_p, rng, used_f, used_i, lock_frame=True)
+                        if p is not None:
+                            fh[p[0]] += 1; ih[p[1]] += 1
+                if reg_p:
+                    avail_cnt = sum(1 for fid, _, _, im in reg_p if fid not in used_f and any(iid not in used_i for iid, *_ in im))
+                    n_pick = min(1, avail_cnt) if avail_cnt <= 2 else min(WINDOW_FRAME_PICK, avail_cnt)
+                    for _k in range(n_pick):
+                        p = _pick_precomputed(reg_p, rng, used_f, used_i, lock_frame=True)
+                        if p is None:
+                            break
+                        fh[p[0]] += 1; ih[p[1]] += 1
+                if idle_p:
+                    i_fid, _, _, i_meta = idle_p[0]
+                    if i_fid not in used_f:
+                        rem = [(iid, w) for iid, w, _, _ in i_meta if iid not in used_i and w > 0]
+                        for _k in range(min(WINDOW_IDLE_PICK, len(rem))):
+                            it_tot = sum(w for _, w in rem)
+                            if it_tot <= 0:
+                                break
+                            pt = rng.random() * it_tot
+                            p_iid = rem[-1][0]
+                            for iid, w in rem:
+                                pt -= w
+                                if pt <= 0:
+                                    p_iid = iid
+                                    break
+                            fh[i_fid] += 1; ih[p_iid] += 1
+                            used_i.add(p_iid)
+                            rem = [(x, w) for x, w in rem if x != p_iid]
+
     done_items, f_notes, today_used, bots_out = hist["done_items"], hist["frame_notes"], hist["today_used"], {}
     for bot, name in labels.items():
         frame_rows = []

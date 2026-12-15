@@ -104,6 +104,16 @@ def _err(message: Any) -> dict[str, Any]:
     return {"status": "error", "message": str(message)}
 
 
+def _req_args():
+    """安全获取当前 HTTP 请求查询参数；在后台预热等非请求上下文下返回空字典。"""
+    if request is None:
+        return {}
+    try:
+        return request.args or {}
+    except RuntimeError:
+        return {}
+
+
 def _as_int(value: Any, default: int = 0) -> int:
     try:
         return int(value)
@@ -201,6 +211,11 @@ def _mtime_ns(path: Path) -> int:
         return path.stat().st_mtime_ns
     except Exception:
         return 0
+
+
+def _short_ver(key: Any) -> str:
+    """将后端缓存键压缩成 12 位短指纹，供前端 O(1) 判重（免整包 JSON.stringify）与 SSE 版本比对。"""
+    return hashlib.sha1(repr(key).encode("utf-8", errors="ignore")).hexdigest()[:12]
 
 
 def _pictures(item: dict) -> list[str]:
@@ -469,9 +484,9 @@ class ContextPageApi:
         self._token_cache = {}
         self._pool_cache: tuple[Any, dict] | None = None
         self._pool_lock = asyncio.Lock()
-        self._things_cache: tuple[Any, dict] | None = None
+        self._things_cache: dict[bool, tuple[Any, dict]] = {}
         self._things_lock = asyncio.Lock()
-        self._world_cache: OrderedDict[str, tuple[Any, dict]] = OrderedDict()
+        self._world_cache: OrderedDict[tuple[str, bool], tuple[Any, dict]] = OrderedDict()
         self._heat_cache: tuple[Any, dict] | None = None
         self._heat_lock = asyncio.Lock()
         self._side_cache: tuple[Any, dict] | None = None
@@ -480,6 +495,7 @@ class ContextPageApi:
         self._req_tools_cache: OrderedDict[str, list] = OrderedDict()
         self._sched_job: dict[str, Any] | None = None
         self._runs: dict[str, asyncio.Task] = {}
+        self._warmup_task: asyncio.Task | None = None
         self._live_patches = PatchSet()
 
     def _ensure_lock(self, attr: str) -> asyncio.Lock:
@@ -496,7 +512,11 @@ class ContextPageApi:
                 if isinstance(wc, dict):
                     wc.clear()
             elif name == "things":
-                self._things_cache = None
+                tc = getattr(self, "_things_cache", None)
+                if isinstance(tc, dict):
+                    tc.clear()
+                else:
+                    self._things_cache = {}
             elif name == "heat":
                 self._heat_cache = None
             elif name == "side":
@@ -631,9 +651,9 @@ class ContextPageApi:
         from .features.life_state.world import doing_text, is_event, is_sleep, real_stop
 
         try:
-            date_text = ""
-            if request is not None:
-                date_text = str(request.args.get("date") or "").strip()
+            args = _req_args()
+            date_text = str(args.get("date") or "").strip()
+            include_lifted = str(args.get("include_lifted") or "").strip().lower() in ("1", "true", "yes")
             life = self.plugin.life
             world = life.world
             if not date_text:
@@ -646,6 +666,7 @@ class ContextPageApi:
             world_rev = world.revision() if hasattr(world, "revision") else 0
             wkey = (
                 date_text,
+                include_lifted,
                 life._today(),
                 now.strftime("%Y-%m-%d %H:%M"),
                 world_rev,
@@ -660,9 +681,10 @@ class ContextPageApi:
             if not isinstance(wcache, OrderedDict):
                 wcache = OrderedDict()
                 self._world_cache = wcache
-            hit = wcache.get(date_text)
+            ck = (date_text, include_lifted)
+            hit = wcache.get(ck)
             if hit is not None and hit[0] == wkey:
-                wcache.move_to_end(date_text)
+                wcache.move_to_end(ck)
                 payload = dict(hit[1])
                 payload["now"] = now.strftime("%Y-%m-%d %H:%M:%S")
                 return _ok(payload)
@@ -670,12 +692,28 @@ class ContextPageApi:
             base = datetime.date.fromisoformat(date_text)
             days = []
             today_str = life._today()
+            read_entries = world.entries_ro if hasattr(world, "entries_ro") else world.entries
+            ref_thing_ids: set[str] = set()
+
+            def _collect_refs(item: dict) -> None:
+                for step in (item.get("things") or ()):
+                    if not isinstance(step, dict):
+                        continue
+                    for fld in ("id", "new", "into"):
+                        v = str(step.get(fld) or "").strip()
+                        if v:
+                            ref_thing_ids.add(v)
+                    for fv in (step.get("from") or ()):
+                        v = str(fv or "").strip()
+                        if v:
+                            ref_thing_ids.add(v)
+
             for offset in (0,):
                 day_dt = base - datetime.timedelta(days=offset)
                 day = day_dt.isoformat()
                 prev_day = (day_dt - datetime.timedelta(days=1)).isoformat()
                 rows = []
-                for item in world.entries(prev_day):
+                for item in read_entries(prev_day):
                     if is_event(item):
                         continue
                     end_s = str(item.get("end") or "").strip()
@@ -689,19 +727,28 @@ class ContextPageApi:
                     row["who_label"] = self._world_label(life, item.get("who"))
                     row["doing_shown"] = doing_text(item)
                     row["stop_shown"] = real_stop(item)
+                    _collect_refs(item)
                     rows.append(row)
-                for item in world.entries(day):
+                for item in read_entries(day):
                     row = dict(item)
                     row["entry_date"] = day
                     row["who_label"] = self._world_label(life, item.get("who"))
                     # 给模型看的那句（停下的段写成「做到……先放下了，因为……（结果：……）」），网页照它显示
                     row["doing_shown"] = doing_text(item)
                     row["stop_shown"] = real_stop(item)
+                    _collect_refs(item)
                     rows.append(row)
                 days.append({"date": day, "entries": rows})
             constraints = []
-            # 已解除的也给：网页把它们收进「已解除的 N 条」
+            lifted_counts: dict[str, int] = {}
+            # 默认只下发未解除的约束（省掉近百条 40KB+ 已解除历史约束），展开「已解除的 N 条」时按需 include_lifted=1 补拉
             for item in world.constraints(active_only=False):
+                is_lifted = bool(item.get("lifted"))
+                if is_lifted:
+                    who_k = str(item.get("who") or "")
+                    lifted_counts[who_k] = lifted_counts.get(who_k, 0) + 1
+                    if not include_lifted:
+                        continue
                 row = dict(item)
                 row["who_label"] = self._world_label(life, item.get("who"))
                 constraints.append(row)
@@ -727,27 +774,28 @@ class ContextPageApi:
                 cur = world.current(who_key, now)
                 if cur is not None:
                     current[who_key] = str(cur.get("id") or "")
-            # 段里标的吃的（补写写的 things）：编号 → 名字，网页上显示成「用掉一部分 w3 嫩豆腐」
-            thing_names = {}
-            if store is not None:
+            # 段里标的吃的（补写写的 things）：只下发当天条目实际引用到的编号 → 名字，避免每次带 800+ 全量词典
+            thing_names: dict[str, str] = {}
+            if store is not None and ref_thing_ids:
                 try:
-                    # 此刻现算的（存下来的 + 世界线里做完的段标的）、另发编号认成已有那件的、往后的段要做出来的
                     shelf = await asyncio.to_thread(store.view, now)
-                    thing_names = {key: str(item.get("name") or "") for key, item in shelf.items()}
-                    for old_id, real in shelf.alias.items():
-                        if real in thing_names:
-                            thing_names[old_id] = thing_names[real]
-                    for row in store.future(now):
-                        thing_names.setdefault(row["id"], str(row["step"].get("name") or ""))
+                    for rid in ref_thing_ids:
+                        found = shelf.find(rid)
+                        if found is not None and found.get("name"):
+                            thing_names[rid] = str(found.get("name") or "")
+                    missing = ref_thing_ids - thing_names.keys()
+                    if missing:
+                        for row in store.future(now):
+                            if row["id"] in missing and row["step"].get("name"):
+                                thing_names[row["id"]] = str(row["step"].get("name") or "")
+                        missing = ref_thing_ids - thing_names.keys()
+                    if missing:
+                        for thing in store._load().get("items") or ():
+                            tid = str(thing.get("id") or "")
+                            if tid in missing and thing.get("name"):
+                                thing_names[tid] = str(thing.get("name") or "")
                 except Exception:
                     logger.warning("[super_enhance/ctx] 世界线页算吃的名字失败", exc_info=True)
-                try:
-                    # 上面没算到的（比如已经用完的）再从存下来的那份补名字，不覆盖
-                    for thing in store._load().get("items") or []:
-                        if thing.get("id") and not thing_names.get(str(thing["id"])):
-                            thing_names[str(thing["id"])] = str(thing.get("name") or "")
-                except Exception:
-                    logger.warning("[super_enhance/ctx] 读取存货名称失败", exc_info=True)
             for day in days:
                 for row in day.get("entries") or []:
                     for step in row.get("things") or []:
@@ -761,6 +809,7 @@ class ContextPageApi:
                 else raw_routine
             ) or {}
             result = {
+                "_ver": _short_ver(wkey),
                 "date": date_text,
                 "today": life._today(),
                 "now": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -769,6 +818,8 @@ class ContextPageApi:
                 "dates": dates,
                 "days": days,
                 "constraints": constraints,
+                "has_lifted": include_lifted,
+                "lifted_counts": lifted_counts,
                 "intentions": [
                     {**item, "who_label": self._world_label(life, item.get("who"))}
                     for item in world.intentions()
@@ -798,9 +849,9 @@ class ContextPageApi:
                     "running": running,
                 },
             }
-            wcache[date_text] = (wkey, result)
-            wcache.move_to_end(date_text)
-            while len(wcache) > 8:
+            wcache[ck] = (wkey, result)
+            wcache.move_to_end(ck)
+            while len(wcache) > 12:
                 wcache.popitem(last=False)
             return _ok(result)
         except Exception as exc:
@@ -847,7 +898,8 @@ class ContextPageApi:
                     tog_list: list[str] = []
                     seen_b: set[tuple[str, str]] = set()
                     seen_t: set[str] = set()
-                    for e in (world.entries(date_text) or ()):
+                    read_entries = world.entries_ro if hasattr(world, "entries_ro") else world.entries
+                    for e in (read_entries(date_text) or ()):
                         if not isinstance(e, dict) or _is_event(e) or _real_stop(e):
                             continue
                         who = str(e.get("who") or "")
@@ -1259,6 +1311,8 @@ class ContextPageApi:
 
             store = life.things
             now = life._now().replace(tzinfo=None, second=0, microsecond=0)
+            args = _req_args()
+            include_ended = str(args.get("include_ended") or "").strip().lower() in ("1", "true", "yes")
 
             def _cache_key() -> tuple:
                 world_stamp = tuple(
@@ -1267,6 +1321,7 @@ class ContextPageApi:
                 # 物理切片步长 30 分钟，缓存按 15 分钟分桶（任何数据文件变动 mtime 变化都会立即失效），避免每 60 秒无意义重算 90 天老干货
                 bucket = "%s:%02d" % (now.strftime("%Y-%m-%d %H"), (now.minute // 15) * 15)
                 return (
+                    include_ended,
                     bucket,
                     _mtime_ns(store.path),
                     _mtime_ns(life.data_dir / "daily_seeds.json"),
@@ -1274,15 +1329,19 @@ class ContextPageApi:
                     world_stamp,
                 )
 
+            tcache = getattr(self, "_things_cache", None)
+            if not isinstance(tcache, dict):
+                tcache = {}
+                self._things_cache = tcache
             key = _cache_key()
-            cached = getattr(self, "_things_cache", None)
+            cached = tcache.get(include_ended)
             if cached is not None and cached[0] == key:
                 return _ok(cached[1])
 
             async with self._things_lock:
                 # 二次检查缓存，并发请求单飞防击穿
                 key = _cache_key()
-                cached = getattr(self, "_things_cache", None)
+                cached = tcache.get(include_ended)
                 if cached is not None and cached[0] == key:
                     return _ok(cached[1])
 
@@ -1341,11 +1400,29 @@ class ContextPageApi:
                             return [name_of(x.get("id")) for x in shelf.values() if str(item.get("id")) in (x.get("from") or [])]
                         return [name_of(x.get("id")) for x in made_by.get(str(item.get("id")), ())]
 
+                    # 按住处与类型汇总「没了的」计数，首屏懒加载未拉历史件时角标仍 100% 精确
+                    ended_summary: dict[str, Any] = {"total": 0, "food": 0, "item": 0, "by_where": {}}
+
+                    def _note_ended(item: dict, is_obj: bool) -> None:
+                        w = where_text(item) or ""
+                        ended_summary["total"] += 1
+                        if is_obj:
+                            ended_summary["item"] += 1
+                        else:
+                            ended_summary["food"] += 1
+                        slot = ended_summary["by_where"].setdefault(w, {"food": 0, "item": 0})
+                        slot["item" if is_obj else "food"] += 1
+
                     items, objects = [], []
                     for item in shelf.values():
                         if things_mod.cat_of(item) == things_mod.CAT_ITEM:
                             objects.append(item)
                             continue
+                        end = things_mod.is_ended(item)
+                        if end is not None:
+                            _note_ended(item, False)
+                            if not include_ended:
+                                continue
                         info = things_mod.measure(item)
                         for stage, used, left in (info or {}).get("rows") or []:
                             counted[id(stage)] = (used, left, info["unit"])
@@ -1355,7 +1432,6 @@ class ContextPageApi:
                         stages = item.get("stages") or []
                         last = stages[-1] if stages else {}
                         keep, spot = things_mod.split_keep(last.get("keep"), last.get("spot"), last.get("place"))
-                        end = things_mod.is_ended(item)
                         share = things_mod.share_left(item)  # 还剩一开始的几成（余量条）；说不准是 None
                         taste = profile["taste"]
                         items.append({
@@ -1412,10 +1488,14 @@ class ContextPageApi:
                         lst.sort(key=lambda x: str(x.get("created") or ""))
                     obj_rows = []
                     for item in objects:
+                        end = things_mod.is_ended(item)
+                        if end is not None:
+                            _note_ended(item, True)
+                            if not include_ended:
+                                continue
                         stored = store.get(item.get("id"))
                         stages = item.get("stages") or []
                         last = stages[-1] if stages else {}
-                        end = things_mod.is_ended(item)
                         owner = store.owner_of(item)
                         cont_parent = store.container_item_of(item, shelf) if end is None else None
                         cap = things_mod.capacity_of(item)
@@ -1494,6 +1574,9 @@ class ContextPageApi:
                             "low_clean": bool(w_sum_raw.get("low_clean")),
                         }
                     return {
+                        "_ver": _short_ver(key),
+                        "has_ended": include_ended,
+                        "ended_summary": ended_summary,
                         "now": now.strftime("%Y-%m-%d %H:%M:%S"),
                         "home": here_home,
                         "homes": list(dict.fromkeys(str(r["home"]) for r in home_rows)),
@@ -1514,7 +1597,7 @@ class ContextPageApi:
                     }
 
                 data = await asyncio.to_thread(_build)
-                self._things_cache = (key, data)
+                tcache[include_ended] = (key, data)
                 return _ok(data)
         except Exception as exc:
             logger.error("[super_enhance/ctx] 读取家里的吃的失败", exc_info=True)
@@ -1718,75 +1801,90 @@ class ContextPageApi:
                     tone_today = str(seed_today.get("tone") or "")
                     weather_fn = life.life_step._weather_text_of()
                     home_name = life.life_step.home
-                    ctx = await asyncio.to_thread(
-                        variety.build_live_context,
-                        start=now_flat,
-                        end=now_flat + datetime.timedelta(hours=3),
-                        home=home_name,
-                        weather_of=weather_fn,
-                        tone=tone_today,
-                        world=life.world,
-                        store=getattr(life, "things", None),
-                        companion=companion,
-                        money=money,
-                        labels=labels,
-                        frames=frames,
-                        archive=farc,
-                    )
-                    if now_flat.hour < 18:
-                        night_start = now_flat.replace(hour=20, minute=0)
-                        night_ctx = await asyncio.to_thread(
-                            variety.build_live_context,
-                            start=night_start,
-                            end=night_start + datetime.timedelta(hours=3),
+                    store_obj = getattr(life, "things", None)
+
+                    def _build_pools() -> dict:
+                        # 一次计算共享 shelf 与 scan_world_history，避免白天建 day/night ctx + pool_outlook 重复扫 3 遍
+                        shelf_shared = store_obj.view(now_flat) if store_obj is not None else None
+                        hist_shared = variety.scan_world_history(
+                            life.world, frames, today, labels=labels, archive=farc,
+                            now_dt=now_flat, weather_of=weather_fn, home=home_name,
+                        )
+                        ctx = variety.build_live_context(
+                            start=now_flat,
+                            end=now_flat + datetime.timedelta(hours=3),
                             home=home_name,
                             weather_of=weather_fn,
                             tone=tone_today,
                             world=life.world,
-                            store=getattr(life, "things", None),
+                            store=store_obj,
+                            shelf=shelf_shared,
                             companion=companion,
                             money=money,
                             labels=labels,
                             frames=frames,
                             archive=farc,
+                            hist=hist_shared,
                         )
-                    else:
-                        night_ctx = ctx
-                    outlook = await asyncio.to_thread(
-                        variety.pool_outlook,
-                        frames,
-                        history,
-                        today,
-                        labels,
-                        _POOL_SIMS,
-                        home_name,
-                        ctx,
-                        life.world,
-                        night_ctx,
-                        farc,
-                    )
-                    data = {
-                        "version": 2,
-                        "today": today,
-                        "next": outlook["date"],
-                        "sims": outlook["sims"],
-                        "custom": fstore.custom(),
-                        "people": list(variety.TWIST_PEOPLE),
-                        "bots": bots,
-                        "categories": [
-                            {"id": cid, "label": clbl}
-                            for cid, clbl in variety.FRAME_CATEGORIES
-                        ],
-                        "wx_labels": dict(variety.WX_LABELS),
-                        "link_labels": dict(variety.LINK_LABELS),
-                        "causal_labels": dict(variety.CAUSAL_LABELS),
-                        "time_slot_labels": dict(variety.TIME_SLOT_LABELS),
-                        "mode_labels": dict(variety.MODE_LABELS),
-                        "frames": frames,
-                        "view": outlook["bots"],
-                        "causal_counts": outlook.get("causal_counts") or {},
-                        "causal_thresholds": outlook.get("causal_thresholds") or {},
-                    }
+                        ctx["_hist"] = hist_shared
+                        if now_flat.hour < 18:
+                            night_start = now_flat.replace(hour=20, minute=0)
+                            night_ctx = variety.build_live_context(
+                                start=night_start,
+                                end=night_start + datetime.timedelta(hours=3),
+                                home=home_name,
+                                weather_of=weather_fn,
+                                tone=tone_today,
+                                world=life.world,
+                                store=store_obj,
+                                shelf=shelf_shared,
+                                companion=companion,
+                                money=money,
+                                labels=labels,
+                                frames=frames,
+                                archive=farc,
+                                hist=hist_shared,
+                            )
+                            night_ctx["_hist"] = hist_shared
+                        else:
+                            night_ctx = ctx
+                        outlook = variety.pool_outlook(
+                            frames,
+                            history,
+                            today,
+                            labels,
+                            _POOL_SIMS,
+                            home_name,
+                            ctx,
+                            life.world,
+                            night_ctx,
+                            farc,
+                        )
+                        return {
+                            "_ver": _short_ver(key),
+                            "version": 2,
+                            "today": today,
+                            "next": outlook["date"],
+                            "sims": outlook["sims"],
+                            "custom": fstore.custom(),
+                            "people": list(variety.TWIST_PEOPLE),
+                            "bots": bots,
+                            "categories": [
+                                {"id": cid, "label": clbl}
+                                for cid, clbl in variety.FRAME_CATEGORIES
+                            ],
+                            "wx_labels": dict(variety.WX_LABELS),
+                            "link_labels": dict(variety.LINK_LABELS),
+                            "causal_labels": dict(variety.CAUSAL_LABELS),
+                            "time_slot_labels": dict(variety.TIME_SLOT_LABELS),
+                            "mode_labels": dict(variety.MODE_LABELS),
+                            "frames": frames,
+                            "view": outlook["bots"],
+                            "causal_counts": outlook.get("causal_counts") or {},
+                            "causal_thresholds": outlook.get("causal_thresholds") or {},
+                        }
+
+                    data = await asyncio.to_thread(_build_pools)
                     self._pool_cache = (key, data)
             cached = getattr(self, "_pool_cache", None)
             return _ok(cached[1] if cached is not None else {})
@@ -2006,6 +2104,27 @@ class ContextPageApi:
             self._install_live()
         except Exception:
             logger.error("[super_enhance/ctx] 实时推送没装上，网页照旧轮询", exc_info=True)
+        try:
+            loop = asyncio.get_running_loop()
+            if self._warmup_task is None or self._warmup_task.done():
+                self._warmup_task = loop.create_task(self._bg_warmup())
+        except Exception:
+            pass
+
+    async def _bg_warmup(self) -> None:
+        """启动后延迟静默预热只读视图缓存，避免重启后首次打开网页撞冷启动。"""
+        try:
+            await asyncio.sleep(3.0)
+            t0 = time.perf_counter()
+            await self.side_view()
+            await self.world_view()
+            await self.things_view()
+            await self.pools_view()
+            logger.info("[super_enhance/ctx] 后台视图缓存预热完成（%.0f ms）", (time.perf_counter() - t0) * 1000.0)
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            logger.debug("[super_enhance/ctx] 后台视图预热跳过", exc_info=True)
     # -------------------------------------------------------------- 读写底层
     async def _load(self, cid: str):
         conv = await self.manager.get_conversation("", cid)
@@ -2246,6 +2365,7 @@ class ContextPageApi:
                 return out
 
             data = await asyncio.to_thread(_build_side)
+            data["_ver"] = _short_ver(skey)
             self._side_cache = (skey, data)
             return _ok(data)
         except Exception as exc:
@@ -2312,9 +2432,37 @@ class ContextPageApi:
             "conversations_changed": conversations_changed,
         })
 
+    def _live_versions(self) -> dict[str, str]:
+        """极轻量模块版本快照（纯内存/stat，<0.2ms），随 SSE hello/change 发送，彻底避免 EdgeOne 断连重连时盲刷未变动页面。"""
+        life = getattr(self.plugin, "life", None)
+        data_dir = getattr(life, "data_dir", None) or self.data_dir
+        world = getattr(life, "world", None)
+        wrev = world.revision() if (world is not None and hasattr(world, "revision")) else 0
+        ws_mt = _mtime_ns(world.root / "world_state.json") if (world is not None and hasattr(world, "root")) else 0
+        th_mt = _mtime_ns(data_dir / "things.json")
+        sd_mt = _mtime_ns(data_dir / "daily_seeds.json")
+        pl_mt = max(_mtime_ns(data_dir / "frames.json"), _mtime_ns(data_dir / "frame_archive.json"))
+        mn_mt = _mtime_ns(data_dir / "money.json")
+        lg_mt = max(
+            _mtime_ns(data_dir / "abilities.json"),
+            _mtime_ns(data_dir / "promises.json"),
+            _mtime_ns(data_dir / "trainings.json"),
+        )
+        rq_mt = _mtime_ns(data_dir / "request_snapshots" / "index.json")
+        return {
+            "world": f"{wrev}:{ws_mt}:{_mtime_ns(data_dir / 'step_notes.json')}:{sd_mt}",
+            "things": f"{wrev}:{th_mt}:{ws_mt}:{sd_mt}",
+            "heat": f"{wrev}:{th_mt}:{sd_mt}",
+            "pools": f"{wrev}:{pl_mt}:{sd_mt}:{th_mt}:{mn_mt}",
+            "ledger": f"{lg_mt}:{wrev}",
+            "money": f"{wrev}:{mn_mt}",
+            "side": f"{wrev}:{ws_mt}:{th_mt}:{pl_mt}:{mn_mt}:{lg_mt}:{sd_mt}",
+            "requests": str(rq_mt),
+        }
+
     async def stream(self):
         """实时推送（SSE）：挂着等 live 的通知，来一批推一条 {topics, runs}；没动静时每 LIVE_PING_SECONDS 秒发一条 ping。
-        连上先发一条 hello，网页收到了才算连上（中间的 CDN 要是把推送攒着不发，网页收不到就照旧轮询）。"""
+        连上先发一条 hello（附轻量 versions 供重连精准判重，无变化不空刷）。"""
         from starlette.responses import StreamingResponse
 
         def frame(event: str, data: Any) -> str:
@@ -2324,7 +2472,7 @@ class ContextPageApi:
             queue = live.listen()
             logger.info("[super_enhance/ctx] 网页实时推送连上了（现在 %d 个）", len(live._queues))
             try:
-                yield "retry: 3000\n\n" + frame("hello", {})
+                yield "retry: 3000\n\n" + frame("hello", {"versions": self._live_versions()})
                 while True:
                     try:
                         first = await asyncio.wait_for(queue.get(), timeout=LIVE_PING_SECONDS)
@@ -2341,7 +2489,7 @@ class ContextPageApi:
                             runs.append(payload)
                         else:
                             topics.add(topic)
-                    yield frame("change", {"topics": sorted(topics), "runs": runs})
+                    yield frame("change", {"topics": sorted(topics), "runs": runs, "versions": self._live_versions()})
             finally:
                 live.stop(queue)
                 logger.info("[super_enhance/ctx] 网页实时推送断开（还剩 %d 个）", len(live._queues))
@@ -2378,6 +2526,9 @@ class ContextPageApi:
     def close(self) -> None:
         """插件停用时撤掉包在数据库上的那几层，后台还在跑的手动补写也停掉。"""
         self._live_patches.uninstall()
+        wt = getattr(self, "_warmup_task", None)
+        if wt is not None and not wt.done():
+            wt.cancel()
         for task in self._runs.values():
             if not task.done():
                 task.cancel()
@@ -3080,6 +3231,13 @@ class ContextPageApi:
             events = list(events_book.items()) if events_book is not None and callable(getattr(events_book, "items", None)) else []
             return _ok(
                 {
+                    "_ver": _short_ver((
+                        today,
+                        _mtime_ns(life.data_dir / "abilities.json"),
+                        _mtime_ns(life.data_dir / "promises.json"),
+                        _mtime_ns(life.data_dir / "trainings.json"),
+                        life.world.revision() if hasattr(life.world, "revision") else 0,
+                    )),
                     "today": today,
                     "abilities_enabled": bool(life.abilities_enabled),
                     "promise_enabled": bool(life.promise_enabled),
@@ -3284,6 +3442,7 @@ class ContextPageApi:
                     item["to_after_text"] = fmt_yuan(r.get("to_after"))
                 records.append(item)
             data = {
+                "_ver": _short_ver(mkey),
                 "today": today,
                 "home": str(life.cfg.get("world_home") or ""),
                 "total_cash": snap["total_cash"],
@@ -3433,6 +3592,8 @@ class ContextPageApi:
                 if cached is not None and cached[0] == hkey:
                     return _ok(cached[1])
                 data = await asyncio.to_thread(heat_snapshot, life, now)
+                if isinstance(data, dict):
+                    data = dict(data, _ver=_short_ver(hkey))
                 self._heat_cache = (hkey, data)
                 return _ok(data)
         except Exception as exc:
