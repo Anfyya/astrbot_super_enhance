@@ -2445,7 +2445,11 @@ class ContextPageApi:
         if (
             drawer is not None
             and tool_names.get(tool_id) in ("show_view", "draw_image")
-            and (text.startswith("画面已就绪：") or text.startswith("画好了："))
+            and (
+                text.startswith("画面已就绪：")
+                or text.startswith("画好了：")
+                or "已经发给对方了" in text.split("。", 1)[0]
+            )
         ):
             # 画面的原图不在历史里（存成文件了）：呈现好的那条回包下面按编号显示存着的小图，换图、删图走 ctx/drawn
             for image_id in dict.fromkeys(re.findall(r"img\d+", text.split("。", 1)[0])):
