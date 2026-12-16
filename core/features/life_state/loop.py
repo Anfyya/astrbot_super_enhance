@@ -16,8 +16,8 @@ from .weather import make_weather_lookup
 REVIEW_RETRY_MINUTES = 10
 REVIEW_TRIES = 3
 STEP_PENDING_MAX_WAIT_SECONDS = 600
-# 半托管手写期暂停后台自动补写（保留聊天注入、记录员、每日维护与主动消息触发）；恢复自动补写改 False 即可
-AUTO_STEP_PAUSED = True
+# 紧急/手写期需要暂停后台自动补写时改为 True（保留聊天注入、记录员、每日维护与主动消息触发）
+AUTO_STEP_PAUSED = False
 
 
 def _pending_blocks_step(service, now: datetime.datetime) -> bool:
